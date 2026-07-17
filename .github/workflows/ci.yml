@@ -30,6 +30,18 @@ jobs:
       - uses: taiki-e/install-action@cargo-deny
       - run: cargo deny check
 
+  money-rounding-coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-07-17
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - run: cargo llvm-cov -p money --branch --json --output-path target/money-coverage.json
+      - run: python3 scripts/check-money-rounding-coverage.py target/money-coverage.json
+
   buf:
     runs-on: ubuntu-latest
     steps:
