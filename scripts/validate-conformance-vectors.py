@@ -40,6 +40,21 @@ M1_FAMILIES = (
     "CF-SYS-HSL",
     "CF-W01",
 )
+NON_FARE_CORPORA = frozenset({"agent"})
+
+
+def fare_family_directory_error(name: str) -> str | None:
+    """Classify one top-level conformance directory without hiding unknown trees."""
+    if name in NON_FARE_CORPORA or FAMILY_PATTERN.fullmatch(name):
+        return None
+    return f"invalid family directory: {name}"
+
+
+def prove_corpus_directory_guards() -> None:
+    """Keep the colocated FAIP corpus allowed while unknown directories fail loudly."""
+    assert fare_family_directory_error("CF-SYS-HSL") is None
+    assert fare_family_directory_error("agent") is None
+    assert fare_family_directory_error("misc") == "invalid family directory: misc"
 
 
 def decision_semantic_errors(decision: dict[str, Any]) -> list[str]:
@@ -458,6 +473,7 @@ def validate_case(
 
 
 def main() -> None:
+    prove_corpus_directory_guards()
     prove_event_order_guards()
     prove_tie_break_guards()
     policy_validator = schema_validator("policy.schema.json")
@@ -468,8 +484,13 @@ def main() -> None:
     cases_by_family: dict[str, list[str]] = {}
     family_directories = sorted(path for path in CORPUS.iterdir() if path.is_dir())
     for family_directory in family_directories:
-        if not FAMILY_PATTERN.fullmatch(family_directory.name):
-            errors.append(f"invalid family directory: {family_directory.name}")
+        if family_directory.name in NON_FARE_CORPORA:
+            # FAIP protocol fixtures have their own validator. They deliberately live beside
+            # fare-vector families so a release can carry one versioned conformance corpus.
+            continue
+        directory_error = fare_family_directory_error(family_directory.name)
+        if directory_error is not None:
+            errors.append(directory_error)
             continue
         derivation = family_directory / "DERIVATION.md"
         if not derivation.is_file() or not derivation.read_text(encoding="utf-8").strip():
