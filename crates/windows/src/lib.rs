@@ -29,8 +29,6 @@ pub enum WindowError {
     InvalidInterval,
     /// Checked integer arithmetic overflowed.
     ArithmeticOverflow,
-    /// No anchor was supplied for an anchored window.
-    MissingAnchor,
     /// The evaluation instant precedes the immutable original anchor.
     BeforeAnchor,
     /// Billing-cycle boundaries were not strictly increasing or did not enclose the instant.
@@ -53,7 +51,6 @@ impl Display for WindowError {
             Self::ZeroValue => formatter.write_str("value must be positive"),
             Self::InvalidInterval => formatter.write_str("interval must have start before end"),
             Self::ArithmeticOverflow => formatter.write_str("window arithmetic overflowed"),
-            Self::MissingAnchor => formatter.write_str("anchored window requires an anchor"),
             Self::BeforeAnchor => formatter.write_str("instant precedes original anchor"),
             Self::InvalidBillingBoundaries => {
                 formatter.write_str("billing boundaries are invalid or do not enclose instant")
@@ -420,7 +417,7 @@ pub struct FirstUseEvaluation {
 ///
 /// # Errors
 ///
-/// Returns typed zero-duration, missing-anchor, ordering, or arithmetic failures.
+/// Returns typed zero-duration, ordering, or arithmetic failures.
 pub fn first_use(
     mut state: FirstUseState,
     at: Instant,
@@ -429,18 +426,27 @@ pub fn first_use(
     action: FirstUseAction,
 ) -> Result<FirstUseEvaluation, WindowError> {
     let duration = positive_seconds(duration_seconds)?;
-    if state.original_anchor.is_none()
-        && matches!(
-            action,
-            FirstUseAction::EligibleUse | FirstUseAction::Activate
-        )
-    {
+    let opens_initial = match expiry {
+        FirstUseExpiry::RestartOnNextUse | FirstUseExpiry::TileFromAnchor => {
+            matches!(
+                action,
+                FirstUseAction::EligibleUse | FirstUseAction::Activate
+            )
+        }
+        FirstUseExpiry::Dormant => matches!(action, FirstUseAction::Activate),
+    };
+    if state.original_anchor.is_none() && opens_initial {
         state.original_anchor = Some(at);
         state.active_anchor = Some(at);
     }
     match expiry {
         FirstUseExpiry::TileFromAnchor => {
-            let anchor = state.original_anchor.ok_or(WindowError::MissingAnchor)?;
+            let Some(anchor) = state.original_anchor else {
+                return Ok(FirstUseEvaluation {
+                    state,
+                    window: None,
+                });
+            };
             if at < anchor {
                 return Err(WindowError::BeforeAnchor);
             }
@@ -1096,6 +1102,25 @@ mod properties {
                 FirstUseAction::EligibleUse,
             ));
             assert_eq!(dormant.window, None);
+            let empty = FirstUseState::default();
+            let dormant_before_activation = ok(first_use(
+                empty,
+                at,
+                86_400,
+                FirstUseExpiry::Dormant,
+                FirstUseAction::EligibleUse,
+            ));
+            assert_eq!(dormant_before_activation.state, empty);
+            assert_eq!(dormant_before_activation.window, None);
+            let tile_before_first_use = ok(first_use(
+                empty,
+                at,
+                86_400,
+                FirstUseExpiry::TileFromAnchor,
+                FirstUseAction::Observe,
+            ));
+            assert_eq!(tile_before_first_use.state, empty);
+            assert_eq!(tile_before_first_use.window, None);
         }
     }
 
