@@ -192,6 +192,37 @@ fn ledger_prefix_is_append_only_or_fails_loudly() {
 }
 
 #[test]
+fn ledger_prefix_monotonicity_holds_for_generated_history_extensions() {
+    for history_len in 1..=8 {
+        let candidates: Vec<CandidateAction> = (0..history_len)
+            .map(|index| {
+                action(
+                    &format!("action_{index:02}"),
+                    "SINGLE",
+                    10,
+                    "rule",
+                    as_i64((index * 53) % 211 + 1),
+                    &[index],
+                )
+            })
+            .collect();
+        let full = solved(&request(history_len, candidates.clone()));
+        for prefix_len in 1..=history_len {
+            let prefix_candidates = candidates[..prefix_len].to_vec();
+            let prefix = solved(&request(prefix_len, prefix_candidates));
+            assert_eq!(
+                &full.ledger[..prefix.ledger.len()],
+                prefix.ledger,
+                "history {history_len}, prefix {prefix_len}"
+            );
+            let mut verified = request(history_len, candidates.clone());
+            verified.committed_ledger_prefix = prefix.ledger;
+            assert_eq!(solved(&verified), full);
+        }
+    }
+}
+
+#[test]
 fn ledger_projection_is_causal_and_omits_zero_cost_actions() {
     let result = solved(&request(
         3,
@@ -246,6 +277,79 @@ fn invalid_inputs_report_stable_typed_failures() {
             obligation_index: 1
         })
     );
+}
+
+#[test]
+fn identity_currency_cost_and_feasibility_failures_are_typed() {
+    let mut duplicate_obligation = request(
+        2,
+        vec![
+            action("a", "PRODUCT", 10, "rule", 1, &[0]),
+            action("b", "PRODUCT", 10, "rule", 1, &[1]),
+        ],
+    );
+    duplicate_obligation.obligations[1].id = "obligation_0".to_owned();
+    assert_eq!(
+        solve(&duplicate_obligation),
+        Err(SolveError::DuplicateObligationId {
+            obligation_id: "obligation_0".to_owned()
+        })
+    );
+
+    let duplicate_action = request(
+        1,
+        vec![
+            action("same", "A", 10, "rule", 1, &[0]),
+            action("same", "B", 10, "rule", 1, &[0]),
+        ],
+    );
+    assert_eq!(
+        solve(&duplicate_action),
+        Err(SolveError::DuplicateActionId {
+            action_id: "same".to_owned()
+        })
+    );
+
+    let mut currency = request(1, vec![action("action", "A", 10, "rule", 1, &[0])]);
+    let usd = match CurrencyCode::new("USD") {
+        Ok(currency) => currency,
+        Err(error) => panic!("fixture currency failed: {error}"),
+    };
+    currency.candidates[0].cost = Money::new(1, usd.clone());
+    assert_eq!(
+        solve(&currency),
+        Err(SolveError::CurrencyMismatch {
+            action_id: "action".to_owned(),
+            expected: eur(),
+            actual: usd,
+        })
+    );
+
+    let negative = request(1, vec![action("action", "A", 10, "rule", -1, &[0])]);
+    assert_eq!(
+        solve(&negative),
+        Err(SolveError::NegativeCost {
+            action_id: "action".to_owned(),
+            amount_minor: -1,
+        })
+    );
+
+    let infeasible = request(1, Vec::new());
+    assert_eq!(
+        solve(&infeasible),
+        Err(SolveError::Infeasible {
+            obligation_id: "obligation_0".to_owned()
+        })
+    );
+
+    let overflow = request(
+        2,
+        vec![
+            action("a", "A", 10, "rule", i64::MAX, &[0]),
+            action("b", "B", 10, "rule", i64::MAX, &[1]),
+        ],
+    );
+    assert_eq!(solve(&overflow), Err(SolveError::MoneyOverflow));
 }
 
 #[test]
