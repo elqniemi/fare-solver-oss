@@ -109,6 +109,50 @@ message ExplanationGraph {
   repeated ExplanationNode nodes = 2;
 }
 
+// Exact total accumulated in a named policy period.
+message PeriodTotal {
+  // Stable period or window instance identifier.
+  string period_ref = 1;
+  // Nonnegative exact total.
+  DecisionMoneyAmount total = 2;
+}
+
+// Passenger-facing settlement direction and exact amount.
+message SettlementInstruction {
+  // Settlement direction.
+  enum Action {
+    // Action was not supplied.
+    ACTION_UNSPECIFIED = 0;
+    // Collect the amount from the passenger settlement account.
+    ACTION_COLLECT = 1;
+    // Refund the amount to the passenger settlement account.
+    ACTION_REFUND = 2;
+    // No settlement movement is required.
+    ACTION_NONE = 3;
+  }
+
+  // Direction of the settlement movement.
+  Action action = 1;
+  // Nonnegative exact movement amount.
+  DecisionMoneyAmount amount = 2;
+}
+
+// Product entitlement held after applying the decision.
+message DecisionEntitlement {
+  string entitlement_ref = 1;
+  string product_ref = 2;
+  string valid_from = 3;
+  string valid_until = 4;
+}
+
+// Canonical selected action covering one abstract obligation.
+message PlanStep {
+  string obligation_ref = 1;
+  string action = 2;
+  repeated string rule_ids = 3;
+  repeated string event_ids = 4;
+}
+
 // Immutable engine decision and append-only semantic ledger delta.
 message Decision {
   string schema_version = 1;
@@ -117,14 +161,18 @@ message Decision {
   CoverageStatus coverage_status = 4;
   Finality finality = 5;
   repeated LedgerEntry ledger_delta = 6;
-  ExplanationGraph explanation = 7;
-  string authored_policy_digest = 8;
-  string compiled_ir_digest = 9;
-  string policy_schema_version = 10;
-  string tzdb_version = 11;
-  string solver_version = 12;
-  SolverProfile solver_profile = 13;
-  string engine_artifact = 14;
-  repeated string price_epoch_digests = 15;
-  bytes snapshot = 16;
+  repeated PeriodTotal period_totals = 7;
+  SettlementInstruction settlement_instruction = 8;
+  repeated DecisionEntitlement entitlements = 9;
+  repeated PlanStep plan = 10;
+  ExplanationGraph explanation = 11;
+  string authored_policy_digest = 12;
+  string compiled_ir_digest = 13;
+  string policy_schema_version = 14;
+  string tzdb_version = 15;
+  string solver_version = 16;
+  SolverProfile solver_profile = 17;
+  string engine_artifact = 18;
+  repeated string price_epoch_digests = 19;
+  bytes snapshot = 20;
 }
