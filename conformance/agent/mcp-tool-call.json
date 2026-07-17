@@ -1,0 +1,26 @@
+{
+  "fixture": "mcp-tool-call",
+  "method": "tools/call",
+  "params": {
+    "name": "fare.decision.get",
+    "arguments": { "resource_ref": "decision_CF_P01_flat_single" }
+  },
+  "result": {
+    "isError": false,
+    "structuredContent": {
+      "profile_version": "1.0",
+      "protocol": { "name": "mcp", "version": "2025-11-25" },
+      "operation": "fare.decision.get",
+      "invocation_id": "inv_mcp_0001",
+      "request_digest": "sha256:c956df95b98997e9f6a7766445221551d4053018153cc2864a6cdb63669914df",
+      "result_digest": "sha256:97aafdb6133a59884cf7499ad1266c8156d78d1b4facb0f8469d2a0085a2e2dc",
+      "status": "success",
+      "media_type": "application/vnd.fare-solver.decision+json;version=1",
+      "payload": {
+        "resource_uri": "fare://v1/decisions/decision_CF_P01_flat_single",
+        "media_type": "application/vnd.fare-solver.decision+json;version=1",
+        "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    }
+  }
+}

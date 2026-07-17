@@ -295,11 +295,13 @@ pub fn load_case(directory: &Path) -> Result<LoadedCase, LoadError> {
     })
 }
 
-/// Load the complete corpus in deterministic family/case byte order.
+/// Load the complete `CF-*` corpus in deterministic family/case byte order.
 ///
 /// # Errors
 ///
-/// Returns [`LoadError`] on the first malformed family or case; invalid cases are never skipped.
+/// The separately validated `agent/` protocol corpus is not an engine-vector family. Returns
+/// [`LoadError`] on the first malformed `CF-*` family or case; invalid engine cases are never
+/// skipped.
 pub fn load_corpus(root: &Path) -> Result<Vec<LoadedCase>, LoadError> {
     let mut cases = Vec::new();
     for family_entry in directory_entries(root)? {
@@ -315,6 +317,9 @@ pub fn load_corpus(root: &Path) -> Result<Vec<LoadedCase>, LoadError> {
         }
         let family_path = family_entry.path();
         let family_name = utf8_name(&family_path)?;
+        if family_name == "agent" {
+            continue;
+        }
         if !family_name.starts_with("CF-") {
             return Err(LoadError::Layout(format!(
                 "{}: invalid family name",

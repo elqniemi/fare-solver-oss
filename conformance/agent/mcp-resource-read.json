@@ -1,0 +1,8 @@
+{
+  "fixture": "mcp-resource-read",
+  "method": "resources/read",
+  "params": { "uri": "fare://v1/decisions/decision_CF_P01_flat_single" },
+  "source": "conformance/CF-P01/flat-single/expected-decision.json",
+  "mime_type": "application/vnd.fare-solver.decision+json;version=1",
+  "expected_byte_equality": true
+}
