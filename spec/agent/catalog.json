@@ -1,0 +1,1321 @@
+{
+  "profile_version": "1.0",
+  "protocols": {
+    "mcp": "2025-11-25",
+    "a2a": "1.0"
+  },
+  "a2a_extension_uri": "https://fare-solver.org/faip/extensions/v1",
+  "operation_classes": [
+    "read",
+    "compute",
+    "account_mutation",
+    "privileged_control"
+  ],
+  "error_codes": [
+    "account_version_conflict",
+    "approval_required",
+    "approval_separation_violation",
+    "canceled",
+    "conflict",
+    "deadline_exceeded",
+    "forbidden",
+    "idempotency_conflict",
+    "idempotency_key_required",
+    "internal",
+    "invalid_argument",
+    "not_found",
+    "out_of_profile",
+    "unauthorized",
+    "unsupported_operation",
+    "unsupported_profile_version",
+    "unsupported_protocol_version",
+    "validation_failed"
+  ],
+  "media_types": [
+    "application/vnd.fare-solver.account-state+protobuf;version=1",
+    "application/vnd.fare-solver.audit+json;version=1",
+    "application/vnd.fare-solver.certificate+json;version=1",
+    "application/vnd.fare-solver.conformance+json;version=1",
+    "application/vnd.fare-solver.decision+json;version=1",
+    "application/vnd.fare-solver.error+json;version=1",
+    "application/vnd.fare-solver.event+json;version=1",
+    "application/vnd.fare-solver.explanation+json;version=1",
+    "application/vnd.fare-solver.export+protobuf;version=1",
+    "application/vnd.fare-solver.faip+json;version=1",
+    "application/vnd.fare-solver.ledger+protobuf;version=1",
+    "application/vnd.fare-solver.policy+json;version=1",
+    "application/vnd.fare-solver.price-epoch+protobuf;version=1",
+    "application/vnd.fare-solver.taxonomy+json;version=1",
+    "application/vnd.fare-solver.workflow+json;version=1"
+  ],
+  "tools": [
+    {
+      "name": "fare.account.event.append",
+      "domain_operation": "POST /v1/accounts/{ref}/events",
+      "operation_class": "account_mutation",
+      "input_schema": "operations.schema.json#/$defs/eventAppendInput",
+      "output_schema": "operations.schema.json#/$defs/mutationOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:account:write"
+      ],
+      "side_effects": "durable_append",
+      "idempotency": "required_canonical_digest",
+      "account_version": "optional_precondition",
+      "canonical_errors": [
+        "account_version_conflict",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ],
+      "a2a_skill_id": "fare-account-event-append"
+    },
+    {
+      "name": "fare.account.events.append_batch",
+      "domain_operation": "POST /v1/accounts/{ref}/events:batch",
+      "operation_class": "account_mutation",
+      "input_schema": "operations.schema.json#/$defs/eventBatchInput",
+      "output_schema": "operations.schema.json#/$defs/mutationOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:account:write"
+      ],
+      "side_effects": "durable_append",
+      "idempotency": "required_canonical_digest",
+      "account_version": "optional_precondition",
+      "canonical_errors": [
+        "account_version_conflict",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ],
+      "a2a_skill_id": "fare-account-events-append-batch"
+    },
+    {
+      "name": "fare.account.finalize",
+      "domain_operation": "POST /v1/accounts/{ref}:finalize",
+      "operation_class": "account_mutation",
+      "input_schema": "operations.schema.json#/$defs/finalizeInput",
+      "output_schema": "operations.schema.json#/$defs/mutationOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:account:finalize"
+      ],
+      "side_effects": "durable_append",
+      "idempotency": "required_canonical_digest",
+      "account_version": "required_precondition",
+      "canonical_errors": [
+        "account_version_conflict",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ],
+      "a2a_skill_id": "fare-account-finalize"
+    },
+    {
+      "name": "fare.account.ledger.get",
+      "domain_operation": "GET /v1/accounts/{ref}/ledger",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/resourceLinkOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:account:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.ledger+protobuf;version=1"
+      ],
+      "a2a_skill_id": "fare-account-ledger-get"
+    },
+    {
+      "name": "fare.account.state.get",
+      "domain_operation": "GET /v1/accounts/{ref}/state",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/resourceLinkOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:account:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.account-state+protobuf;version=1"
+      ],
+      "a2a_skill_id": "fare-account-state-get"
+    },
+    {
+      "name": "fare.conformance.run",
+      "domain_operation": "fare conformance run",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/conformanceInput",
+      "output_schema": "operations.schema.json#/$defs/conformanceOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:conformance:execute"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.conformance+json;version=1"
+      ],
+      "a2a_skill_id": "fare-conformance-run"
+    },
+    {
+      "name": "fare.decision.get",
+      "domain_operation": "GET /v1/decisions/{id}",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/decisionOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:decision:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ],
+      "a2a_skill_id": "fare-decision-get"
+    },
+    {
+      "name": "fare.explain",
+      "domain_operation": "fare explain",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/explainInput",
+      "output_schema": "operations.schema.json#/$defs/explanationOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:decision:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.explanation+json;version=1"
+      ],
+      "a2a_skill_id": "fare-explain"
+    },
+    {
+      "name": "fare.explanation.get",
+      "domain_operation": "GET decision explanation graph",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/explanationOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:decision:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.explanation+json;version=1"
+      ],
+      "a2a_skill_id": "fare-explanation-get"
+    },
+    {
+      "name": "fare.export.get",
+      "domain_operation": "GET managed export",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/resourceLinkOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:export:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.export+protobuf;version=1"
+      ],
+      "a2a_skill_id": "fare-export-get"
+    },
+    {
+      "name": "fare.policy.activation.request",
+      "domain_operation": "POST /v1/policies/{digest}:activate (request stage only)",
+      "operation_class": "privileged_control",
+      "input_schema": "operations.schema.json#/$defs/activationRequestInput",
+      "output_schema": "operations.schema.json#/$defs/controlOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:policy:activate"
+      ],
+      "side_effects": "control_workflow_append",
+      "idempotency": "required_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "approval_required",
+        "approval_separation_violation",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.workflow+json;version=1"
+      ],
+      "a2a_skill_id": "fare-policy-activation-request"
+    },
+    {
+      "name": "fare.policy.compile",
+      "domain_operation": "fare policy compile",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/policyInput",
+      "output_schema": "operations.schema.json#/$defs/policyCompileOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:policy:write"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.certificate+json;version=1"
+      ],
+      "a2a_skill_id": "fare-policy-compile"
+    },
+    {
+      "name": "fare.policy.digest",
+      "domain_operation": "fare policy digest",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/policyInput",
+      "output_schema": "operations.schema.json#/$defs/policyDigestOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:policy:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.policy+json;version=1"
+      ],
+      "a2a_skill_id": "fare-policy-digest"
+    },
+    {
+      "name": "fare.policy.package.upload",
+      "domain_operation": "POST /v1/policies",
+      "operation_class": "privileged_control",
+      "input_schema": "operations.schema.json#/$defs/policyUploadInput",
+      "output_schema": "operations.schema.json#/$defs/controlOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:policy:write"
+      ],
+      "side_effects": "control_workflow_append",
+      "idempotency": "required_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "approval_required",
+        "approval_separation_violation",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.workflow+json;version=1"
+      ],
+      "a2a_skill_id": "fare-policy-package-upload"
+    },
+    {
+      "name": "fare.policy.simulate",
+      "domain_operation": "POST /v1/policies:simulate",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/simulationInput",
+      "output_schema": "operations.schema.json#/$defs/simulationOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:policy:simulate"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ],
+      "a2a_skill_id": "fare-policy-simulate"
+    },
+    {
+      "name": "fare.policy.validate",
+      "domain_operation": "POST /v1/policies:validate",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/policyInput",
+      "output_schema": "operations.schema.json#/$defs/policyValidationOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:policy:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.policy+json;version=1"
+      ],
+      "a2a_skill_id": "fare-policy-validate"
+    },
+    {
+      "name": "fare.price_epoch.get",
+      "domain_operation": "GET /v1/price-epochs/{digest}",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/resourceLinkOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:price_epoch:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.price-epoch+protobuf;version=1"
+      ],
+      "a2a_skill_id": "fare-price-epoch-get"
+    },
+    {
+      "name": "fare.price_epoch.publish",
+      "domain_operation": "POST /v1/price-epochs",
+      "operation_class": "privileged_control",
+      "input_schema": "operations.schema.json#/$defs/priceEpochPublishInput",
+      "output_schema": "operations.schema.json#/$defs/controlOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:price_epoch:publish"
+      ],
+      "side_effects": "control_workflow_append",
+      "idempotency": "required_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "approval_required",
+        "approval_separation_violation",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.workflow+json;version=1"
+      ],
+      "a2a_skill_id": "fare-price-epoch-publish"
+    },
+    {
+      "name": "fare.quote",
+      "domain_operation": "POST /v1/quotes",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/solveInput",
+      "output_schema": "operations.schema.json#/$defs/decisionOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:quote:execute"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ],
+      "a2a_skill_id": "fare-quote"
+    },
+    {
+      "name": "fare.solve",
+      "domain_operation": "POST /v1/solve",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/solveInput",
+      "output_schema": "operations.schema.json#/$defs/decisionOutput",
+      "protobuf_input": "fare_solver.agent.v1.OperationRequest",
+      "protobuf_output": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scopes": [
+        "fare:solve:execute"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "account_version": "not_applicable",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_media_types": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_media_types": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ],
+      "a2a_skill_id": "fare-solve"
+    }
+  ],
+  "resources": [
+    {
+      "name": "fare.resource.audit",
+      "uri_template": "fare://v1/audit/{opaque_ref}",
+      "media_type": "application/vnd.fare-solver.audit+json;version=1",
+      "schema_ref": "audit.schema.json",
+      "protobuf_type": "fare_solver.agent.v1.InvocationAudit",
+      "required_scope": "fare:audit:read",
+      "authorization": "credential_scoped",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.certificate",
+      "uri_template": "fare://v1/certificates/{opaque_ref}",
+      "media_type": "application/vnd.fare-solver.certificate+json;version=1",
+      "schema_ref": null,
+      "protobuf_type": null,
+      "required_scope": "fare:policy:read",
+      "authorization": "credential_scoped",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.decision",
+      "uri_template": "fare://v1/decisions/{opaque_ref}",
+      "media_type": "application/vnd.fare-solver.decision+json;version=1",
+      "schema_ref": "../decision.schema.json",
+      "protobuf_type": "fare_solver.v1.Decision",
+      "required_scope": "fare:decision:read",
+      "authorization": "credential_scoped",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.explanation",
+      "uri_template": "fare://v1/explanations/{opaque_ref}",
+      "media_type": "application/vnd.fare-solver.explanation+json;version=1",
+      "schema_ref": "../decision.schema.json#/$defs/explanationGraph",
+      "protobuf_type": "fare_solver.v1.ExplanationGraph",
+      "required_scope": "fare:decision:read",
+      "authorization": "credential_scoped",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.ledger",
+      "uri_template": "fare://v1/ledgers/{opaque_ref}",
+      "media_type": "application/vnd.fare-solver.ledger+protobuf;version=1",
+      "schema_ref": null,
+      "protobuf_type": null,
+      "required_scope": "fare:account:read",
+      "authorization": "credential_scoped",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.price_epoch",
+      "uri_template": "fare://v1/price-epochs/{opaque_ref}",
+      "media_type": "application/vnd.fare-solver.price-epoch+protobuf;version=1",
+      "schema_ref": null,
+      "protobuf_type": "fare_solver.v1.PriceEpochInput",
+      "required_scope": "fare:price_epoch:read",
+      "authorization": "credential_scoped",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.schema.decision",
+      "uri_template": "fare://v1/schemas/decision",
+      "media_type": "application/vnd.fare-solver.decision+json;version=1",
+      "schema_ref": "../decision.schema.json",
+      "protobuf_type": "fare_solver.v1.Decision",
+      "required_scope": "fare:schema:read",
+      "authorization": "public",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.schema.event",
+      "uri_template": "fare://v1/schemas/event",
+      "media_type": "application/vnd.fare-solver.event+json;version=1",
+      "schema_ref": "../fare-event.schema.json",
+      "protobuf_type": "fare_solver.v1.FareEvent",
+      "required_scope": "fare:schema:read",
+      "authorization": "public",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.schema.faip",
+      "uri_template": "fare://v1/schemas/faip",
+      "media_type": "application/vnd.fare-solver.faip+json;version=1",
+      "schema_ref": "catalog.schema.json",
+      "protobuf_type": "fare_solver.agent.v1.OperationEnvelope",
+      "required_scope": "fare:schema:read",
+      "authorization": "public",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.schema.policy",
+      "uri_template": "fare://v1/schemas/policy",
+      "media_type": "application/vnd.fare-solver.policy+json;version=1",
+      "schema_ref": "../policy.schema.json",
+      "protobuf_type": null,
+      "required_scope": "fare:schema:read",
+      "authorization": "public",
+      "bounded": true
+    },
+    {
+      "name": "fare.resource.taxonomy",
+      "uri_template": "fare://v1/taxonomy",
+      "media_type": "application/vnd.fare-solver.taxonomy+json;version=1",
+      "schema_ref": null,
+      "protobuf_type": null,
+      "required_scope": "fare:schema:read",
+      "authorization": "public",
+      "bounded": true
+    }
+  ],
+  "skills": [
+    {
+      "id": "fare-account-event-append",
+      "tool": "fare.account.event.append",
+      "operation_class": "account_mutation",
+      "input_schema": "operations.schema.json#/$defs/eventAppendInput",
+      "output_schema": "operations.schema.json#/$defs/mutationOutput",
+      "required_scopes": [
+        "fare:account:write"
+      ],
+      "side_effects": "durable_append",
+      "idempotency": "required_canonical_digest",
+      "canonical_errors": [
+        "account_version_conflict",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-account-events-append-batch",
+      "tool": "fare.account.events.append_batch",
+      "operation_class": "account_mutation",
+      "input_schema": "operations.schema.json#/$defs/eventBatchInput",
+      "output_schema": "operations.schema.json#/$defs/mutationOutput",
+      "required_scopes": [
+        "fare:account:write"
+      ],
+      "side_effects": "durable_append",
+      "idempotency": "required_canonical_digest",
+      "canonical_errors": [
+        "account_version_conflict",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-account-finalize",
+      "tool": "fare.account.finalize",
+      "operation_class": "account_mutation",
+      "input_schema": "operations.schema.json#/$defs/finalizeInput",
+      "output_schema": "operations.schema.json#/$defs/mutationOutput",
+      "required_scopes": [
+        "fare:account:finalize"
+      ],
+      "side_effects": "durable_append",
+      "idempotency": "required_canonical_digest",
+      "canonical_errors": [
+        "account_version_conflict",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-account-ledger-get",
+      "tool": "fare.account.ledger.get",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/resourceLinkOutput",
+      "required_scopes": [
+        "fare:account:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.ledger+protobuf;version=1"
+      ]
+    },
+    {
+      "id": "fare-account-state-get",
+      "tool": "fare.account.state.get",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/resourceLinkOutput",
+      "required_scopes": [
+        "fare:account:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.account-state+protobuf;version=1"
+      ]
+    },
+    {
+      "id": "fare-conformance-run",
+      "tool": "fare.conformance.run",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/conformanceInput",
+      "output_schema": "operations.schema.json#/$defs/conformanceOutput",
+      "required_scopes": [
+        "fare:conformance:execute"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.conformance+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-decision-get",
+      "tool": "fare.decision.get",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/decisionOutput",
+      "required_scopes": [
+        "fare:decision:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-explain",
+      "tool": "fare.explain",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/explainInput",
+      "output_schema": "operations.schema.json#/$defs/explanationOutput",
+      "required_scopes": [
+        "fare:decision:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.explanation+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-explanation-get",
+      "tool": "fare.explanation.get",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/explanationOutput",
+      "required_scopes": [
+        "fare:decision:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.explanation+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-export-get",
+      "tool": "fare.export.get",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/resourceLinkOutput",
+      "required_scopes": [
+        "fare:export:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.export+protobuf;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-activation-request",
+      "tool": "fare.policy.activation.request",
+      "operation_class": "privileged_control",
+      "input_schema": "operations.schema.json#/$defs/activationRequestInput",
+      "output_schema": "operations.schema.json#/$defs/controlOutput",
+      "required_scopes": [
+        "fare:policy:activate"
+      ],
+      "side_effects": "control_workflow_append",
+      "idempotency": "required_canonical_digest",
+      "canonical_errors": [
+        "approval_required",
+        "approval_separation_violation",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.workflow+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-compile",
+      "tool": "fare.policy.compile",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/policyInput",
+      "output_schema": "operations.schema.json#/$defs/policyCompileOutput",
+      "required_scopes": [
+        "fare:policy:write"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.certificate+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-digest",
+      "tool": "fare.policy.digest",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/policyInput",
+      "output_schema": "operations.schema.json#/$defs/policyDigestOutput",
+      "required_scopes": [
+        "fare:policy:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.policy+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-package-upload",
+      "tool": "fare.policy.package.upload",
+      "operation_class": "privileged_control",
+      "input_schema": "operations.schema.json#/$defs/policyUploadInput",
+      "output_schema": "operations.schema.json#/$defs/controlOutput",
+      "required_scopes": [
+        "fare:policy:write"
+      ],
+      "side_effects": "control_workflow_append",
+      "idempotency": "required_canonical_digest",
+      "canonical_errors": [
+        "approval_required",
+        "approval_separation_violation",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.workflow+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-simulate",
+      "tool": "fare.policy.simulate",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/simulationInput",
+      "output_schema": "operations.schema.json#/$defs/simulationOutput",
+      "required_scopes": [
+        "fare:policy:simulate"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-validate",
+      "tool": "fare.policy.validate",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/policyInput",
+      "output_schema": "operations.schema.json#/$defs/policyValidationOutput",
+      "required_scopes": [
+        "fare:policy:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.policy+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-price-epoch-get",
+      "tool": "fare.price_epoch.get",
+      "operation_class": "read",
+      "input_schema": "operations.schema.json#/$defs/resourceLookupInput",
+      "output_schema": "operations.schema.json#/$defs/resourceLinkOutput",
+      "required_scopes": [
+        "fare:price_epoch:read"
+      ],
+      "side_effects": "none",
+      "idempotency": "forbidden",
+      "canonical_errors": [
+        "forbidden",
+        "internal",
+        "not_found",
+        "unauthorized"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.price-epoch+protobuf;version=1"
+      ]
+    },
+    {
+      "id": "fare-price-epoch-publish",
+      "tool": "fare.price_epoch.publish",
+      "operation_class": "privileged_control",
+      "input_schema": "operations.schema.json#/$defs/priceEpochPublishInput",
+      "output_schema": "operations.schema.json#/$defs/controlOutput",
+      "required_scopes": [
+        "fare:price_epoch:publish"
+      ],
+      "side_effects": "control_workflow_append",
+      "idempotency": "required_canonical_digest",
+      "canonical_errors": [
+        "approval_required",
+        "approval_separation_violation",
+        "conflict",
+        "forbidden",
+        "idempotency_conflict",
+        "idempotency_key_required",
+        "internal",
+        "invalid_argument",
+        "unauthorized",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.workflow+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-quote",
+      "tool": "fare.quote",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/solveInput",
+      "output_schema": "operations.schema.json#/$defs/decisionOutput",
+      "required_scopes": [
+        "fare:quote:execute"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-solve",
+      "tool": "fare.solve",
+      "operation_class": "compute",
+      "input_schema": "operations.schema.json#/$defs/solveInput",
+      "output_schema": "operations.schema.json#/$defs/decisionOutput",
+      "required_scopes": [
+        "fare:solve:execute"
+      ],
+      "side_effects": "none",
+      "idempotency": "optional_canonical_digest",
+      "canonical_errors": [
+        "canceled",
+        "deadline_exceeded",
+        "internal",
+        "invalid_argument",
+        "out_of_profile",
+        "unsupported_profile_version",
+        "validation_failed"
+      ],
+      "input_modes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "output_modes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    }
+  ]
+}

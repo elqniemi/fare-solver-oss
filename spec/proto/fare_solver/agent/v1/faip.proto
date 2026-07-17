@@ -1,0 +1,135 @@
+syntax = "proto3";
+
+package fare_solver.agent.v1;
+
+import "fare_solver/v1/decision.proto";
+import "fare_solver/v1/engine.proto";
+import "fare_solver/v1/event.proto";
+
+// Side-effect and authorization class assigned by the normative FAIP catalog.
+enum OperationClass {
+  OPERATION_CLASS_UNSPECIFIED = 0;
+  OPERATION_CLASS_READ = 1;
+  OPERATION_CLASS_COMPUTE = 2;
+  OPERATION_CLASS_ACCOUNT_MUTATION = 3;
+  OPERATION_CLASS_PRIVILEGED_CONTROL = 4;
+}
+
+// Stable protocol-level failure code. Released numeric values are never reused.
+enum AgentErrorCode {
+  AGENT_ERROR_CODE_UNSPECIFIED = 0;
+  AGENT_ERROR_CODE_INVALID_ARGUMENT = 1;
+  AGENT_ERROR_CODE_VALIDATION_FAILED = 2;
+  AGENT_ERROR_CODE_UNSUPPORTED_PROTOCOL_VERSION = 3;
+  AGENT_ERROR_CODE_UNSUPPORTED_PROFILE_VERSION = 4;
+  AGENT_ERROR_CODE_UNSUPPORTED_OPERATION = 5;
+  AGENT_ERROR_CODE_UNAUTHORIZED = 6;
+  AGENT_ERROR_CODE_FORBIDDEN = 7;
+  AGENT_ERROR_CODE_NOT_FOUND = 8;
+  AGENT_ERROR_CODE_CONFLICT = 9;
+  AGENT_ERROR_CODE_IDEMPOTENCY_KEY_REQUIRED = 10;
+  AGENT_ERROR_CODE_IDEMPOTENCY_CONFLICT = 11;
+  AGENT_ERROR_CODE_ACCOUNT_VERSION_CONFLICT = 12;
+  AGENT_ERROR_CODE_APPROVAL_REQUIRED = 13;
+  AGENT_ERROR_CODE_APPROVAL_SEPARATION_VIOLATION = 14;
+  AGENT_ERROR_CODE_OUT_OF_PROFILE = 15;
+  AGENT_ERROR_CODE_CANCELED = 16;
+  AGENT_ERROR_CODE_DEADLINE_EXCEEDED = 17;
+  AGENT_ERROR_CODE_INTERNAL = 18;
+}
+
+// Canonical JSON bytes whose media type determines the referenced JSON Schema.
+message CanonicalJsonPayload {
+  // Registered FAIP media type, including its version parameter.
+  string media_type = 1;
+  // RFC 8785 bytes. The receiver must reject noncanonical representations.
+  bytes canonical_json = 2;
+}
+
+// Negotiated protocol identity bound to an operation or audit fact.
+message ProtocolBinding {
+  // `mcp` or `a2a`.
+  string name = 1;
+  // `2025-11-25` for MCP or `1.0` for A2A.
+  string version = 2;
+}
+
+// Typed operation request at a protobuf-capable FAIP boundary.
+message OperationRequest {
+  string profile_version = 1;
+  string operation = 2;
+  string invocation_id = 3;
+  string request_digest = 4;
+  optional string idempotency_key = 5;
+  optional uint64 expected_account_version = 6;
+
+  // Fare-domain fields remain defined by the imported v1 messages.
+  oneof payload {
+    CanonicalJsonPayload canonical_json = 10;
+    fare_solver.v1.SolveRequest solve_request = 11;
+    fare_solver.v1.FareEvent fare_event = 12;
+    fare_solver.v1.CompiledPolicyInput compiled_policy = 13;
+    fare_solver.v1.PriceEpochInput price_epoch = 14;
+  }
+}
+
+// Successful typed result at a protobuf-capable FAIP boundary.
+message OperationSuccess {
+  string media_type = 1;
+  oneof payload {
+    CanonicalJsonPayload canonical_json = 10;
+    fare_solver.v1.Decision decision = 11;
+    fare_solver.v1.ExplanationGraph explanation = 12;
+  }
+}
+
+// Canonical protocol-level failure with structured validation details.
+message OperationFailure {
+  AgentErrorCode code = 1;
+  string message = 2;
+  bool retryable = 3;
+  repeated fare_solver.v1.ErrorIssue issues = 4;
+}
+
+// Canonical FAIP outcome. A failure never contains a partial successful result.
+message OperationEnvelope {
+  string profile_version = 1;
+  ProtocolBinding protocol = 2;
+  string operation = 3;
+  string invocation_id = 4;
+  string request_digest = 5;
+  string result_digest = 6;
+
+  oneof outcome {
+    OperationSuccess success = 10;
+    OperationFailure failure = 11;
+  }
+}
+
+// Append-only audit fact emitted after an invocation reaches a terminal state.
+message InvocationAudit {
+  string schema_version = 1;
+  string audit_id = 2;
+  string occurred_at = 3;
+  string credential_tenant_hash = 4;
+  string authenticated_subject_hash = 5;
+  string client_id_hash = 6;
+  ProtocolBinding protocol = 7;
+  string profile_version = 8;
+  string operation = 9;
+  OperationClass operation_class = 10;
+  string invocation_id = 11;
+  string request_digest = 12;
+  string result_digest = 13;
+  repeated string granted_scopes = 14;
+  optional string idempotency_key_hash = 15;
+  optional uint64 expected_account_version = 16;
+  optional uint64 result_account_version = 17;
+  optional string approval_reference_hash = 18;
+  optional string protocol_session_id_hash = 19;
+  optional string task_id_hash = 20;
+  optional string message_id_hash = 21;
+  optional string trace_id = 22;
+  string outcome = 23;
+  optional AgentErrorCode canonical_error_code = 24;
+}

@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fare-solver.org/spec/v1/agent/discovery.schema.json",
+  "title": "FAIP discovery documents v1",
+  "$defs": {
+    "mcpInitializeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocolVersion", "capabilities", "serverInfo", "instructions"],
+      "properties": {
+        "protocolVersion": { "const": "2025-11-25" },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tools", "resources"],
+          "properties": {
+            "tools": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["listChanged"],
+              "properties": { "listChanged": { "const": false } }
+            },
+            "resources": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["subscribe", "listChanged"],
+              "properties": {
+                "subscribe": { "const": false },
+                "listChanged": { "const": false }
+              }
+            }
+          }
+        },
+        "serverInfo": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "const": "fare-solver-faip" },
+            "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+          }
+        },
+        "instructions": { "type": "string", "maxLength": 1024 }
+      }
+    },
+    "mcpTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "inputSchema", "outputSchema", "annotations"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^fare\\.[a-z][a-z0-9_.]+$" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "inputSchema": { "type": "object" },
+        "outputSchema": { "type": "object" },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"],
+          "properties": {
+            "readOnlyHint": { "type": "boolean" },
+            "destructiveHint": { "type": "boolean" },
+            "idempotentHint": { "type": "boolean" },
+            "openWorldHint": { "const": false }
+          }
+        }
+      }
+    },
+    "mcpToolsListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tools"],
+      "properties": {
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/mcpTool" } }
+      }
+    },
+    "mcpResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uri", "name", "description", "mimeType"],
+      "properties": {
+        "uri": { "type": "string", "pattern": "^fare://v1/[a-z0-9_/{}/.-]+$" },
+        "name": { "type": "string", "pattern": "^fare\\.resource\\.[a-z][a-z0-9_.]+$" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "mimeType": {
+          "type": "string",
+          "pattern": "^application/vnd\\.fare-solver\\.[a-z0-9.-]+(?:\\+json|\\+protobuf);version=1$"
+        }
+      }
+    },
+    "mcpResourcesListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resources"],
+      "properties": {
+        "resources": { "type": "array", "items": { "$ref": "#/$defs/mcpResource" } }
+      }
+    },
+    "a2aAgentCard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "supportedInterfaces",
+        "version",
+        "capabilities",
+        "securitySchemes",
+        "security",
+        "defaultInputModes",
+        "defaultOutputModes",
+        "skills"
+      ],
+      "properties": {
+        "name": { "const": "Fare Solver Agent" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "supportedInterfaces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url", "protocolBinding", "protocolVersion"],
+            "properties": {
+              "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+              "protocolBinding": { "enum": ["HTTP+JSON", "JSONRPC", "GRPC"] },
+              "protocolVersion": { "const": "1.0" }
+            }
+          }
+        },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["streaming", "pushNotifications", "extendedAgentCard", "extensions"],
+          "properties": {
+            "streaming": { "type": "boolean" },
+            "pushNotifications": { "type": "boolean" },
+            "extendedAgentCard": { "type": "boolean" },
+            "extensions": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["uri", "description", "required"],
+                  "properties": {
+                    "uri": { "const": "https://fare-solver.org/faip/extensions/v1" },
+                    "description": { "type": "string", "minLength": 1 },
+                    "required": { "const": true }
+                  }
+                }
+              ],
+              "items": false
+            }
+          }
+        },
+        "securitySchemes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["oauth2"],
+          "properties": {
+            "oauth2": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["oauth2SecurityScheme"],
+              "properties": {
+                "oauth2SecurityScheme": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["description"],
+                  "properties": {
+                    "description": { "type": "string", "minLength": 1 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["oauth2"],
+              "properties": {
+                "oauth2": {
+                  "type": "array",
+                  "items": { "type": "string", "pattern": "^fare:[a-z_]+:[a-z_]+$" }
+                }
+              }
+            }
+          ],
+          "items": false
+        },
+        "defaultInputModes": {
+          "type": "array",
+          "prefixItems": [{ "const": "application/vnd.fare-solver.faip+json;version=1" }],
+          "items": false
+        },
+        "defaultOutputModes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "description", "tags", "inputModes", "outputModes"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^fare-[a-z0-9-]+$" },
+              "name": { "type": "string", "minLength": 1 },
+              "description": { "type": "string", "minLength": 1 },
+              "tags": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+              "inputModes": {
+                "type": "array",
+                "prefixItems": [{ "const": "application/vnd.fare-solver.faip+json;version=1" }],
+                "items": false
+              },
+              "outputModes": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}
