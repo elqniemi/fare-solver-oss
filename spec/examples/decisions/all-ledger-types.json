@@ -1,0 +1,223 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_test_all_entries",
+  "account_version": 42,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {
+      "entry_id": "entry_01_debit",
+      "type": "debit",
+      "effective_at": "2026-07-17T08:00:00+03:00",
+      "amount": { "minor_units": 300, "currency": "EUR" },
+      "rule_ids": ["rule_flat_fare"],
+      "event_ids": ["event_test_validate"],
+      "details": { "obligation_ref": "obligation_1" }
+    },
+    {
+      "entry_id": "entry_02_credit",
+      "type": "credit",
+      "effective_at": "2026-07-17T08:01:00+03:00",
+      "amount": { "minor_units": 50, "currency": "EUR" },
+      "rule_ids": ["rule_transfer_credit"],
+      "event_ids": ["event_test_validate"],
+      "details": { "reason": "transfer_reuse" }
+    },
+    {
+      "entry_id": "entry_03_entitlement_grant",
+      "type": "entitlement_grant",
+      "effective_at": "2026-07-17T08:02:00+03:00",
+      "rule_ids": ["rule_daily_cap_grant"],
+      "event_ids": ["event_test_validate"],
+      "product_ref": "product_day_cap",
+      "details": { "valid_until": "2026-07-18T04:30:00+03:00" }
+    },
+    {
+      "entry_id": "entry_04_entitlement_expiry",
+      "type": "entitlement_expiry",
+      "effective_at": "2026-07-18T04:30:00+03:00",
+      "rule_ids": ["rule_daily_cap_grant"],
+      "event_ids": ["event_test_cycle_boundary"],
+      "product_ref": "product_day_cap",
+      "details": { "entitlement_ref": "entitlement_day_cap_1" }
+    },
+    {
+      "entry_id": "entry_05_cap_progress",
+      "type": "cap_progress",
+      "effective_at": "2026-07-17T08:03:00+03:00",
+      "rule_ids": ["rule_daily_cap"],
+      "event_ids": ["event_test_validate"],
+      "accumulator_ref": "cap_daily_2026_07_17",
+      "details": { "metric": "spend", "progress_minor": 300 }
+    },
+    {
+      "entry_id": "entry_06_cap_reached",
+      "type": "cap_reached",
+      "effective_at": "2026-07-17T18:00:00+03:00",
+      "rule_ids": ["rule_daily_cap"],
+      "event_ids": ["event_test_validate_evening"],
+      "accumulator_ref": "cap_daily_2026_07_17",
+      "details": { "action": "grant_product", "threshold_minor": 800 }
+    },
+    {
+      "entry_id": "entry_07_product_replacement",
+      "type": "product_replacement",
+      "effective_at": "2026-07-17T18:01:00+03:00",
+      "rule_ids": ["rule_zone_upgrade"],
+      "event_ids": ["event_test_validate_evening"],
+      "product_ref": "product_abc_day",
+      "details": { "replaced_product_ref": "product_ab_day" }
+    },
+    {
+      "entry_id": "entry_08_incomplete_journey",
+      "type": "incomplete_journey",
+      "effective_at": "2026-07-17T19:00:00+03:00",
+      "rule_ids": ["rule_missing_tap_out"],
+      "event_ids": ["event_test_tap_in"],
+      "details": { "status": "maximum_fare_assessed" }
+    },
+    {
+      "entry_id": "entry_09_manual_adjustment",
+      "type": "manual_adjustment",
+      "effective_at": "2026-07-17T19:10:00+03:00",
+      "amount": { "minor_units": -100, "currency": "EUR" },
+      "rule_ids": ["rule_authorized_adjustment"],
+      "event_ids": ["event_test_correction"],
+      "details": { "reason_code": "validated_correction" }
+    },
+    {
+      "entry_id": "entry_10_clearing_allocation",
+      "type": "clearing_allocation",
+      "effective_at": "2026-07-17T19:11:00+03:00",
+      "amount": { "minor_units": 125, "currency": "EUR" },
+      "rule_ids": ["rule_operator_clearing"],
+      "event_ids": ["event_test_validate"],
+      "details": { "operator_ref": "operator_test_1" }
+    },
+    {
+      "entry_id": "entry_11_period_finalization",
+      "type": "period_finalization",
+      "effective_at": "2026-07-20T04:30:00+03:00",
+      "rule_ids": ["rule_daily_lateness"],
+      "event_ids": ["event_test_cycle_boundary"],
+      "accumulator_ref": "cap_daily_2026_07_17",
+      "details": { "final_account_version": 42 }
+    },
+    {
+      "entry_id": "entry_12_period_revision",
+      "type": "period_revision",
+      "effective_at": "2026-07-21T10:00:00+03:00",
+      "amount": { "minor_units": -25, "currency": "EUR" },
+      "rule_ids": ["rule_finalized_revision"],
+      "event_ids": ["event_test_late_correction"],
+      "accumulator_ref": "cap_daily_2026_07_17",
+      "details": { "revises_decision_id": "decision_test_prior" }
+    },
+    {
+      "entry_id": "entry_13_tier_discount",
+      "type": "tier_discount",
+      "effective_at": "2026-07-17T20:00:00+03:00",
+      "amount": { "minor_units": 75, "currency": "EUR" },
+      "rule_ids": ["rule_loyalty_tier"],
+      "event_ids": ["event_test_validate_late"],
+      "accumulator_ref": "tier_monthly_2026_07",
+      "details": { "tier": 2, "discount_basis_points": 2500 }
+    },
+    {
+      "entry_id": "entry_14_deductible_progress",
+      "type": "deductible_progress",
+      "effective_at": "2026-07-17T20:01:00+03:00",
+      "rule_ids": ["rule_regulated_deductible"],
+      "event_ids": ["event_test_validate_late"],
+      "accumulator_ref": "deductible_2026",
+      "details": { "progress_minor": 300, "threshold_minor": 1000 }
+    }
+  ],
+  "period_totals": [
+    {
+      "period_ref": "service_day_2026_07_17",
+      "total": { "minor_units": 800, "currency": "EUR" }
+    }
+  ],
+  "settlement_instruction": {
+    "action": "collect",
+    "amount": { "minor_units": 800, "currency": "EUR" }
+  },
+  "entitlements": [
+    {
+      "entitlement_ref": "entitlement_day_cap_1",
+      "product_ref": "product_day_cap",
+      "valid_from": "2026-07-17T18:00:00+03:00",
+      "valid_until": "2026-07-18T04:30:00+03:00"
+    }
+  ],
+  "plan": [
+    {
+      "obligation_ref": "obligation_1",
+      "action": "purchase_flat_fare",
+      "rule_ids": ["rule_flat_fare"],
+      "event_ids": ["event_test_validate"]
+    }
+  ],
+  "explanation": {
+    "root_node_id": "node_root",
+    "nodes": [
+      {
+        "node_id": "node_root",
+        "code": "EXACT_PLAN_SELECTED",
+        "child_node_ids": [],
+        "rule_ids": [
+          "rule_authorized_adjustment",
+          "rule_daily_cap",
+          "rule_daily_cap_grant",
+          "rule_daily_lateness",
+          "rule_finalized_revision",
+          "rule_flat_fare",
+          "rule_loyalty_tier",
+          "rule_missing_tap_out",
+          "rule_operator_clearing",
+          "rule_regulated_deductible",
+          "rule_transfer_credit",
+          "rule_zone_upgrade"
+        ],
+        "event_ids": [
+          "event_test_correction",
+          "event_test_cycle_boundary",
+          "event_test_late_correction",
+          "event_test_tap_in",
+          "event_test_validate",
+          "event_test_validate_evening",
+          "event_test_validate_late"
+        ],
+        "ledger_entry_ids": [
+          "entry_01_debit",
+          "entry_02_credit",
+          "entry_03_entitlement_grant",
+          "entry_04_entitlement_expiry",
+          "entry_05_cap_progress",
+          "entry_06_cap_reached",
+          "entry_07_product_replacement",
+          "entry_08_incomplete_journey",
+          "entry_09_manual_adjustment",
+          "entry_10_clearing_allocation",
+          "entry_11_period_finalization",
+          "entry_12_period_revision",
+          "entry_13_tier_discount",
+          "entry_14_deductible_progress"
+        ]
+      }
+    ]
+  },
+  "authored_policy_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+  "compiled_ir_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+  "policy_schema_version": "1",
+  "tzdb_version": "2026a",
+  "solver_version": "0.1.0",
+  "solver_profile": "real-time",
+  "engine_artifact": "sha256:0000000000000000000000000000000000000000000000000000000000000003",
+  "price_epoch_digests": [
+    "sha256:0000000000000000000000000000000000000000000000000000000000000004"
+  ],
+  "snapshot": "AA=="
+}
+

@@ -1,0 +1,130 @@
+syntax = "proto3";
+
+package fare_solver.v1;
+
+// Fare coverage status; it is not a payment-risk or gate-admission decision.
+enum CoverageStatus {
+  // Coverage was not evaluated.
+  COVERAGE_STATUS_UNSPECIFIED = 0;
+  // Every obligation is covered by the selected plan.
+  COVERAGE_STATUS_COVERED = 1;
+  // At least one obligation is not covered.
+  COVERAGE_STATUS_NOT_COVERED = 2;
+  // Coverage cannot be completed until declared source facts arrive.
+  COVERAGE_STATUS_INCOMPLETE = 3;
+}
+
+// Accounting finality of a decision.
+enum Finality {
+  // Finality was not supplied.
+  FINALITY_UNSPECIFIED = 0;
+  // Replayable decision whose accounting effects may be revised.
+  FINALITY_PROVISIONAL = 1;
+  // Decision finalized at the declared period boundary.
+  FINALITY_FINALIZED = 2;
+  // Revision to an already finalized decision.
+  FINALITY_REVISED = 3;
+}
+
+// Solver complexity profile certified by the policy compiler.
+enum SolverProfile {
+  // Profile was not supplied.
+  SOLVER_PROFILE_UNSPECIFIED = 0;
+  // Bounded profile for validators and synchronous APIs.
+  SOLVER_PROFILE_REAL_TIME = 1;
+  // Exact profile for reconciliation and simulation workloads.
+  SOLVER_PROFILE_EXTENDED_RECONCILIATION = 2;
+}
+
+// Ledger entry discriminator. Numeric values are stable once released.
+enum LedgerEntryType {
+  LEDGER_ENTRY_TYPE_UNSPECIFIED = 0;
+  LEDGER_ENTRY_TYPE_DEBIT = 1;
+  LEDGER_ENTRY_TYPE_CREDIT = 2;
+  LEDGER_ENTRY_TYPE_ENTITLEMENT_GRANT = 3;
+  LEDGER_ENTRY_TYPE_ENTITLEMENT_EXPIRY = 4;
+  LEDGER_ENTRY_TYPE_CAP_PROGRESS = 5;
+  LEDGER_ENTRY_TYPE_CAP_REACHED = 6;
+  LEDGER_ENTRY_TYPE_PRODUCT_REPLACEMENT = 7;
+  LEDGER_ENTRY_TYPE_INCOMPLETE_JOURNEY = 8;
+  LEDGER_ENTRY_TYPE_MANUAL_ADJUSTMENT = 9;
+  LEDGER_ENTRY_TYPE_CLEARING_ALLOCATION = 10;
+  LEDGER_ENTRY_TYPE_PERIOD_FINALIZATION = 11;
+  LEDGER_ENTRY_TYPE_PERIOD_REVISION = 12;
+  LEDGER_ENTRY_TYPE_TIER_DISCOUNT = 13;
+  LEDGER_ENTRY_TYPE_DEDUCTIBLE_PROGRESS = 14;
+}
+
+// Exact monetary effect in integer minor units.
+message DecisionMoneyAmount {
+  // Signed integer minor units; entry type determines economic direction.
+  int64 minor_units = 1;
+  // Uppercase ISO 4217 alphabetic currency code.
+  string currency = 2;
+}
+
+// One append-only semantic ledger entry.
+message LedgerEntry {
+  // Stable identifier within the account journal.
+  string entry_id = 1;
+  // Stable entry discriminator.
+  LedgerEntryType type = 2;
+  // RFC 3339 effective instant with mandatory offset.
+  string effective_at = 3;
+  // Exact monetary effect when the entry type has one.
+  optional DecisionMoneyAmount amount = 4;
+  // Policy rule IDs establishing the entry.
+  repeated string rule_ids = 5;
+  // Canonical event IDs establishing the entry.
+  repeated string event_ids = 6;
+  // Product affected by an entitlement or replacement entry.
+  optional string product_ref = 7;
+  // Cap, tier, deductible, or period instance affected by the entry.
+  optional string accumulator_ref = 8;
+  // Deterministic machine-readable semantic details encoded as canonical JSON.
+  bytes canonical_details_json = 9;
+}
+
+// Directed proof node connecting output effects to rules and source events.
+message ExplanationNode {
+  // Stable node identifier.
+  string node_id = 1;
+  // Stable machine-readable explanation code.
+  string code = 2;
+  // Child proof-node identifiers in canonical order.
+  repeated string child_node_ids = 3;
+  // Rule IDs directly evidenced by this node.
+  repeated string rule_ids = 4;
+  // Event IDs directly evidenced by this node.
+  repeated string event_ids = 5;
+  // Ledger entry IDs directly evidenced by this node.
+  repeated string ledger_entry_ids = 6;
+}
+
+// Complete explanation proof graph.
+message ExplanationGraph {
+  // Root node of the proof.
+  string root_node_id = 1;
+  // Nodes sorted by node ID for deterministic serialization.
+  repeated ExplanationNode nodes = 2;
+}
+
+// Immutable engine decision and append-only semantic ledger delta.
+message Decision {
+  string schema_version = 1;
+  string decision_id = 2;
+  uint64 account_version = 3;
+  CoverageStatus coverage_status = 4;
+  Finality finality = 5;
+  repeated LedgerEntry ledger_delta = 6;
+  ExplanationGraph explanation = 7;
+  string authored_policy_digest = 8;
+  string compiled_ir_digest = 9;
+  string policy_schema_version = 10;
+  string tzdb_version = 11;
+  string solver_version = 12;
+  SolverProfile solver_profile = 13;
+  string engine_artifact = 14;
+  repeated string price_epoch_digests = 15;
+  bytes snapshot = 16;
+}
