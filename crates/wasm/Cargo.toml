@@ -9,9 +9,14 @@ repository.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+conformance-stub = ["dep:fare-solver-conformance", "dep:wasm-bindgen"]
+conformance-divergent-stub = ["conformance-stub"]
+
 [dependencies]
+fare-solver-conformance = { version = "0.1.0", path = "../conformance", optional = true }
 fare-solver-engine = { version = "0.1.0", path = "../engine" }
+wasm-bindgen = { version = "=0.2.100", optional = true }
 
 [lints]
 workspace = true
-
