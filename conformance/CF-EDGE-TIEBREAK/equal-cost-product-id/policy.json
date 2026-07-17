@@ -41,7 +41,7 @@
       "kind": "single",
       "price_schedule_id": "base-price",
       "charging_basis": "boarding",
-      "priority": 11,
+      "priority": 10,
       "eligibility": {
         "mode_ids": [
           "bus"

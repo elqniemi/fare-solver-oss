@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "policy_id": "cf-edge-tiebreak-adversarial-rule-id",
+  "policy_id": "cf-edge-tiebreak-adversarial-product-priority",
   "currency": "EUR",
   "timezone": "Europe/Amsterdam",
   "tzdb_version": "2026a",
@@ -25,11 +25,23 @@
   ],
   "products": [
     {
-      "id": "SINGLE",
+      "id": "A_SINGLE",
       "kind": "single",
       "price_schedule_id": "base-price",
       "charging_basis": "boarding",
       "priority": 10,
+      "eligibility": {
+        "mode_ids": [
+          "bus"
+        ]
+      }
+    },
+    {
+      "id": "B_SINGLE",
+      "kind": "single",
+      "price_schedule_id": "base-price",
+      "charging_basis": "boarding",
+      "priority": 20,
       "eligibility": {
         "mode_ids": [
           "bus"

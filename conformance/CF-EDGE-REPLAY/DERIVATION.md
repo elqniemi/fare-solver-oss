@@ -5,9 +5,11 @@ fixture-backed transport evaluator is not used to derive any amount or selected 
 
 ## `late-event-canonical-order`
 
-Taxonomy: J-01, J-02. Canonical event order is the order in `events.json`.
+Taxonomy: J-01, J-02. `submission_order` ingests the 09:00 event before the late 08:00 event;
+the accepted canonical order is the order in `events.json`.
 
-1. Arithmetic: Canonical time order is 08:00 then 09:00 regardless of arrival; 300 + 300 = 600.
+1. Arithmetic: Submission order is 09:00 then 08:00; canonical time order is 08:00 then 09:00;
+   300 + 300 = 600.
 2. Product/entitlement: Each reconstructed boarding buys SINGLE.
 3. Ledger and settlement: Two ordered 300-unit debits; collect 600.
 4. Period totals: No accumulator is created.
@@ -15,7 +17,8 @@ Taxonomy: J-01, J-02. Canonical event order is the order in `events.json`.
 
 ## `identical-duplicate-dedup`
 
-Taxonomy: J-01. Canonical event order is the order in `events.json`.
+Taxonomy: J-01. `submission_order` names the exact event bytes twice; the accepted canonical set
+is the single event in `events.json`.
 
 1. Arithmetic: Two submitted copies have one event ID and identical bytes, so the accepted set contains one event; total 300.
 2. Product/entitlement: One SINGLE covers the accepted validation.

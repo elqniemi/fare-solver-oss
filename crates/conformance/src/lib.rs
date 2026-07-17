@@ -5,7 +5,7 @@
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::fs;
@@ -62,6 +62,8 @@ pub struct CaseManifest {
     pub taxonomy_ids: Vec<String>,
     /// Human-readable case intent.
     pub description: String,
+    /// Optional event-ID ingestion sequence, including idempotent duplicate submissions.
+    pub submission_order: Option<Vec<String>>,
     /// Explicit evaluation instant supplied to the engine.
     pub evaluation_at: String,
     /// SHA-256 of the canonical hand-authored expected Decision bytes.
@@ -79,6 +81,8 @@ pub struct LoadedCase {
     pub policy: Value,
     /// Canonical fare-event JSON values.
     pub events: Vec<Value>,
+    /// Exact fare-event values resolved in declared ingestion order, including duplicates.
+    pub submitted_events: Vec<Value>,
     /// Exact independently fixed compiled-IR input bytes.
     pub compiled_ir: Vec<u8>,
     /// Hand-authored expected Decision JSON value.
@@ -139,6 +143,47 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, LoadError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+fn resolve_submitted_events(
+    events: &[Value],
+    submission_order: Option<&[String]>,
+) -> Result<Vec<Value>, LoadError> {
+    let mut by_id = BTreeMap::new();
+    let mut canonical_order = Vec::with_capacity(events.len());
+    for event in events {
+        let event_id = event
+            .get("event_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| LoadError::Layout("event is missing a string event_id".to_owned()))?;
+        if by_id.insert(event_id, event).is_some() {
+            return Err(LoadError::Layout(format!(
+                "duplicate accepted event ID: {event_id}"
+            )));
+        }
+        canonical_order.push(event_id.to_owned());
+    }
+    let order = submission_order.unwrap_or(&canonical_order);
+    if order.is_empty() {
+        return Err(LoadError::Layout(
+            "submission order must not be empty".to_owned(),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut submitted = Vec::with_capacity(order.len());
+    for event_id in order {
+        let event = by_id.get(event_id.as_str()).ok_or_else(|| {
+            LoadError::Layout(format!("submission order names unknown event: {event_id}"))
+        })?;
+        seen.insert(event_id.as_str());
+        submitted.push((*event).clone());
+    }
+    if seen.len() != by_id.len() {
+        return Err(LoadError::Layout(
+            "submission order omits an accepted event".to_owned(),
+        ));
+    }
+    Ok(submitted)
 }
 
 fn directory_entries(path: &Path) -> Result<Vec<fs::DirEntry>, LoadError> {
@@ -233,13 +278,20 @@ pub fn load_case(directory: &Path) -> Result<LoadedCase, LoadError> {
         )));
     }
 
+    let policy = read_json(&directory.join("policy.json"))?;
+    let events: Vec<Value> = read_json(&directory.join("events.json"))?;
+    let submitted_events = resolve_submitted_events(&events, manifest.submission_order.as_deref())?;
+    let compiled_ir = read(&directory.join("compiled-ir.bin"))?;
+    let expected_decision = read_json(&directory.join("expected-decision.json"))?;
+
     Ok(LoadedCase {
         directory: directory.to_path_buf(),
         manifest,
-        policy: read_json(&directory.join("policy.json"))?,
-        events: read_json(&directory.join("events.json"))?,
-        compiled_ir: read(&directory.join("compiled-ir.bin"))?,
-        expected_decision: read_json(&directory.join("expected-decision.json"))?,
+        policy,
+        events,
+        submitted_events,
+        compiled_ir,
+        expected_decision,
     })
 }
 
@@ -304,7 +356,8 @@ pub fn engine_version() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{fixture_backed_stub_cases, load_corpus};
+    use super::{fixture_backed_stub_cases, load_corpus, resolve_submitted_events};
+    use serde_json::json;
     use std::collections::BTreeSet;
     use std::error::Error;
     use std::path::Path;
@@ -330,6 +383,41 @@ mod tests {
             .map(|case| case.identity)
             .collect::<Vec<_>>();
         assert_eq!(stub_identities, identities);
+        let duplicate = cases
+            .iter()
+            .find(|case| case.manifest.case_name == "identical-duplicate-dedup")
+            .ok_or("duplicate replay case is missing")?;
+        assert_eq!(duplicate.events.len(), 1);
+        assert_eq!(duplicate.submitted_events.len(), 2);
+        assert_eq!(duplicate.submitted_events[0], duplicate.submitted_events[1]);
+        let late = cases
+            .iter()
+            .find(|case| case.manifest.case_name == "late-event-canonical-order")
+            .ok_or("late replay case is missing")?;
+        assert_eq!(
+            late.submitted_events[0]["event_id"],
+            "evt_cf_edge_replay_late_event_canonical_order_2"
+        );
+        assert_eq!(
+            late.submitted_events[1]["event_id"],
+            "evt_cf_edge_replay_late_event_canonical_order_1"
+        );
         Ok(())
+    }
+
+    #[test]
+    fn submission_order_rejects_unknown_and_missing_events() {
+        let events = vec![json!({"event_id": "evt_a"}), json!({"event_id": "evt_b"})];
+        assert!(
+            resolve_submitted_events(&events, Some(&["evt_b".to_owned(), "evt_a".to_owned()]))
+                .is_ok()
+        );
+        assert!(resolve_submitted_events(
+            &events[..1],
+            Some(&["evt_a".to_owned(), "evt_a".to_owned()])
+        )
+        .is_ok());
+        assert!(resolve_submitted_events(&events, Some(&["evt_a".to_owned()])).is_err());
+        assert!(resolve_submitted_events(&events, Some(&["evt_unknown".to_owned()])).is_err());
     }
 }

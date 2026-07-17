@@ -163,6 +163,86 @@ def event_order_errors(events: list[dict[str, Any]]) -> list[str]:
     return errors
 
 
+def submission_order_errors(
+    events: list[dict[str, Any]], submission_order: Any
+) -> list[str]:
+    """Check that ingestion order resolves exactly to the canonical accepted set."""
+    if not isinstance(submission_order, list) or not submission_order:
+        return ["submission_order must be a nonempty event-ID array"]
+    if not all(isinstance(event_id, str) for event_id in submission_order):
+        return ["submission_order must contain only event IDs"]
+    accepted_ids = {event["event_id"] for event in events}
+    submitted_ids = set(submission_order)
+    errors: list[str] = []
+    unknown = submitted_ids - accepted_ids
+    missing = accepted_ids - submitted_ids
+    if unknown:
+        errors.append(f"submission_order names unknown events: {sorted(unknown)}")
+    if missing:
+        errors.append(f"submission_order omits accepted events: {sorted(missing)}")
+    return errors
+
+
+def replay_case_errors(
+    case: str, events: list[dict[str, Any]], manifest: dict[str, Any]
+) -> list[str]:
+    """Require replay edge cases to encode the ingestion behavior they claim."""
+    if case not in {"late-event-canonical-order", "identical-duplicate-dedup"}:
+        return []
+    submission_order = manifest.get("submission_order")
+    if not isinstance(submission_order, list):
+        return [f"{case} requires an explicit submission_order"]
+    if case == "late-event-canonical-order":
+        canonical_order = [event["event_id"] for event in events]
+        if submission_order == canonical_order:
+            return ["late-event-canonical-order must ingest events out of canonical order"]
+    elif len(submission_order) == len(set(submission_order)):
+        return ["identical-duplicate-dedup must submit an event ID more than once"]
+    return []
+
+
+def tie_break_case_errors(
+    case: str, policy: dict[str, Any], decision: dict[str, Any]
+) -> list[str]:
+    """Protect the authored inputs that isolate M1 objective components."""
+    if case not in {"equal-cost-product-id", "adversarial-product-priority"}:
+        return []
+    products = {product["id"]: product for product in policy["products"]}
+    required = {"A_SINGLE", "B_SINGLE"}
+    if not required <= set(products):
+        return [f"{case} requires authored A_SINGLE and B_SINGLE candidates"]
+    first = products["A_SINGLE"]
+    second = products["B_SINGLE"]
+    errors: list[str] = []
+    for field in ("kind", "price_schedule_id", "charging_basis", "eligibility"):
+        if first[field] != second[field]:
+            errors.append(f"{case} candidates differ before the claimed objective at {field}")
+    if case == "equal-cost-product-id":
+        if first["priority"] != second["priority"]:
+            errors.append("equal-cost-product-id candidates must have equal product priority")
+    elif not first["priority"] < second["priority"]:
+        errors.append(
+            "adversarial-product-priority requires A_SINGLE priority before B_SINGLE"
+        )
+    selected = decision["ledger_delta"][0]["details"].get("product_ref")
+    if selected != "A_SINGLE":
+        errors.append(f"{case} must select A_SINGLE")
+    if case == "adversarial-product-priority":
+        authored_evidence_ids = set(products) | {
+            schedule["id"] for schedule in policy["price_schedules"]
+        }
+        decision_rule_ids = {
+            rule_id
+            for entry in decision["ledger_delta"]
+            for rule_id in entry["rule_ids"]
+        }
+        if not decision_rule_ids or not decision_rule_ids <= authored_evidence_ids:
+            errors.append(
+                "adversarial-product-priority evidence must reference authored semantic IDs"
+            )
+    return errors
+
+
 def prove_event_order_guards() -> None:
     """Prove the validator rejects ordering and accepted-identity mutations."""
     first = {
@@ -187,6 +267,66 @@ def prove_event_order_guards() -> None:
         raise AssertionError("event ordering guard accepted a reversed fixture")
     if "accepted events must have unique event IDs" not in event_order_errors([first, first]):
         raise AssertionError("event identity guard accepted a duplicate")
+    if submission_order_errors([first, second], [second["event_id"], first["event_id"]]):
+        raise AssertionError("submission-order guard rejected late ingestion")
+    if submission_order_errors([first], [first["event_id"], first["event_id"]]):
+        raise AssertionError("submission-order guard rejected an idempotent duplicate")
+    if not submission_order_errors([first, second], [first["event_id"]]):
+        raise AssertionError("submission-order guard accepted an omitted event")
+    if not submission_order_errors([first], ["evt_unknown"]):
+        raise AssertionError("submission-order guard accepted an unknown event")
+    late_manifest = {"submission_order": [second["event_id"], first["event_id"]]}
+    if replay_case_errors("late-event-canonical-order", [first, second], late_manifest):
+        raise AssertionError("late replay guard rejected out-of-order ingestion")
+    if not replay_case_errors("late-event-canonical-order", [first, second], {}):
+        raise AssertionError("late replay guard accepted an implicit canonical submission")
+    duplicate_manifest = {"submission_order": [first["event_id"], first["event_id"]]}
+    if replay_case_errors("identical-duplicate-dedup", [first], duplicate_manifest):
+        raise AssertionError("duplicate replay guard rejected an identical retry")
+    if not replay_case_errors(
+        "identical-duplicate-dedup", [first], {"submission_order": [first["event_id"]]}
+    ):
+        raise AssertionError("duplicate replay guard accepted a single submission")
+
+
+def prove_tie_break_guards() -> None:
+    """Prove objective-isolation guards reject the reviewed fixture mutations."""
+    policy = {
+        "price_schedules": [{"id": "base-price"}],
+        "products": [
+            {
+                "id": "A_SINGLE",
+                "kind": "single",
+                "price_schedule_id": "base-price",
+                "charging_basis": "boarding",
+                "priority": 10,
+                "eligibility": {"mode_ids": ["bus"]},
+            },
+            {
+                "id": "B_SINGLE",
+                "kind": "single",
+                "price_schedule_id": "base-price",
+                "charging_basis": "boarding",
+                "priority": 10,
+                "eligibility": {"mode_ids": ["bus"]},
+            },
+        ],
+    }
+    decision = {
+        "ledger_delta": [
+            {"details": {"product_ref": "A_SINGLE"}, "rule_ids": ["A_SINGLE"]}
+        ]
+    }
+    if tie_break_case_errors("equal-cost-product-id", policy, decision):
+        raise AssertionError("product-ID guard rejected its equal-priority control")
+    policy["products"][1]["priority"] = 20
+    if not tie_break_case_errors("equal-cost-product-id", policy, decision):
+        raise AssertionError("product-ID guard accepted unequal priorities")
+    if tie_break_case_errors("adversarial-product-priority", policy, decision):
+        raise AssertionError("product-priority guard rejected its authored control")
+    decision["ledger_delta"][0]["rule_ids"] = ["UNAUTHORED_RULE"]
+    if not tie_break_case_errors("adversarial-product-priority", policy, decision):
+        raise AssertionError("product-priority guard accepted unauthored rule evidence")
 
 
 def validate_case(
@@ -220,8 +360,13 @@ def validate_case(
         "evaluation_at",
         "expected_decision_digest",
     }
-    if not isinstance(manifest, dict) or set(manifest) != required_manifest:
-        errors.append(f"{label}: case.json must have the exact v1 field set")
+    optional_manifest = {"submission_order"}
+    if (
+        not isinstance(manifest, dict)
+        or not required_manifest <= set(manifest)
+        or not set(manifest) <= required_manifest | optional_manifest
+    ):
+        errors.append(f"{label}: case.json must have the closed v1 field set")
         return errors
     if manifest["format_version"] != "1":
         errors.append(f"{label}: unsupported format_version")
@@ -271,6 +416,19 @@ def validate_case(
         return errors
 
     errors.extend(f"{label}: {error}" for error in event_order_errors(events))
+    submission_order = manifest.get(
+        "submission_order", [event["event_id"] for event in events]
+    )
+    errors.extend(
+        f"{label}: {error}"
+        for error in submission_order_errors(events, submission_order)
+    )
+    errors.extend(
+        f"{label}: {error}" for error in replay_case_errors(case, events, manifest)
+    )
+    errors.extend(
+        f"{label}: {error}" for error in tie_break_case_errors(case, policy, decision)
+    )
 
     accounts = {event["account_ref"] for event in events}
     if len(accounts) > 1:
@@ -301,6 +459,7 @@ def validate_case(
 
 def main() -> None:
     prove_event_order_guards()
+    prove_tie_break_guards()
     policy_validator = schema_validator("policy.schema.json")
     event_validator = schema_validator("fare-event.schema.json")
     decision_validator = schema_validator("decision.schema.json")

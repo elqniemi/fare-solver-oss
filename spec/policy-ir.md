@@ -22,6 +22,9 @@ pointer, and the relevant taxonomy ID. The compiler never drops or approximates 
 Malformed values and semantic reference failures use stable issue codes and JSON pointers. All
 issues are returned in pointer/code order.
 
+Candidate product priority is compared as an ascending integer: a lower value wins. Equal priority
+continues to the canonical-ID component of the solver objective.
+
 ## Byte format
 
 Compiled IR is the byte prefix `FSIR`, zero, major version `1`, followed immediately by Fare

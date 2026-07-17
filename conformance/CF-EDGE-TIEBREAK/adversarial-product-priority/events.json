@@ -1,8 +1,8 @@
 [
   {
     "schema_version": "1",
-    "event_id": "evt_cf_edge_tiebreak_adversarial_rule_id_1",
-    "account_ref": "acct_cf_edge_tiebreak_adversarial_rule_id",
+    "event_id": "evt_cf_edge_tiebreak_adversarial_product_priority_1",
+    "account_ref": "acct_cf_edge_tiebreak_adversarial_product_priority",
     "credential_ref": "credential-test",
     "event_type": "validate",
     "occurred_at": "2026-03-10T08:00:00Z",

@@ -1,12 +1,12 @@
 {
   "schema_version": "1",
-  "decision_id": "decision_cf_edge_tiebreak_adversarial_rule_id",
+  "decision_id": "decision_cf_edge_tiebreak_adversarial_product_priority",
   "account_version": 1,
   "coverage_status": "covered",
   "finality": "provisional",
   "ledger_delta": [
     {
-      "entry_id": "entry_cf_edge_tiebreak_adversarial_rule_id_1",
+      "entry_id": "entry_cf_edge_tiebreak_adversarial_product_priority_1",
       "type": "debit",
       "effective_at": "2026-03-10T08:00:00Z",
       "amount": {
@@ -14,14 +14,14 @@
         "currency": "EUR"
       },
       "rule_ids": [
-        "rule_a"
+        "A_SINGLE"
       ],
       "event_ids": [
-        "evt_cf_edge_tiebreak_adversarial_rule_id_1"
+        "evt_cf_edge_tiebreak_adversarial_product_priority_1"
       ],
       "details": {
         "obligation_ref": "obligation_1",
-        "product_ref": "SINGLE"
+        "product_ref": "A_SINGLE"
       }
     }
   ],
@@ -37,36 +37,36 @@
   "plan": [
     {
       "obligation_ref": "obligation_1",
-      "action": "purchase:SINGLE",
+      "action": "purchase:A_SINGLE",
       "rule_ids": [
-        "rule_a"
+        "A_SINGLE"
       ],
       "event_ids": [
-        "evt_cf_edge_tiebreak_adversarial_rule_id_1"
+        "evt_cf_edge_tiebreak_adversarial_product_priority_1"
       ]
     }
   ],
   "explanation": {
-    "root_node_id": "node_cf_edge_tiebreak_adversarial_rule_id_root",
+    "root_node_id": "node_cf_edge_tiebreak_adversarial_product_priority_root",
     "nodes": [
       {
-        "node_id": "node_cf_edge_tiebreak_adversarial_rule_id_root",
+        "node_id": "node_cf_edge_tiebreak_adversarial_product_priority_root",
         "code": "HAND_DERIVED_M1_OUTCOME",
         "child_node_ids": [],
         "rule_ids": [
-          "rule_a"
+          "A_SINGLE"
         ],
         "event_ids": [
-          "evt_cf_edge_tiebreak_adversarial_rule_id_1"
+          "evt_cf_edge_tiebreak_adversarial_product_priority_1"
         ],
         "ledger_entry_ids": [
-          "entry_cf_edge_tiebreak_adversarial_rule_id_1"
+          "entry_cf_edge_tiebreak_adversarial_product_priority_1"
         ]
       }
     ]
   },
-  "authored_policy_digest": "sha256:de0ef3161582eaa0429a8d27886f571f6e7b864d628471995662d9508ff0a675",
-  "compiled_ir_digest": "sha256:8e4c7e14abea87bc2f2d8326e2f01197c413362db210cd6324779f66aeced7d2",
+  "authored_policy_digest": "sha256:8e6e201db9cf61f41bf61522598329ca6c899002b70640a87279efcfcd3bc3ba",
+  "compiled_ir_digest": "sha256:31977e58812ffad98860f5b5d9b25bf1521574e8fd293071049dc9f152fcdae6",
   "policy_schema_version": "1.0",
   "tzdb_version": "2026a",
   "solver_version": "0.1.0",
