@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "17 3 * * 0"
 
 permissions:
   contents: read
@@ -40,6 +42,21 @@ jobs:
       - run: ./scripts/check-crate-contracts.sh
       - uses: taiki-e/install-action@cargo-deny
       - run: cargo deny check
+
+  windows-fuzz:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: crates/windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-07-01
+      - uses: taiki-e/install-action@cargo-fuzz
+      - run: cargo fuzz run window_evaluation -- -max_total_time=600
 
   money-rounding-coverage:
     runs-on: ubuntu-latest
