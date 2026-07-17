@@ -1,0 +1,13 @@
+[
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_p01_validate",
+    "account_ref": "acct_cf_p01_test",
+    "credential_ref": "cred_cf_p01_test",
+    "event_type": "validate",
+    "occurred_at": "2026-03-10T08:00:00Z",
+    "source": { "source_id": "validator_cf_p01", "source_sequence": 1 },
+    "service": { "operator_ref": "operator_test", "mode": "bus", "route_ref": "route_test", "stop_ref": "stop_test_a" },
+    "event_data": { "kind": "validate", "validator_ref": "validator_cf_p01" }
+  }
+]

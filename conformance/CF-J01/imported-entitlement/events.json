@@ -1,0 +1,18 @@
+[
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_j01_entitlement",
+    "account_ref": "acct_cf_j01_test",
+    "rider_slot_refs": ["rider_cf_j01_test"],
+    "event_type": "imported_entitlement",
+    "occurred_at": "2026-03-10T07:00:00+01:00",
+    "source": { "source_id": "importer_cf_j01", "source_sequence": 1 },
+    "event_data": {
+      "kind": "imported_entitlement",
+      "entitlement_ref": "entitlement_cf_j01_month",
+      "product_ref": "MONTH_PASS",
+      "valid_from": "2026-03-01T00:00:00+01:00",
+      "valid_until": "2026-04-01T00:00:00+02:00"
+    }
+  }
+]

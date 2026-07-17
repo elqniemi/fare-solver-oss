@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Validate v1 conformance layout, schemas, semantics, and hand-authored bytes."""
+
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from jsonschema import Draft202012Validator, FormatChecker
+
+from canonical_json import digest, load
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CORPUS = ROOT / "conformance"
+EXPECTED_FILES = {
+    "case.json",
+    "policy.json",
+    "events.json",
+    "compiled-ir.bin",
+    "expected-decision.json",
+}
+FAMILY_PATTERN = re.compile(r"^CF-[A-Z0-9-]+$")
+CASE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+TAXONOMY_PATTERN = re.compile(r"^(?:P|W|C|J|G)-[0-9]{2}$")
+DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def decision_semantic_errors(decision: dict[str, Any]) -> list[str]:
+    """Check append-only ledger and explanation graph invariants."""
+    errors: list[str] = []
+    ledger = decision["ledger_delta"]
+    ledger_ids = [entry["entry_id"] for entry in ledger]
+    if len(ledger_ids) != len(set(ledger_ids)):
+        errors.append("ledger entry IDs must be unique")
+    effective_times = [datetime.fromisoformat(entry["effective_at"]) for entry in ledger]
+    if effective_times != sorted(effective_times):
+        errors.append("ledger entries must be in causal effective-time order")
+    entry_types = {entry["type"] for entry in ledger}
+    if "period_revision" in entry_types and decision["finality"] != "revised":
+        errors.append("a period revision requires revised finality")
+    if "period_finalization" in entry_types and decision["finality"] == "provisional":
+        errors.append("a provisional decision cannot finalize a period")
+
+    nodes = decision["explanation"]["nodes"]
+    node_ids = [node["node_id"] for node in nodes]
+    if len(node_ids) != len(set(node_ids)):
+        errors.append("explanation node IDs must be unique")
+        return errors
+    by_id = {node["node_id"]: node for node in nodes}
+    root = decision["explanation"]["root_node_id"]
+    if root not in by_id:
+        errors.append("explanation root must exist")
+        return errors
+    if any(set(node["child_node_ids"]) - set(by_id) for node in nodes):
+        errors.append("explanation child references must exist")
+        return errors
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def walk(node_id: str) -> None:
+        if node_id in visiting:
+            errors.append("explanation graph must be acyclic")
+            return
+        if node_id in visited:
+            return
+        visiting.add(node_id)
+        for child_id in by_id[node_id]["child_node_ids"]:
+            walk(child_id)
+        visiting.remove(node_id)
+        visited.add(node_id)
+
+    walk(root)
+    if set(by_id) != visited:
+        errors.append("every explanation node must be root-reachable")
+    references = Counter(
+        entry_id for node in nodes for entry_id in node["ledger_entry_ids"]
+    )
+    if set(references) != set(ledger_ids) or any(count != 1 for count in references.values()):
+        errors.append("every ledger entry must be explained exactly once")
+    if any(not entry["rule_ids"] or not entry["event_ids"] for entry in ledger):
+        errors.append("every ledger entry requires rule and event evidence")
+    return errors
+
+
+def schema_validator(name: str) -> Draft202012Validator:
+    schema = json.loads((ROOT / "spec" / name).read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema, format_checker=FormatChecker())
+
+
+def schema_errors(
+    validator: Draft202012Validator, value: Any, label: str
+) -> list[str]:
+    return [
+        f"{label}/{'/'.join(map(str, error.absolute_path))}: {error.message}"
+        for error in sorted(
+            validator.iter_errors(value), key=lambda error: list(error.absolute_path)
+        )
+    ]
+
+
+def validate_case(
+    family_directory: Path,
+    case_directory: Path,
+    policy_validator: Draft202012Validator,
+    event_validator: Draft202012Validator,
+    decision_validator: Draft202012Validator,
+) -> list[str]:
+    errors: list[str] = []
+    family = family_directory.name
+    case = case_directory.name
+    label = f"{family}/{case}"
+    actual_files = {path.name for path in case_directory.iterdir() if path.is_file()}
+    if actual_files != EXPECTED_FILES:
+        errors.append(
+            f"{label}: files differ; missing={sorted(EXPECTED_FILES - actual_files)}, "
+            f"extra={sorted(actual_files - EXPECTED_FILES)}"
+        )
+        return errors
+    if any(path.is_symlink() for path in case_directory.iterdir()):
+        errors.append(f"{label}: symlinks are forbidden")
+
+    manifest = load(case_directory / "case.json")
+    required_manifest = {
+        "format_version",
+        "family",
+        "case",
+        "taxonomy_ids",
+        "description",
+        "evaluation_at",
+        "expected_decision_digest",
+    }
+    if not isinstance(manifest, dict) or set(manifest) != required_manifest:
+        errors.append(f"{label}: case.json must have the exact v1 field set")
+        return errors
+    if manifest["format_version"] != "1":
+        errors.append(f"{label}: unsupported format_version")
+    if manifest["family"] != family or manifest["case"] != case:
+        errors.append(f"{label}: manifest identity differs from directories")
+    taxonomy_ids = manifest["taxonomy_ids"]
+    if (
+        not isinstance(taxonomy_ids, list)
+        or not taxonomy_ids
+        or taxonomy_ids != sorted(set(taxonomy_ids))
+        or not all(
+            isinstance(item, str) and TAXONOMY_PATTERN.fullmatch(item)
+            for item in taxonomy_ids
+        )
+    ):
+        errors.append(f"{label}: taxonomy_ids must be nonempty, unique, sorted IDs")
+    if not isinstance(manifest["description"], str) or not manifest["description"]:
+        errors.append(f"{label}: description must be nonempty")
+    try:
+        evaluation_at = datetime.fromisoformat(manifest["evaluation_at"])
+        if evaluation_at.utcoffset() is None:
+            errors.append(f"{label}: evaluation_at requires a UTC offset")
+    except (TypeError, ValueError):
+        errors.append(f"{label}: evaluation_at is not RFC 3339")
+    if not isinstance(manifest["expected_decision_digest"], str) or not DIGEST_PATTERN.fullmatch(
+        manifest["expected_decision_digest"]
+    ):
+        errors.append(f"{label}: malformed expected_decision_digest")
+
+    derivation = (family_directory / "DERIVATION.md").read_text(encoding="utf-8")
+    if f"## `{case}`" not in derivation:
+        errors.append(f"{label}: DERIVATION.md has no case section")
+
+    policy = load(case_directory / "policy.json")
+    events = load(case_directory / "events.json")
+    decision = load(case_directory / "expected-decision.json")
+    errors.extend(schema_errors(policy_validator, policy, f"{label}/policy.json"))
+    if not isinstance(events, list):
+        errors.append(f"{label}: events.json must be an array")
+        events = []
+    for index, event in enumerate(events):
+        errors.extend(schema_errors(event_validator, event, f"{label}/events.json/{index}"))
+    errors.extend(
+        schema_errors(decision_validator, decision, f"{label}/expected-decision.json")
+    )
+    if errors:
+        return errors
+
+    accounts = {event["account_ref"] for event in events}
+    if len(accounts) > 1:
+        errors.append(f"{label}: all events must belong to one account")
+    event_ids = {event["event_id"] for event in events}
+    referenced_event_ids = {
+        event_id
+        for entry in decision["ledger_delta"]
+        for event_id in entry["event_ids"]
+    }
+    if not referenced_event_ids <= event_ids:
+        errors.append(f"{label}: Decision references events outside events.json")
+
+    policy_digest = digest(policy)
+    if decision["authored_policy_digest"] != policy_digest:
+        errors.append(f"{label}: authored_policy_digest differs from policy.json")
+    ir_digest = "sha256:" + hashlib.sha256(
+        (case_directory / "compiled-ir.bin").read_bytes()
+    ).hexdigest()
+    if decision["compiled_ir_digest"] != ir_digest:
+        errors.append(f"{label}: compiled_ir_digest differs from compiled-ir.bin")
+    expected_digest = digest(decision)
+    if manifest["expected_decision_digest"] != expected_digest:
+        errors.append(f"{label}: expected Decision digest mismatch")
+    errors.extend(f"{label}: {error}" for error in decision_semantic_errors(decision))
+    return errors
+
+
+def main() -> None:
+    policy_validator = schema_validator("policy.schema.json")
+    event_validator = schema_validator("fare-event.schema.json")
+    decision_validator = schema_validator("decision.schema.json")
+    errors: list[str] = []
+    case_count = 0
+    family_directories = sorted(path for path in CORPUS.iterdir() if path.is_dir())
+    for family_directory in family_directories:
+        if not FAMILY_PATTERN.fullmatch(family_directory.name):
+            errors.append(f"invalid family directory: {family_directory.name}")
+            continue
+        derivation = family_directory / "DERIVATION.md"
+        if not derivation.is_file() or not derivation.read_text(encoding="utf-8").strip():
+            errors.append(f"{family_directory.name}: missing or empty DERIVATION.md")
+            continue
+        case_directories = sorted(
+            path for path in family_directory.iterdir() if path.is_dir()
+        )
+        if not case_directories:
+            errors.append(f"{family_directory.name}: no cases")
+        for case_directory in case_directories:
+            case_count += 1
+            if not CASE_PATTERN.fullmatch(case_directory.name):
+                errors.append(
+                    f"{family_directory.name}: invalid case directory {case_directory.name}"
+                )
+                continue
+            errors.extend(
+                validate_case(
+                    family_directory,
+                    case_directory,
+                    policy_validator,
+                    event_validator,
+                    decision_validator,
+                )
+            )
+    if case_count < 2:
+        errors.append(f"expected at least two conformance cases, found {case_count}")
+    if errors:
+        raise SystemExit("\n".join(errors))
+    print(f"conformance vectors: {case_count} hand-authored cases validated")
+
+
+if __name__ == "__main__":
+    main()
