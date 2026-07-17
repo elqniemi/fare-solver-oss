@@ -230,9 +230,12 @@ dependencies = [
 name = "fare-solver-engine"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "explanation",
+ "fare-solver-proto-smoke",
  "money",
  "policy-core",
+ "prost",
  "serde",
  "serde_json",
  "sha2",
