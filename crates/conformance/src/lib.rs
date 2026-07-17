@@ -19,6 +19,34 @@ const CASE_FILES: [&str; 5] = [
     "policy.json",
 ];
 
+/// Canonical expected bytes exposed by the temporary fixture-backed evaluator.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StubCase {
+    /// Stable `<family>/<case>` identity.
+    pub identity: &'static str,
+    /// Fare Solver JCS bytes of the hand-authored expected Decision.
+    pub expected_decision: &'static [u8],
+}
+
+mod generated_stub_vectors {
+    use super::StubCase;
+
+    include!(concat!(env!("OUT_DIR"), "/stub_vectors.rs"));
+
+    pub(super) fn cases() -> &'static [StubCase] {
+        CASES
+    }
+}
+
+/// Return all fixture-backed stub outputs in deterministic corpus order.
+///
+/// This is a DEVX-01 transport adapter, not fare evaluation. ENG-07 replaces this evaluator with
+/// the engine while retaining the corpus, canonical byte comparison, and native/Wasm hosts.
+#[must_use]
+pub fn fixture_backed_stub_cases() -> &'static [StubCase] {
+    generated_stub_vectors::cases()
+}
+
 /// Closed v1 metadata from a conformance case's `case.json`.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -276,7 +304,7 @@ pub fn engine_version() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::load_corpus;
+    use super::{fixture_backed_stub_cases, load_corpus};
     use std::error::Error;
     use std::path::Path;
 
@@ -293,6 +321,11 @@ mod tests {
             ["CF-J01/imported-entitlement", "CF-P01/flat-single"]
         );
         assert!(cases.iter().all(|case| !case.compiled_ir.is_empty()));
+        let stub_identities = fixture_backed_stub_cases()
+            .iter()
+            .map(|case| case.identity)
+            .collect::<Vec<_>>();
+        assert_eq!(stub_identities, identities);
         Ok(())
     }
 }

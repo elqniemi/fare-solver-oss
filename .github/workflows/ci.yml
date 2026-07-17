@@ -81,6 +81,43 @@ jobs:
           -I spec/include -c spec/tests/ffi_header_smoke.c
           -o /tmp/ffi_header_smoke.o
 
+  conformance-byte-equality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.83.0
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@v2
+      - run: >-
+          cargo run -p fare-solver-conformance --bin conformance-native
+          --release --locked -- target/conformance/native
+      - run: >-
+          cargo build -p fare-solver-wasm --target wasm32-unknown-unknown
+          --release --locked --features conformance-stub
+      - run: >-
+          node scripts/run-wasm-conformance.mjs
+          target/wasm32-unknown-unknown/release/fare_solver_wasm.wasm
+          target/conformance/wasm
+      - run: >-
+          python3 scripts/compare-conformance-outputs.py
+          conformance target/conformance/native target/conformance/wasm
+      - run: >-
+          cargo build -p fare-solver-wasm --target wasm32-unknown-unknown
+          --release --locked --features conformance-divergent-stub
+      - run: >-
+          node scripts/run-wasm-conformance.mjs
+          target/wasm32-unknown-unknown/release/fare_solver_wasm.wasm
+          target/conformance/wasm-divergent
+      - run: >-
+          python3 scripts/compare-conformance-outputs.py
+          conformance target/conformance/native target/conformance/wasm-divergent
+          --expect-mismatch
+
   python-wheel-smoke:
     runs-on: ${{ matrix.os }}
     strategy:
