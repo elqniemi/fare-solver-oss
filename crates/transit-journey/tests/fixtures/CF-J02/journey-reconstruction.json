@@ -1,0 +1,147 @@
+{
+  "format_version": "1",
+  "taxonomy_id": "J-02",
+  "event_priorities": {
+    "tap_in": 10,
+    "tap_out": 20,
+    "validate": 30
+  },
+  "cases": [
+    {
+      "name": "pairing",
+      "mode": "tap_pairing",
+      "timeout_seconds": 3600,
+      "evaluation_at": "2026-03-10T09:00:00Z",
+      "arrival_events": [
+        {
+          "schema_version": "1",
+          "event_id": "evt_pair_in",
+          "account_ref": "acct_pair",
+          "event_type": "tap_in",
+          "occurred_at": "2026-03-10T08:00:00Z",
+          "source": { "source_id": "gate_pair", "source_sequence": 1 },
+          "service": { "stop_ref": "stop_a" },
+          "event_data": { "kind": "tap_in" }
+        },
+        {
+          "schema_version": "1",
+          "event_id": "evt_pair_out",
+          "account_ref": "acct_pair",
+          "event_type": "tap_out",
+          "occurred_at": "2026-03-10T08:20:00Z",
+          "source": { "source_id": "gate_pair", "source_sequence": 2 },
+          "service": { "stop_ref": "stop_b" },
+          "event_data": { "kind": "tap_out" }
+        }
+      ],
+      "expected_legs": [
+        {
+          "start_event_id": "evt_pair_in",
+          "end_event_id": "evt_pair_out",
+          "started_at": "2026-03-10T08:00:00Z",
+          "ended_at": "2026-03-10T08:20:00Z",
+          "origin_stop_ref": "stop_a",
+          "destination_stop_ref": "stop_b",
+          "closure": "paired"
+        }
+      ]
+    },
+    {
+      "name": "single-tap",
+      "mode": "single_tap",
+      "timeout_seconds": 7200,
+      "evaluation_at": "2026-03-10T11:00:00Z",
+      "arrival_events": [
+        {
+          "schema_version": "1",
+          "event_id": "evt_single_validate",
+          "account_ref": "acct_single",
+          "event_type": "validate",
+          "occurred_at": "2026-03-10T10:00:00Z",
+          "source": { "source_id": "validator_single", "source_sequence": 41 },
+          "service": { "stop_ref": "stop_c" },
+          "event_data": { "kind": "validate" }
+        }
+      ],
+      "expected_legs": [
+        {
+          "start_event_id": "evt_single_validate",
+          "end_event_id": null,
+          "started_at": "2026-03-10T10:00:00Z",
+          "ended_at": "2026-03-10T10:00:00Z",
+          "origin_stop_ref": "stop_c",
+          "destination_stop_ref": null,
+          "closure": "single_tap"
+        }
+      ]
+    },
+    {
+      "name": "timeout-closure",
+      "mode": "tap_pairing",
+      "timeout_seconds": 1800,
+      "evaluation_at": "2026-03-10T13:00:00Z",
+      "arrival_events": [
+        {
+          "schema_version": "1",
+          "event_id": "evt_timeout_in",
+          "account_ref": "acct_timeout",
+          "event_type": "tap_in",
+          "occurred_at": "2026-03-10T12:00:00Z",
+          "source": { "source_id": "gate_timeout", "source_sequence": 7 },
+          "service": { "stop_ref": "stop_d" },
+          "event_data": { "kind": "tap_in" }
+        }
+      ],
+      "expected_legs": [
+        {
+          "start_event_id": "evt_timeout_in",
+          "end_event_id": null,
+          "started_at": "2026-03-10T12:00:00Z",
+          "ended_at": "2026-03-10T12:30:00Z",
+          "origin_stop_ref": "stop_d",
+          "destination_stop_ref": null,
+          "closure": "timeout"
+        }
+      ]
+    },
+    {
+      "name": "out-of-order-replay",
+      "mode": "tap_pairing",
+      "timeout_seconds": 3600,
+      "evaluation_at": "2026-03-10T15:00:00Z",
+      "arrival_events": [
+        {
+          "schema_version": "1",
+          "event_id": "evt_replay_out",
+          "account_ref": "acct_replay",
+          "event_type": "tap_out",
+          "occurred_at": "2026-03-10T14:15:00Z",
+          "source": { "source_id": "gate_replay", "source_sequence": 12 },
+          "service": { "stop_ref": "stop_h" },
+          "event_data": { "kind": "tap_out" }
+        },
+        {
+          "schema_version": "1",
+          "event_id": "evt_replay_in",
+          "account_ref": "acct_replay",
+          "event_type": "tap_in",
+          "occurred_at": "2026-03-10T14:00:00Z",
+          "source": { "source_id": "gate_replay", "source_sequence": 11 },
+          "service": { "stop_ref": "stop_g" },
+          "event_data": { "kind": "tap_in" }
+        }
+      ],
+      "expected_legs": [
+        {
+          "start_event_id": "evt_replay_in",
+          "end_event_id": "evt_replay_out",
+          "started_at": "2026-03-10T14:00:00Z",
+          "ended_at": "2026-03-10T14:15:00Z",
+          "origin_stop_ref": "stop_g",
+          "destination_stop_ref": "stop_h",
+          "closure": "paired"
+        }
+      ]
+    }
+  ]
+}
