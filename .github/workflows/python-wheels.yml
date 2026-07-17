@@ -1,0 +1,145 @@
+name: Production Python wheels
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/python-wheels.yml"
+      - "bindings/python/**"
+      - "crates/engine/**"
+      - "scripts/check-python-*"
+      - "scripts/smoke-python-install.py"
+      - "Cargo.lock"
+      - "Cargo.toml"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact: wheel-linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64
+            manylinux: "2014"
+          - artifact: wheel-linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: "2014"
+          - artifact: wheel-macos-x86_64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+          - artifact: wheel-macos-aarch64
+            os: macos-15
+            target: aarch64-apple-darwin
+          - artifact: wheel-windows-x86_64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.83.0
+          targets: ${{ matrix.target }}
+      - name: Build manylinux wheel
+        if: runner.os == 'Linux'
+        uses: PyO3/maturin-action@423a6347767a8b16e65c2a7a7042e4a921528da8
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: >-
+            --release --locked --out wheelhouse
+            --manifest-path bindings/python/Cargo.toml
+      - name: Build macOS or Windows wheel
+        if: runner.os != 'Linux'
+        run: |
+          python -m pip install maturin==1.13.3
+          maturin build --release --locked --target ${{ matrix.target }} --out wheelhouse --manifest-path bindings/python/Cargo.toml
+      - shell: bash
+        run: python scripts/check-python-wheel.py wheelhouse/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+          retention-days: 1
+
+  install-smoke:
+    needs: wheels
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.10"
+            artifact: wheel-linux-x86_64
+            os: ubuntu-24.04
+          - python: "3.13"
+            artifact: wheel-linux-x86_64
+            os: ubuntu-24.04
+          - python: "3.10"
+            artifact: wheel-linux-aarch64
+            os: ubuntu-24.04-arm
+          - python: "3.13"
+            artifact: wheel-linux-aarch64
+            os: ubuntu-24.04-arm
+          - python: "3.10"
+            artifact: wheel-macos-x86_64
+            os: macos-15-intel
+          - python: "3.13"
+            artifact: wheel-macos-x86_64
+            os: macos-15-intel
+          - python: "3.10"
+            artifact: wheel-macos-aarch64
+            os: macos-15
+          - python: "3.13"
+            artifact: wheel-macos-aarch64
+            os: macos-15
+          - python: "3.10"
+            artifact: wheel-windows-x86_64
+            os: windows-2025
+          - python: "3.13"
+            artifact: wheel-windows-x86_64
+            os: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: wheelhouse
+      - shell: bash
+        run: python -m pip install wheelhouse/*.whl
+      - run: python -m pip check
+      - run: python scripts/smoke-python-install.py
+
+  sdist:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.83.0
+      - run: python -m pip install maturin==1.13.3
+      - run: test -z "$(git status --porcelain)"
+      - run: maturin sdist --manifest-path bindings/python/Cargo.toml --out "${{ runner.temp }}/sdist"
+      - shell: bash
+        run: python scripts/check-python-sdist.py "${{ runner.temp }}"/sdist/*.tar.gz
+      - shell: bash
+        run: python -m pip install "${{ runner.temp }}"/sdist/*.tar.gz
+      - run: python -m pip check
+      - run: python scripts/smoke-python-install.py
