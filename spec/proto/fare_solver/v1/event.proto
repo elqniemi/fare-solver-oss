@@ -1,0 +1,251 @@
+syntax = "proto3";
+
+package fare_solver.v1;
+
+// Canonical event types defined by the J-01 vocabulary.
+enum EventType {
+  // The event type was not supplied. Canonical events must not use this value.
+  EVENT_TYPE_UNSPECIFIED = 0;
+  // A rider entered a tap-in/tap-out service.
+  EVENT_TYPE_TAP_IN = 1;
+  // A rider exited a tap-in/tap-out service.
+  EVENT_TYPE_TAP_OUT = 2;
+  // A rider validated in a single-tap service.
+  EVENT_TYPE_VALIDATE = 3;
+  // An onboard or station inspection occurred.
+  EVENT_TYPE_INSPECTION = 4;
+  // A rider purchased travel for a preselected zone set.
+  EVENT_TYPE_PRESELECTED_ZONE_PURCHASE = 5;
+  // A rider purchased a product.
+  EVENT_TYPE_PURCHASE = 6;
+  // A prior event was reversed.
+  EVENT_TYPE_REVERSAL = 7;
+  // A prior event was corrected by a replacement event.
+  EVENT_TYPE_CORRECTION = 8;
+  // An externally granted entitlement was imported.
+  EVENT_TYPE_IMPORTED_ENTITLEMENT = 9;
+  // An account billing-cycle boundary occurred.
+  EVENT_TYPE_CYCLE_BOUNDARY = 10;
+  // A signed price epoch became available to the account history.
+  EVENT_TYPE_PRICE_EPOCH_REFERENCE = 11;
+}
+
+// Source identity and source-local sequence used for replay and deduplication.
+message EventSource {
+  // Stable opaque identifier of the producing device or upstream system.
+  string source_id = 1;
+  // Monotonically increasing source-local sequence. Gaps are permitted.
+  uint64 source_sequence = 2;
+}
+
+// An exact distance observation for P-04 pricing.
+message DistanceObservation {
+  // Nonnegative integral distance in the declared unit.
+  uint64 value = 1;
+  // Unit name. Version 1 accepts "metre" only.
+  string unit = 2;
+  // Provenance: event_supplied, network_table, or straight_line.
+  string source = 3;
+}
+
+// Exact stop-sequence attributes for P-05 pricing.
+message StopSequenceObservation {
+  // Sequence of the journey origin in the declared route pattern.
+  uint64 origin_sequence = 1;
+  // Sequence of the journey destination in the declared route pattern.
+  uint64 destination_sequence = 2;
+  // Number of stops charged under the source system's declared convention.
+  uint64 stops_travelled = 3;
+}
+
+// Transit service attributes attached by the authoritative source.
+message ServiceAttributes {
+  // Opaque operator identifier.
+  optional string operator_ref = 1;
+  // Opaque network identifier.
+  optional string network_ref = 2;
+  // Opaque transport-mode identifier.
+  optional string mode = 3;
+  // Opaque route identifier.
+  optional string route_ref = 4;
+  // Opaque service-class identifier.
+  optional string service_class = 5;
+  // Policy-defined direction identifier.
+  optional string direction = 6;
+  // Stop at which the event occurred.
+  optional string stop_ref = 7;
+  // Origin stop asserted for a completed or predeclared journey.
+  optional string origin_stop_ref = 8;
+  // Destination stop asserted for a completed or predeclared journey.
+  optional string destination_stop_ref = 9;
+  // Ordered canonical zone identifiers touched or selected by the event.
+  repeated string zone_refs = 10;
+  // Exact P-04 distance observation, when supplied by the source.
+  optional DistanceObservation distance = 11;
+  // Exact P-05 stop-sequence observation, when supplied by the source.
+  optional StopSequenceObservation stop_sequence = 12;
+}
+
+// An exact monetary amount in integer minor units.
+message MoneyAmount {
+  // Signed integer minor units. Quoted prices must be nonnegative.
+  int64 minor_units = 1;
+  // Uppercase ISO 4217 alphabetic currency code.
+  string currency = 2;
+}
+
+// Authoritative priced offer attached to an event for P-10/P-11.
+message QuotedPrice {
+  // Stable opaque quote identifier.
+  string quote_ref = 1;
+  // Exact offered price.
+  MoneyAmount amount = 2;
+  // RFC 3339 timestamp with a mandatory UTC offset, inclusive.
+  string valid_from = 3;
+  // RFC 3339 timestamp with a mandatory UTC offset, exclusive.
+  string valid_until = 4;
+  // Product or offer selected by this quote.
+  string product_ref = 5;
+  // Optional lowercase sha256 digest of the price epoch that issued the quote.
+  optional string price_epoch_digest = 6;
+}
+
+// Tap-in-specific data.
+message TapInData {
+  // Opaque gate or validator identifier, if available.
+  optional string validator_ref = 1;
+}
+
+// Tap-out-specific data.
+message TapOutData {
+  // Opaque gate or validator identifier, if available.
+  optional string validator_ref = 1;
+}
+
+// Single-tap validation data.
+message ValidateData {
+  // Opaque validator identifier, if available.
+  optional string validator_ref = 1;
+}
+
+// Inspection-specific data.
+message InspectionData {
+  // Inspection result: valid, no_valid_entitlement, or penalty_issued.
+  string outcome = 1;
+  // Opaque inspection identifier.
+  optional string inspection_ref = 2;
+}
+
+// Preselected-zone purchase data.
+message PreselectedZonePurchaseData {
+  // Product purchased for the selected zones.
+  string product_ref = 1;
+  // Nonempty canonical zone set selected by the rider.
+  repeated string selected_zone_refs = 2;
+  // Number of rider slots covered by the purchase.
+  uint32 quantity = 3;
+}
+
+// Product-purchase data.
+message PurchaseData {
+  // Product purchased.
+  string product_ref = 1;
+  // Number of product units purchased.
+  uint32 quantity = 2;
+}
+
+// Reversal data. The target remains immutable in the event journal.
+message ReversalData {
+  // Event being reversed.
+  string target_event_id = 1;
+  // Stable machine-readable reason code.
+  string reason_code = 2;
+}
+
+// Correction data linking an immutable target to an immutable replacement.
+message CorrectionData {
+  // Event whose facts are superseded for fare evaluation.
+  string target_event_id = 1;
+  // Event carrying the corrected facts.
+  string replacement_event_id = 2;
+  // Stable machine-readable reason code.
+  string reason_code = 3;
+}
+
+// Imported entitlement data for P-15/P-17/P-18.
+message ImportedEntitlementData {
+  // Stable entitlement identifier in the importing system.
+  string entitlement_ref = 1;
+  // Product represented by the entitlement.
+  string product_ref = 2;
+  // RFC 3339 timestamp with a mandatory UTC offset, inclusive.
+  string valid_from = 3;
+  // RFC 3339 timestamp with a mandatory UTC offset, exclusive.
+  string valid_until = 4;
+  // Optional exact remaining-use balance for bounded products.
+  optional uint64 remaining_uses = 5;
+}
+
+// Account billing-cycle boundary data for W-08.
+message CycleBoundaryData {
+  // Stable billing-cycle instance identifier.
+  string cycle_ref = 1;
+  // Boundary kind: opened or closed.
+  string boundary = 2;
+}
+
+// Content-addressed price epoch reference for P-10.
+message PriceEpochReferenceData {
+  // Lowercase sha256 digest prefixed with "sha256:".
+  string price_epoch_digest = 1;
+}
+
+// Immutable canonical fare event (J-01).
+message FareEvent {
+  // Contract major version. Version 1 events use "1".
+  string schema_version = 1;
+  // Globally unique opaque event identifier.
+  string event_id = 2;
+  // Opaque fare-account reference. Tenant identity is never carried here.
+  string account_ref = 3;
+  // Opaque credential reference, when the event was credential-scoped.
+  optional string credential_ref = 4;
+  // Ordered opaque rider-slot references for single- or multi-rider events.
+  repeated string rider_slot_refs = 5;
+  // J-01 event discriminator. Must agree with the populated detail arm.
+  EventType event_type = 6;
+  // RFC 3339 occurrence timestamp with a mandatory UTC offset.
+  string occurred_at = 7;
+  // Authoritative source identity and sequence.
+  EventSource source = 8;
+  // Optional transit service attributes used by policy matching.
+  optional ServiceAttributes service = 9;
+  // Optional authoritative P-10/P-11 priced offer.
+  optional QuotedPrice quoted_price = 10;
+
+  // Event-type-specific facts. Exactly one arm must be populated.
+  oneof detail {
+    // Tap-in facts.
+    TapInData tap_in = 20;
+    // Tap-out facts.
+    TapOutData tap_out = 21;
+    // Validation facts.
+    ValidateData validate = 22;
+    // Inspection facts.
+    InspectionData inspection = 23;
+    // Preselected-zone purchase facts.
+    PreselectedZonePurchaseData preselected_zone_purchase = 24;
+    // Product-purchase facts.
+    PurchaseData purchase = 25;
+    // Reversal facts.
+    ReversalData reversal = 26;
+    // Correction facts.
+    CorrectionData correction = 27;
+    // Imported-entitlement facts.
+    ImportedEntitlementData imported_entitlement = 28;
+    // Billing-cycle boundary facts.
+    CycleBoundaryData cycle_boundary = 29;
+    // Price-epoch reference facts.
+    PriceEpochReferenceData price_epoch_reference = 30;
+  }
+}

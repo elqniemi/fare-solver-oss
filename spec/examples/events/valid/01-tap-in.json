@@ -1,0 +1,26 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_tap_in_001",
+  "account_ref": "acct_test_001",
+  "credential_ref": "cred_test_card_001",
+  "rider_slot_refs": ["rider_test_adult"],
+  "event_type": "tap_in",
+  "occurred_at": "2026-03-10T08:15:00+02:00",
+  "source": {
+    "source_id": "validator_test_central_01",
+    "source_sequence": 1001
+  },
+  "service": {
+    "operator_ref": "operator_test_metro",
+    "network_ref": "network_test_city",
+    "mode": "metro",
+    "route_ref": "route_test_m1",
+    "direction": "eastbound",
+    "stop_ref": "stop_test_central",
+    "zone_refs": ["zone_test_a"]
+  },
+  "event_data": {
+    "kind": "tap_in",
+    "validator_ref": "validator_test_central_01"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_correction_001",
+  "account_ref": "acct_test_005",
+  "event_type": "correction",
+  "occurred_at": "2026-03-10T18:00:00+09:00",
+  "source": {
+    "source_id": "back_office_test_01",
+    "source_sequence": 501
+  },
+  "event_data": {
+    "kind": "correction",
+    "target_event_id": "evt_test_tap_out_wrong_001",
+    "replacement_event_id": "evt_test_tap_out_correct_001",
+    "reason_code": "corrected_destination"
+  }
+}

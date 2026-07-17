@@ -1,0 +1,26 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_invalid_float",
+  "account_ref": "acct_test_invalid",
+  "event_type": "purchase",
+  "occurred_at": "2026-03-10T09:00:00Z",
+  "source": {
+    "source_id": "sales_test_invalid",
+    "source_sequence": 2
+  },
+  "quoted_price": {
+    "quote_ref": "quote_test_invalid",
+    "amount": {
+      "minor_units": 3.2,
+      "currency": "EUR"
+    },
+    "valid_from": "2026-03-10T08:55:00Z",
+    "valid_until": "2026-03-10T09:05:00Z",
+    "product_ref": "product_test_invalid"
+  },
+  "event_data": {
+    "kind": "purchase",
+    "product_ref": "product_test_invalid",
+    "quantity": 1
+  }
+}

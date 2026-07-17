@@ -1,0 +1,380 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fare-solver.org/spec/v1/fare-event.schema.json",
+  "title": "Canonical Fare Event v1",
+  "description": "Immutable canonical fare event covering the J-01 vocabulary.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "account_ref",
+    "event_type",
+    "occurred_at",
+    "source",
+    "event_data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "event_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "account_ref": {
+      "$ref": "#/$defs/identifier"
+    },
+    "credential_ref": {
+      "$ref": "#/$defs/identifier"
+    },
+    "rider_slot_refs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/identifier" }
+    },
+    "event_type": {
+      "enum": [
+        "tap_in",
+        "tap_out",
+        "validate",
+        "inspection",
+        "preselected_zone_purchase",
+        "purchase",
+        "reversal",
+        "correction",
+        "imported_entitlement",
+        "cycle_boundary",
+        "price_epoch_reference"
+      ]
+    },
+    "occurred_at": {
+      "$ref": "#/$defs/offsetTimestamp"
+    },
+    "source": {
+      "$ref": "#/$defs/eventSource"
+    },
+    "service": {
+      "$ref": "#/$defs/serviceAttributes"
+    },
+    "quoted_price": {
+      "$ref": "#/$defs/quotedPrice"
+    },
+    "event_data": {
+      "oneOf": [
+        { "$ref": "#/$defs/tapInData" },
+        { "$ref": "#/$defs/tapOutData" },
+        { "$ref": "#/$defs/validateData" },
+        { "$ref": "#/$defs/inspectionData" },
+        { "$ref": "#/$defs/preselectedZonePurchaseData" },
+        { "$ref": "#/$defs/purchaseData" },
+        { "$ref": "#/$defs/reversalData" },
+        { "$ref": "#/$defs/correctionData" },
+        { "$ref": "#/$defs/importedEntitlementData" },
+        { "$ref": "#/$defs/cycleBoundaryData" },
+        { "$ref": "#/$defs/priceEpochReferenceData" }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "event_type": { "const": "tap_in" } } },
+      "then": { "properties": { "event_data": { "$ref": "#/$defs/tapInData" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "tap_out" } } },
+      "then": { "properties": { "event_data": { "$ref": "#/$defs/tapOutData" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "validate" } } },
+      "then": { "properties": { "event_data": { "$ref": "#/$defs/validateData" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "inspection" } } },
+      "then": { "properties": { "event_data": { "$ref": "#/$defs/inspectionData" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "preselected_zone_purchase" } } },
+      "then": {
+        "properties": { "event_data": { "$ref": "#/$defs/preselectedZonePurchaseData" } }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "purchase" } } },
+      "then": { "properties": { "event_data": { "$ref": "#/$defs/purchaseData" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "reversal" } } },
+      "then": { "properties": { "event_data": { "$ref": "#/$defs/reversalData" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "correction" } } },
+      "then": { "properties": { "event_data": { "$ref": "#/$defs/correctionData" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "imported_entitlement" } } },
+      "then": {
+        "properties": { "event_data": { "$ref": "#/$defs/importedEntitlementData" } }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "cycle_boundary" } } },
+      "then": { "properties": { "event_data": { "$ref": "#/$defs/cycleBoundaryData" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "price_epoch_reference" } } },
+      "then": {
+        "properties": { "event_data": { "$ref": "#/$defs/priceEpochReferenceData" } }
+      }
+    }
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z][A-Za-z0-9._:-]*$"
+    },
+    "reasonCode": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "offsetTimestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-([0-2][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "eventSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_id", "source_sequence"],
+      "properties": {
+        "source_id": { "$ref": "#/$defs/identifier" },
+        "source_sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      }
+    },
+    "distanceObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "source"],
+      "properties": {
+        "value": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "unit": { "const": "metre" },
+        "source": {
+          "enum": ["event_supplied", "network_table", "straight_line"]
+        }
+      }
+    },
+    "stopSequenceObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin_sequence", "destination_sequence", "stops_travelled"],
+      "properties": {
+        "origin_sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "destination_sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "stops_travelled": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      }
+    },
+    "serviceAttributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "operator_ref": { "$ref": "#/$defs/identifier" },
+        "network_ref": { "$ref": "#/$defs/identifier" },
+        "mode": { "$ref": "#/$defs/identifier" },
+        "route_ref": { "$ref": "#/$defs/identifier" },
+        "service_class": { "$ref": "#/$defs/identifier" },
+        "direction": { "$ref": "#/$defs/identifier" },
+        "stop_ref": { "$ref": "#/$defs/identifier" },
+        "origin_stop_ref": { "$ref": "#/$defs/identifier" },
+        "destination_stop_ref": { "$ref": "#/$defs/identifier" },
+        "zone_refs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/identifier" }
+        },
+        "distance": { "$ref": "#/$defs/distanceObservation" },
+        "stop_sequence": { "$ref": "#/$defs/stopSequenceObservation" }
+      }
+    },
+    "moneyAmount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minor_units", "currency"],
+      "properties": {
+        "minor_units": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      }
+    },
+    "quotedPrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["quote_ref", "amount", "valid_from", "valid_until", "product_ref"],
+      "properties": {
+        "quote_ref": { "$ref": "#/$defs/identifier" },
+        "amount": { "$ref": "#/$defs/moneyAmount" },
+        "valid_from": { "$ref": "#/$defs/offsetTimestamp" },
+        "valid_until": { "$ref": "#/$defs/offsetTimestamp" },
+        "product_ref": { "$ref": "#/$defs/identifier" },
+        "price_epoch_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "tapInData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "tap_in" },
+        "validator_ref": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "tapOutData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "tap_out" },
+        "validator_ref": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "validateData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "validate" },
+        "validator_ref": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "inspectionData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "outcome"],
+      "properties": {
+        "kind": { "const": "inspection" },
+        "outcome": {
+          "enum": ["valid", "no_valid_entitlement", "penalty_issued"]
+        },
+        "inspection_ref": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "preselectedZonePurchaseData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "product_ref", "selected_zone_refs", "quantity"],
+      "properties": {
+        "kind": { "const": "preselected_zone_purchase" },
+        "product_ref": { "$ref": "#/$defs/identifier" },
+        "selected_zone_refs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/identifier" }
+        },
+        "quantity": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
+      }
+    },
+    "purchaseData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "product_ref", "quantity"],
+      "properties": {
+        "kind": { "const": "purchase" },
+        "product_ref": { "$ref": "#/$defs/identifier" },
+        "quantity": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
+      }
+    },
+    "reversalData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_event_id", "reason_code"],
+      "properties": {
+        "kind": { "const": "reversal" },
+        "target_event_id": { "$ref": "#/$defs/identifier" },
+        "reason_code": { "$ref": "#/$defs/reasonCode" }
+      }
+    },
+    "correctionData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_event_id", "replacement_event_id", "reason_code"],
+      "properties": {
+        "kind": { "const": "correction" },
+        "target_event_id": { "$ref": "#/$defs/identifier" },
+        "replacement_event_id": { "$ref": "#/$defs/identifier" },
+        "reason_code": { "$ref": "#/$defs/reasonCode" }
+      }
+    },
+    "importedEntitlementData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "entitlement_ref", "product_ref", "valid_from", "valid_until"],
+      "properties": {
+        "kind": { "const": "imported_entitlement" },
+        "entitlement_ref": { "$ref": "#/$defs/identifier" },
+        "product_ref": { "$ref": "#/$defs/identifier" },
+        "valid_from": { "$ref": "#/$defs/offsetTimestamp" },
+        "valid_until": { "$ref": "#/$defs/offsetTimestamp" },
+        "remaining_uses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      }
+    },
+    "cycleBoundaryData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "cycle_ref", "boundary"],
+      "properties": {
+        "kind": { "const": "cycle_boundary" },
+        "cycle_ref": { "$ref": "#/$defs/identifier" },
+        "boundary": { "enum": ["opened", "closed"] }
+      }
+    },
+    "priceEpochReferenceData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "price_epoch_digest"],
+      "properties": {
+        "kind": { "const": "price_epoch_reference" },
+        "price_epoch_digest": { "$ref": "#/$defs/digest" }
+      }
+    }
+  }
+}

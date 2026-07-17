@@ -1,0 +1,19 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_entitlement_001",
+  "account_ref": "acct_test_006",
+  "rider_slot_refs": ["rider_test_youth"],
+  "event_type": "imported_entitlement",
+  "occurred_at": "2026-03-10T07:00:00+01:00",
+  "source": {
+    "source_id": "entitlement_import_test_01",
+    "source_sequence": 42
+  },
+  "event_data": {
+    "kind": "imported_entitlement",
+    "entitlement_ref": "entitlement_test_student_month",
+    "product_ref": "product_test_student_month",
+    "valid_from": "2026-03-01T00:00:00+01:00",
+    "valid_until": "2026-04-01T00:00:00+02:00"
+  }
+}

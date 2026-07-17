@@ -1,0 +1,22 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_validate_001",
+  "account_ref": "acct_test_002",
+  "credential_ref": "cred_test_app_002",
+  "event_type": "validate",
+  "occurred_at": "2026-03-10T09:00:00Z",
+  "source": {
+    "source_id": "validator_test_bus_17",
+    "source_sequence": 77
+  },
+  "service": {
+    "operator_ref": "operator_test_bus",
+    "mode": "bus",
+    "route_ref": "route_test_b17",
+    "stop_ref": "stop_test_market"
+  },
+  "event_data": {
+    "kind": "validate",
+    "validator_ref": "validator_test_bus_17"
+  }
+}

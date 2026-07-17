@@ -1,0 +1,16 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_reversal_001",
+  "account_ref": "acct_test_004",
+  "event_type": "reversal",
+  "occurred_at": "2026-03-10T11:35:00-05:00",
+  "source": {
+    "source_id": "sales_channel_test_web",
+    "source_sequence": 8005
+  },
+  "event_data": {
+    "kind": "reversal",
+    "target_event_id": "evt_test_purchase_001",
+    "reason_code": "customer_cancellation"
+  }
+}

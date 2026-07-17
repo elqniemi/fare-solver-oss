@@ -17,6 +17,7 @@ members = [
     "crates/transit-policy",
     "crates/wasm",
     "crates/windows",
+    "spec/rust-codegen-smoke",
 ]
 
 [workspace.package]

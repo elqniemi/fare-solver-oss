@@ -1,0 +1,22 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_inspection_001",
+  "account_ref": "acct_test_002",
+  "credential_ref": "cred_test_app_002",
+  "event_type": "inspection",
+  "occurred_at": "2026-03-10T09:12:30Z",
+  "source": {
+    "source_id": "inspection_device_test_04",
+    "source_sequence": 992
+  },
+  "service": {
+    "operator_ref": "operator_test_bus",
+    "mode": "bus",
+    "route_ref": "route_test_b17"
+  },
+  "event_data": {
+    "kind": "inspection",
+    "outcome": "valid",
+    "inspection_ref": "inspection_test_001"
+  }
+}
