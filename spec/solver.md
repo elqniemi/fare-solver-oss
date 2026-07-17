@@ -4,7 +4,7 @@ The solver receives an ordered obligation list, an explicit finite candidate-act
 positive fuel budget. It performs no I/O, clock access, randomness, hashing with unstable
 iteration order, or approximation.
 
-Each candidate action declares a stable action ID, product ID, rule ID, non-negative integer
+Each candidate action declares a stable action ID, product ID, product priority, rule ID, non-negative integer
 minor-unit cost in the policy currency, and the nonempty set of obligation indices it covers. An
 action can be selected at most once. A plan is feasible only when every obligation is covered.
 Candidate references outside the obligation range, duplicate IDs, duplicate coverage indices,
@@ -15,10 +15,11 @@ currency mismatches, and empty coverage are typed input failures.
 Feasible plans are compared by this complete lexicographic objective:
 
 1. minimum total integer-minor-unit cost;
-2. minimum number of selected purchase actions;
-3. ascending selected product-ID sequence;
-4. ascending selected rule-ID sequence; and
-5. ascending selected action-ID sequence.
+2. minimum number of selected charge-producing actions;
+3. ascending selected product-priority sequence;
+4. ascending selected product-ID sequence;
+5. ascending selected rule-ID sequence; and
+6. ascending selected action-ID sequence.
 
 The ID sequences contain one entry per selected action and are sorted before comparison. This is
 a total deterministic order. Input iteration order never participates in the objective.

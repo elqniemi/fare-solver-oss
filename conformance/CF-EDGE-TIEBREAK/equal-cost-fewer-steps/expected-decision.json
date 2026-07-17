@@ -21,7 +21,24 @@
       ],
       "details": {
         "obligation_ref": "obligation_1",
-        "product_ref": "A_TWO_RIDE"
+        "product_ref": "A_PASS"
+      }
+    },
+    {
+      "entry_id": "entry_cf_edge_tiebreak_equal_cost_fewer_steps_grant",
+      "type": "entitlement_grant",
+      "effective_at": "2026-03-10T08:00:00Z",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_tiebreak_equal_cost_fewer_steps_1"
+      ],
+      "product_ref": "A_PASS",
+      "details": {
+        "entitlement_ref": "entitlement_cf_edge_tiebreak_equal_cost_fewer_steps",
+        "valid_from": "2026-03-10T08:00:00Z",
+        "valid_until": "2026-03-11T03:30:00Z"
       }
     }
   ],
@@ -33,11 +50,18 @@
       "currency": "EUR"
     }
   },
-  "entitlements": [],
+  "entitlements": [
+    {
+      "entitlement_ref": "entitlement_cf_edge_tiebreak_equal_cost_fewer_steps",
+      "product_ref": "A_PASS",
+      "valid_from": "2026-03-10T08:00:00Z",
+      "valid_until": "2026-03-11T03:30:00Z"
+    }
+  ],
   "plan": [
     {
       "obligation_ref": "obligation_1",
-      "action": "purchase:A_TWO_RIDE",
+      "action": "purchase:A_PASS",
       "rule_ids": [
         "rule_authored"
       ],
@@ -47,7 +71,7 @@
     },
     {
       "obligation_ref": "obligation_2",
-      "action": "use:A_TWO_RIDE",
+      "action": "use:A_PASS",
       "rule_ids": [
         "rule_authored"
       ],
@@ -71,12 +95,13 @@
           "evt_cf_edge_tiebreak_equal_cost_fewer_steps_2"
         ],
         "ledger_entry_ids": [
-          "entry_cf_edge_tiebreak_equal_cost_fewer_steps_1"
+          "entry_cf_edge_tiebreak_equal_cost_fewer_steps_1",
+          "entry_cf_edge_tiebreak_equal_cost_fewer_steps_grant"
         ]
       }
     ]
   },
-  "authored_policy_digest": "sha256:4aa1614e44ff8ab50ae02bb0050e1b85723e088d9e2f54ebb975dc0b3274937e",
+  "authored_policy_digest": "sha256:9156aeaff1ef7d30161ae2b0f12380483436400a63d84df2d47902ead8b6b8b7",
   "compiled_ir_digest": "sha256:5b2cf092d0fa9f997d59fbd42f9b0f415f7119b6a283fa210e1676469ed860c0",
   "policy_schema_version": "1.0",
   "tzdb_version": "2026a",

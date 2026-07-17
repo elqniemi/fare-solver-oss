@@ -3,9 +3,11 @@
   "family": "CF-EDGE-TIEBREAK",
   "case": "equal-cost-fewer-steps",
   "taxonomy_ids": [
-    "P-01"
+    "P-01",
+    "P-17",
+    "W-01"
   ],
-  "description": "Equal total cost resolves to the plan with fewer purchases.",
+  "description": "Equal total cost resolves to the plan with fewer charge-producing actions.",
   "evaluation_at": "2026-03-10T09:00:00Z",
-  "expected_decision_digest": "sha256:95d21f453c2be4be19ec0fd2985ca28c06134c92b84ae6cc105e8c9e59543dd8"
+  "expected_decision_digest": "sha256:fe99cdc95b57edf2eccc53c24e8ff358354b0b4f0dee8c25f6f89e568ae4ea49"
 }

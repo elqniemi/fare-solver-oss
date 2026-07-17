@@ -16,13 +16,15 @@ Taxonomy: P-01. Canonical event order is the order in `events.json`.
 
 ## `equal-cost-fewer-steps`
 
-Taxonomy: P-01. Canonical event order is the order in `events.json`.
+Taxonomy: P-01, P-17, W-01. Canonical event order is the order in `events.json`.
 
-1. Arithmetic: One 600-unit two-ride product ties two 300-unit singles: 600 = 300 + 300.
-2. Product/entitlement: A_TWO_RIDE wins because it creates one debit rather than two.
-3. Ledger and settlement: One 600-unit debit; collect 600.
+1. Arithmetic: One 600-unit service-day pass ties two 300-unit singles: 600 = 300 + 300.
+2. Product/entitlement: A_PASS is valid from its 08:00Z purchase through the exclusive 03:30Z
+   service-day boundary and covers both obligations. It wins because it creates one charge-producing
+   action rather than two.
+3. Ledger and settlement: One 600-unit debit and the corresponding pass grant; collect 600.
 4. Period totals: No accumulator is created.
-5. Objective/adversarial check: Charge-producing entry count resolves the equal monetary objective
+5. Objective/adversarial check: Charge-producing action count resolves the equal monetary objective
    before product priority or ID.
 
 ## `adversarial-product-priority`
