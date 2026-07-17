@@ -1,0 +1,4 @@
+start=2026-07-11T00:00:00Z
+end=2026-07-18T00:00:00Z
+eligible_count=8
+threshold_reached=true
