@@ -1,0 +1,55 @@
+# Compiled policy IR v1
+
+The M1 policy compiler accepts the authored JSON data model from `policy.schema.json`. JSON and
+YAML source are decoded strictly according to `canonical-json.md`; comments and formatting do not
+enter either digest. Compilation is pure and receives source bytes and an explicit source format.
+
+## M1 semantic profile
+
+The `real-time-m1` profile supports:
+
+- P-01 flat integer-minor-unit base prices;
+- P-02 `highest_zone` prices over explicit zone sets;
+- single and pass products with explicit priority and eligibility matchers;
+- W-01 service-day windows with all explicit W-12 extension fields;
+- C-05 fixed spend caps whose action is `grant_product`;
+- J-03 fixed-duration transfers anchored at first validation, with `set_price` discounts; and
+- single-tap leg reconstruction, boarding pricing, rejected incomplete journeys, and split
+  stopovers.
+
+Every other valid authored construct fails compilation with `UNSUPPORTED_FEATURE`, its exact JSON
+pointer, and the relevant taxonomy ID. The compiler never drops or approximates a construct.
+Malformed values and semantic reference failures use stable issue codes and JSON pointers. All
+issues are returned in pointer/code order.
+
+## Byte format
+
+Compiled IR is the byte prefix `FSIR`, zero, major version `1`, followed immediately by Fare
+Solver canonical JSON for the normalized executable object. There is no length prefix or trailing
+newline. The executable object has these fields:
+
+- `ir_version`, `profile`, `policy_id`, `currency`, `timezone`, and `tzdb_version`;
+- `price_schedules`, `products`, `windows`, `caps`, and `transfers`; and
+- `resource_certificate`.
+
+Rule arrays are ordered by ID. Set-valued ID arrays are sorted and deduplicated. Money is an
+integer `amount_minor` plus explicit `currency`. References remain stable authored IDs. This
+representation contains executable semantics only; embedded tests and authoring-only catalog
+metadata do not enter IR.
+
+`authored_policy_digest` is SHA-256 over the complete validated authored object in Fare Solver
+canonical JSON. `compiled_ir_digest` is SHA-256 over the exact prefixed IR bytes. Both textual
+digests use lowercase `sha256:` form.
+
+## Resource certificate
+
+The `real-time-m1` certificate is derived from the normalized policy and records:
+
+- exact counts of price schedules, products, zone-price entries, windows, caps, transfers, and
+  grant actions;
+- `max_candidates_per_obligation = product_count`;
+- `max_transfer_state_entries = sum(maximum_transfers + 1)` across transfer rules; and
+- `max_ledger_entries_per_event = 1 + cap_count + grant_action_count`.
+
+All certificate arithmetic is checked. The certificate is embedded in IR and therefore covered
+by the compiled-IR digest.
