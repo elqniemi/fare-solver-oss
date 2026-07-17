@@ -1,7 +1,8 @@
 # fare-solver-oss — Implementation Plan
 
 **Scope of this repo:** Rust engine (kernel + transit vertical), `spec/`, `conformance/`, CLI,
-C-ABI/Wasm builds, **Python bindings**, adapters, edge runtime. Apache-2.0, public.
+C-ABI/Wasm builds, **Python bindings**, Fare Agent Interop Profile (FAIP), local MCP adapter,
+other adapters, edge runtime. Apache-2.0, public.
 Cloud tasks live in `fare-solver-cloud/PLAN.md`; the workspace-level index and cross-repo
 integration gates live in the root `PLAN.md`.
 
@@ -17,8 +18,8 @@ shared with the cloud repo; cross-repo exit criteria are in the root index.
 
 ## M0 — Foundations
 
-Exit: repo builds green in CI; v1 contracts in `spec/` merged; `money`, `timebase`, `windows`
-crates complete with property tests.
+Exit: repo builds green in CI; fare v1 and FAIP v1 contracts in `spec/` merged; `money`,
+`timebase`, `windows` crates complete with property tests.
 
 ### REPO-01 — Repo bootstrap
 - Deps: —
@@ -87,6 +88,29 @@ crates complete with property tests.
 - DoD: [ ] two hand-written vectors parseable by a stub loader; [ ] digest fixtures reproduced by
   an independent script (python/jq) in CI, not only by engine code.
 
+### AGENT-01 — Fare Agent Interop Profile v1 contracts
+- Deps: SPEC-01, SPEC-02, SPEC-03, SPEC-05
+- Do: author `spec/agent/faip.md` as an application profile over **MCP 2025-11-25** and **A2A
+  1.0**; define the stable tool/resource catalog, A2A extension and skill/artifact mappings,
+  operation classes (`read | compute | account_mutation | privileged_control`), strict
+  input/output schemas, canonical success/error envelopes, media types, scopes, idempotency and
+  account-version rules, protocol-version negotiation, discovery documents, and append-only
+  invocation-audit schema. Reuse fare schemas by `$ref`/protobuf type; do not duplicate domain
+  fields. Natural-language content is non-authoritative and agent metadata never enters
+  `SolveRequest`.
+- DoD:
+  - [ ] Every tool and skill maps to one existing domain operation and declares input schema,
+        output schema, operation class, required scope, side-effect semantics, idempotency policy,
+        and canonical error codes; CI fails on an incomplete catalog row.
+  - [ ] `conformance/agent/` contains hand-authored fixtures for discovery, tool/resource calls,
+        A2A task/artifact mapping, version mismatch, structured validation feedback, duplicate
+        mutation conflict, hostile free-text/metadata, and byte-preserving decision output.
+  - [ ] JSON Schema and protobuf references resolve without copied fare definitions; RFC 8785
+        digest fixtures are reproducible by an independent script.
+  - [ ] Security profile states that tool annotations/A2A metadata are untrusted, tenant identity
+        comes only from credentials, tokens are audience-bound and never passed through, and
+        privileged operations cannot bypass established human/two-person approval workflows.
+
 ### ENG-01 — Workspace crates skeleton
 - Deps: REPO-01
 - Do: all crates from ARCHITECTURE §3.5 with documented stub APIs; workspace lints
@@ -125,9 +149,10 @@ crates complete with property tests.
 
 Scope: flat fare (P-01) + minimal zones (P-02) + timed single/transfer reuse (J-03) +
 service-day cap with `grant_product` (W-01, C-05) — the HSL-like policy — from YAML to decision,
-byte-identical native/Wasm, usable from CLI **and Python**.
+byte-identical native/Wasm, usable from CLI, **Python**, and a local AI agent through MCP.
 
-Exit: `CF-SYS-HSL` passes native + wasm + Python in CI; quickstart notebook runs.
+Exit: `CF-SYS-HSL` passes native + wasm + Python in CI; the local MCP vertical slice preserves
+the same canonical decision bytes; quickstart notebook and agent example run.
 
 ### ENG-05 — Policy model + compiler MVP
 - Deps: SPEC-02, ENG-02, ENG-03, ENG-04
@@ -161,6 +186,24 @@ Exit: `CF-SYS-HSL` passes native + wasm + Python in CI; quickstart notebook runs
 - DoD: [ ] `fare policy compile|digest`, `fare solve`, `fare explain`,
   `fare conformance run` work via proto or JSON stdin/stdout; [ ] demo script in `examples/`
   runs in CI; [ ] `--help` complete.
+
+### AGENT-02 — Local MCP server vertical slice
+- Deps: AGENT-01, ENG-10, CONF-01
+- Do: add `crates/mcp-server`, a stdio MCP adapter around public compiler/engine APIs with no fare
+  logic. Implement M1 `fare.policy.validate`, `fare.policy.compile`, `fare.solve`, and
+  `fare.explain` tools plus versioned schema/taxonomy resources. Return the canonical typed domain
+  payload in `structuredContent`; any text content is a concise non-authoritative rendering.
+- DoD:
+  - [ ] MCP initialization, capability negotiation, tool/resource discovery, pagination, calls,
+        cancellation, and typed error paths pass `conformance/agent/` through two independent MCP
+        clients.
+  - [ ] `CF-SYS-HSL` invoked through MCP produces authoritative decision bytes identical to CLI,
+        native, Wasm, and Python; request/session IDs and ambient time cannot affect the result.
+  - [ ] Unknown fields, float money, offset-less time, missing explicit evaluation time, prompt-
+        injection-shaped strings in data fields, and unsupported protocol versions fail with
+        stable machine-readable errors and no partial result.
+  - [ ] Purity lint proves `engine` and kernel crates do not import `mcp-server`; the adapter has
+        no model SDK, network transport, hidden policy defaults, sampling, or autonomous loop.
 
 ### PY-01 — Python bindings scaffold
 - Deps: SPEC-04, ENG-01 (parallel with ENG-05…08)
@@ -202,7 +245,8 @@ Exit: `CF-SYS-HSL` passes native + wasm + Python in CI; quickstart notebook runs
 ## M2 — Full transit coverage
 
 Exit: every taxonomy ID has schema + compiler + solver + passing conformance family on native,
-Wasm, and Python; all 15 `CF-SYS-*` families pass; adapters import their fixture feeds.
+Wasm, and Python; all 15 `CF-SYS-*` families pass; adapters import their fixture feeds; the full
+local MCP catalog passes agent conformance without changing authoritative domain bytes.
 
 Feature tasks (parallel by family; coordinate only on shared IR review):
 
@@ -263,6 +307,22 @@ Feature tasks (parallel by family; coordinate only on shared IR review):
   IDs; [ ] all 15 `CF-SYS-*` pass ×3 paths; [ ] seeded wrong-price mutation fails ≥ 1 vector
   per family.
 
+### AGENT-03 — Full local MCP catalog + agent conformance runner
+- Deps: AGENT-02, CONF-02, ENG-18, ENG-19
+- Do: expose the complete local read/compute catalog (`policy.validate|compile|digest`,
+  `solve`, `explain`, `simulate`, `conformance.run`) and versioned resources for schemas,
+  taxonomy, certificates, price epochs, decisions, ledgers, and explanation graphs; ship a
+  protocol conformance runner usable by Cloud and third-party implementations.
+- DoD:
+  - [ ] Every catalog entry is generated or checked against `spec/agent/`; no implementation-only
+        tool, resource, field, or error code exists.
+  - [ ] Full fare corpus through MCP equals direct-engine canonical bytes; resource URIs are
+        opaque/versioned, bounded, and cannot read arbitrary files.
+  - [ ] Fuzz/property tests cover malformed JSON-RPC, schema recursion/size limits, cancellation,
+        pagination, duplicate IDs, output-schema validation, and adversarial text/metadata; no
+        panic, unbounded allocation, data-dependent tool discovery, or engine state leakage.
+  - [ ] Interoperability matrix and executable examples cover at least two independent MCP hosts.
+
 ---
 
 ## M3 — Edge runtime, hardening, release engineering
@@ -279,6 +339,14 @@ Feature tasks (parallel by family; coordinate only on shared IR review):
   crates, wasm, C libs, **and wheels**; [ ] cargo-deny + osv scanning gates; [ ] fuzz corpus
   (policy parser, event parser, solver, window engine) in scheduled CI — 0 crashes for 14
   consecutive days before any beta tag.
+
+### AGENT-04 — Agent adapter packaging and release hardening
+- Deps: AGENT-03, SEC-01
+- DoD: [ ] `fare-mcp` binary is included in signed releases, SBOMs, provenance, and install docs;
+  [ ] default launch is stdio with no listening socket and rejects client roots/arbitrary file
+  URIs;
+  [ ] release gate runs the FAIP conformance corpus against packaged artifacts; [ ] protocol and
+  FAIP versions are reported independently and compatibility policy is documented.
 
 ### DEVX-02 — Release engineering
 - DoD: [ ] one-command versioned release: crates + `fare` CLI + wasm artifact (digest published)
@@ -305,7 +373,8 @@ Feature tasks (parallel by family; coordinate only on shared IR review):
 - DoD: [ ] `verticals/tolling-demo` uses only kernel crates (attribute schema + trivial
   obligation generation); [ ] demo policy: per-gantry charges, W-01 daily + W-03 monthly caps,
   C-10 deductible variant; [ ] `CF-VERT-TOLL` passes ×3 paths; [ ] **zero kernel diffs** in the
-  PR (diff-checked).
+  PR (diff-checked); [ ] FAIP exposes the tolling demo's typed compute operations through the
+  same profile with zero kernel and protocol-core diffs.
 
 ### GEN-03 — Vertical authoring guide
 - DoD: [ ] step-by-step "build a vertical" chapter in `../docs/GENERALIZATION.md`, signed off by
@@ -320,9 +389,11 @@ Feature tasks (parallel by family; coordinate only on shared IR review):
 2. **Byte-equality is correctness:** native, Wasm, and Python must agree on every vector; the
    DEVX-01 gate is never skippable. (The cloud wazero path is gated in the root PLAN.)
 3. **No approximation, ever.** Unsupported/over-budget policies fail loudly.
-4. **Money and window code needs two reviewers**, one of whom ran the relevant `CF-*` families
+4. **Agent adapters are typed boundary adapters only.** No model call, free-text parsing, agent
+   metadata, session state, wall clock, or authorization decision may enter fare semantics.
+5. **Money and window code needs two reviewers**, one of whom ran the relevant `CF-*` families
    locally and says so in the review.
-5. **Every task's DoD checklist goes in its PR description**, ticked, with CI links.
-6. **Git discipline** (see AGENTS.md): commit at every green coherent step with conventional
+6. **Every task's DoD checklist goes in its PR description**, ticked, with CI links.
+7. **Git discipline** (see AGENTS.md): commit at every green coherent step with conventional
    messages carrying the task ID; one logical change per commit; worktrees only when parallel
    work truly requires them.
