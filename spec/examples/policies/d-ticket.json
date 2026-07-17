@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0", "policy_id": "d-ticket-archetype", "currency": "EUR", "timezone": "Europe/Berlin", "tzdb_version": "2026a",
+  "rider_categories": [{ "id": "adult", "funding_source": "passenger" }, { "id": "student", "funding_source": "public_authority", "settlement_party_id": "state-de" }],
+  "price_schedules": [{ "id": "d-ticket-price", "base": { "kind": "flat", "price": { "amount_minor": 6300, "currency": "EUR" } }, "category_pricing": { "stacking": "best_of", "overrides": [{ "rider_category_id": "student", "adjustment": { "kind": "set_price", "price": { "amount_minor": 2900, "currency": "EUR" } } }] }, "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] }],
+  "products": [{ "id": "D_TICKET", "kind": "pass", "price_schedule_id": "d-ticket-price", "charging_basis": "journey", "priority": 1, "eligibility": { "network_ids": ["de-local-transit"] }, "validity_window_id": "calendar-month", "settlement_party_id": "de-clearing" }],
+  "windows": [{ "id": "calendar-month", "type": "calendar_month", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 172800, "grace_seconds": 7200 }],
+  "caps": [],
+  "journey_rules": { "leg_reconstruction": { "mode": "mixed", "timeout_seconds": 18000, "interlining": true }, "transfers": [], "out_of_station_interchanges": [], "incomplete_journey": { "action": "reject", "correction_reopens": true }, "pricing_basis": "linked_journey", "stopover": { "maximum_dwell_seconds": 3600, "on_exceed": "split_journey" } },
+  "embedded_tests": [{ "name": "monthly-pass", "evaluation_time": "2026-07-16T12:00:00+02:00", "events": [], "expected_total": { "amount_minor": 6300, "currency": "EUR" } }]
+}

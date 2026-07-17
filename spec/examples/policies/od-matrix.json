@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0", "policy_id": "od-matrix-archetype", "currency": "JPY", "timezone": "Asia/Tokyo", "tzdb_version": "2026a",
+  "service_catalog": { "stops": ["tokyo", "shinjuku", "ueno"], "media": ["ic-card"] },
+  "price_schedules": [
+    { "id": "od-fares", "base": { "kind": "od_matrix", "station_groups": [{ "id": "central", "stop_ids": ["tokyo", "ueno"] }], "od_entries": [{ "origin_stop_id": "tokyo", "destination_stop_id": "shinjuku", "price": { "amount_minor": 210, "currency": "JPY" } }, { "origin_stop_id": "ueno", "destination_stop_id": "shinjuku", "price": { "amount_minor": 180, "currency": "JPY" } }] }, "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] },
+    { "id": "stored-value-fares", "base": { "kind": "flat", "price": { "amount_minor": 2000, "currency": "JPY" } }, "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] }
+  ],
+  "products": [{ "id": "IC_VALUE", "kind": "stored_value", "price_schedule_id": "stored-value-fares", "charging_basis": "journey", "priority": 5, "eligibility": { "media_ids": ["ic-card"] }, "balance_terms": { "kind": "stored_value", "initial_units": 2000, "units_per_use": 1, "stored_value_price_schedule_id": "od-fares" } }],
+  "windows": [{ "id": "jp-day", "type": "service_day", "start_local_time": "00:00", "straddle_rule": "obligation_end", "finalization_lateness_seconds": 86400, "grace_seconds": 3600 }],
+  "caps": [],
+  "journey_rules": { "leg_reconstruction": { "mode": "tap_pairing", "timeout_seconds": 21600, "interlining": true }, "transfers": [], "out_of_station_interchanges": [], "incomplete_journey": { "action": "default_od", "price_schedule_id": "od-fares", "default_destination_stop_id": "tokyo", "correction_reopens": true }, "pricing_basis": "linked_journey", "stopover": { "maximum_dwell_seconds": 3600, "on_exceed": "split_journey" } },
+  "embedded_tests": [{ "name": "tokyo-shinjuku", "evaluation_time": "2026-07-16T12:00:00+09:00", "events": [], "expected_total": { "amount_minor": 210, "currency": "JPY" } }]
+}

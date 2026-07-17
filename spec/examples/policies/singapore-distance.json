@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0", "policy_id": "sg-distance-archetype", "currency": "SGD", "timezone": "Asia/Singapore", "tzdb_version": "2026a",
+  "price_schedules": [{ "id": "sg-per-km", "base": { "kind": "distance", "distance_source": "event_supplied", "distance_pricing": { "kind": "per_unit", "unit_distance_meters": 1000, "rate_minor_per_unit": 25, "currency": "SGD", "rounding": "nearest_ties_even" } }, "dynamic_source": { "kind": "price_epoch", "schedule_key": "sg-2026", "required": true }, "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] }],
+  "products": [{ "id": "SG_DISTANCE", "kind": "single", "price_schedule_id": "sg-per-km", "charging_basis": "journey", "priority": 10, "eligibility": { "network_ids": ["sg-transit"] } }],
+  "windows": [{ "id": "sg-day", "type": "service_day", "start_local_time": "00:00", "straddle_rule": "split", "finalization_lateness_seconds": 86400, "grace_seconds": 3600 }],
+  "caps": [],
+  "journey_rules": { "leg_reconstruction": { "mode": "tap_pairing", "timeout_seconds": 14400, "interlining": true }, "transfers": [{ "id": "sg-distance-chain", "duration_seconds": 2700, "anchor": "last_boarding", "maximum_transfers": 5, "discount": { "kind": "add_minor", "amount": { "amount_minor": 0, "currency": "SGD" } }, "allow_return_trip": false, "route_change_required": false }], "out_of_station_interchanges": [], "incomplete_journey": { "action": "maximum_fare", "price_schedule_id": "sg-per-km", "correction_reopens": true }, "pricing_basis": "linked_journey", "stopover": { "maximum_dwell_seconds": 900, "on_exceed": "split_journey" } },
+  "embedded_tests": [{ "name": "four-km", "evaluation_time": "2026-07-16T12:00:00+08:00", "events": [], "expected_total": { "amount_minor": 100, "currency": "SGD" } }]
+}

@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0", "policy_id": "omny-archetype", "currency": "USD", "timezone": "America/New_York", "tzdb_version": "2026a",
+  "price_schedules": [{ "id": "omny-flat", "base": { "kind": "flat", "price": { "amount_minor": 290, "currency": "USD" } }, "media_pricing": [{ "media_ids": ["paper"], "adjustment": { "kind": "add_minor", "amount": { "amount_minor": 10, "currency": "USD" } } }], "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] }],
+  "products": [{ "id": "OMNY_RIDE", "kind": "single", "price_schedule_id": "omny-flat", "charging_basis": "boarding", "priority": 10, "eligibility": { "media_ids": ["contactless", "paper"] } }],
+  "windows": [
+    { "id": "omny-week", "type": "calendar_week", "week_start": "monday", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 86400, "grace_seconds": 0 },
+    { "id": "omny-first-use", "type": "first_use", "duration_seconds": 604800, "expiry_mode": "restart_on_next_use", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 86400, "grace_seconds": 0 }
+  ],
+  "caps": [{ "id": "omny-cap", "kind": "cap", "window_id": "omny-week", "metric": "spend", "accrual_basis": { "charge_value": "paid", "include_penalties": false, "include_supplements": false }, "scope": { "kind": "credential" }, "nested_accumulation": [], "threshold": { "kind": "fixed", "value": 3480, "currency": "USD" }, "on_reach": { "kind": "clip" }, "eligibility": { "accrual_scope": { "product_ids": ["OMNY_RIDE"] }, "benefit_scope": { "product_ids": ["OMNY_RIDE"] } }, "reversal_mode": "replay_until_finalized", "precedence": 10, "stacking": { "suspends_cap_ids": [], "continues_accrual_after_reach": false } }],
+  "journey_rules": { "leg_reconstruction": { "mode": "single_tap", "timeout_seconds": 7200, "interlining": false }, "transfers": [{ "id": "omny-transfer", "duration_seconds": 7200, "anchor": "first_validation", "maximum_transfers": 1, "discount": { "kind": "set_price", "price": { "amount_minor": 0, "currency": "USD" } }, "allow_return_trip": false, "route_change_required": true }], "out_of_station_interchanges": [], "incomplete_journey": { "action": "reject", "correction_reopens": false }, "pricing_basis": "boarding", "stopover": { "maximum_dwell_seconds": 0, "on_exceed": "split_journey" } },
+  "embedded_tests": [{ "name": "one-ride", "evaluation_time": "2026-07-16T12:00:00-04:00", "events": [], "expected_total": { "amount_minor": 290, "currency": "USD" } }]
+}

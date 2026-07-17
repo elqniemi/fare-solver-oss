@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0", "policy_id": "tfl-archetype", "currency": "GBP", "timezone": "Europe/London", "tzdb_version": "2026a",
+  "service_catalog": { "operators": ["tfl"], "modes": ["rail", "bus"], "routes": ["route-1"], "service_classes": ["standard"], "zones": ["1", "2"], "stops": ["bank", "monument"], "media": ["contactless", "paper"] },
+  "holiday_calendars": [{ "id": "uk-holidays", "dates": ["2026-12-25"] }],
+  "price_schedules": [{
+    "id": "tfl-zone-peak",
+    "base": { "kind": "zone", "zone_selection": "zone_span", "zone_prices": [{ "zone_ids": ["1", "2"], "price": { "amount_minor": 340, "currency": "GBP" } }] },
+    "service_modifiers": [
+      { "kind": "mode", "precedence": 1, "mode_ids": ["bus"], "adjustment": { "kind": "set_price", "price": { "amount_minor": 175, "currency": "GBP" } } },
+      { "kind": "route_service", "precedence": 2, "route_ids": ["route-1"], "service_classes": ["standard"], "adjustment": { "kind": "add_minor", "amount": { "amount_minor": 0, "currency": "GBP" } } },
+      { "kind": "time_band", "precedence": 3, "time_bands": [{ "days": ["monday", "tuesday", "wednesday", "thursday", "friday"], "start_local_time": "06:30", "end_local_time": "09:30", "holiday_calendar_id": "uk-holidays", "holiday_treatment": "exclude", "straddle_rule": "obligation_start", "adjustment": { "kind": "add_minor", "amount": { "amount_minor": 80, "currency": "GBP" } } }], "adjustment": { "kind": "add_minor", "amount": { "amount_minor": 0, "currency": "GBP" } } },
+      { "kind": "direction", "precedence": 4, "directions": ["inbound"], "adjustment": { "kind": "add_minor", "amount": { "amount_minor": 20, "currency": "GBP" } } }
+    ],
+    "media_pricing": [{ "media_ids": ["paper"], "adjustment": { "kind": "multiply_ratio", "numerator": 3, "denominator": 2, "rounding": "up" } }],
+    "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"]
+  }],
+  "products": [
+    { "id": "TFL_SINGLE", "kind": "single", "price_schedule_id": "tfl-zone-peak", "charging_basis": "journey", "priority": 10, "eligibility": { "operator_ids": ["tfl"] } },
+    { "id": "MAX_FARE", "kind": "penalty", "price_schedule_id": "tfl-zone-peak", "charging_basis": "journey", "priority": 50, "eligibility": { "mode_ids": ["rail"] }, "penalty_terms": { "reason": "maximum_fare", "price_schedule_id": "tfl-zone-peak" } }
+  ],
+  "windows": [
+    { "id": "tfl-day", "type": "service_day", "start_local_time": "04:30", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 172800, "grace_seconds": 7200 },
+    { "id": "tfl-week", "type": "calendar_week", "week_start": "monday", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 172800, "grace_seconds": 7200 },
+    { "id": "tfl-nested", "type": "nested", "parent_window_id": "tfl-week", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 172800, "grace_seconds": 7200 }
+  ],
+  "caps": [
+    { "id": "daily", "kind": "cap", "window_id": "tfl-day", "metric": "spend", "accrual_basis": { "charge_value": "paid", "include_penalties": false, "include_supplements": true }, "scope": { "kind": "credential" }, "nested_accumulation": [], "threshold": { "kind": "levels", "currency": "GBP", "levels": [{ "selector": { "zone_ids": ["1"] }, "value": 810 }, { "selector": { "zone_ids": ["1", "2"] }, "value": 1150 }] }, "on_reach": { "kind": "clip" }, "eligibility": { "accrual_scope": { "product_ids": ["TFL_SINGLE"] }, "benefit_scope": { "operator_ids": ["tfl"] } }, "reversal_mode": "replay_until_finalized", "precedence": 10, "stacking": { "suspends_cap_ids": [], "continues_accrual_after_reach": true } },
+    { "id": "weekly", "kind": "cap", "window_id": "tfl-week", "metric": "spend", "accrual_basis": { "charge_value": "paid", "include_penalties": false, "include_supplements": true }, "scope": { "kind": "credential" }, "nested_accumulation": [{ "inner_cap_id": "daily", "basis": "paid" }], "threshold": { "kind": "fixed", "value": 4050, "currency": "GBP" }, "on_reach": { "kind": "clip" }, "eligibility": { "accrual_scope": { "product_ids": ["TFL_SINGLE"] }, "benefit_scope": { "operator_ids": ["tfl"] } }, "reversal_mode": "revision_after_finalization", "precedence": 20, "stacking": { "suspends_cap_ids": [], "continues_accrual_after_reach": false } }
+  ],
+  "journey_rules": { "leg_reconstruction": { "mode": "mixed", "timeout_seconds": 14400, "interlining": true }, "transfers": [{ "id": "hopper", "duration_seconds": 3600, "anchor": "first_validation", "maximum_transfers": 2, "discount": { "kind": "set_price", "price": { "amount_minor": 0, "currency": "GBP" } }, "allow_return_trip": true, "route_change_required": false }], "out_of_station_interchanges": [{ "exit_stop_id": "bank", "entry_stop_id": "monument", "maximum_seconds": 20 }], "incomplete_journey": { "action": "maximum_fare", "price_schedule_id": "tfl-zone-peak", "correction_reopens": true }, "pricing_basis": "linked_journey", "stopover": { "maximum_dwell_seconds": 1800, "on_exceed": "split_journey" } },
+  "embedded_tests": [{ "name": "off-peak", "evaluation_time": "2026-07-16T12:00:00+01:00", "events": [], "expected_total": { "amount_minor": 340, "currency": "GBP" } }]
+}

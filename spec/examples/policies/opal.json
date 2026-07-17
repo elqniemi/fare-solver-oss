@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0", "policy_id": "opal-archetype", "currency": "AUD", "timezone": "Australia/Sydney", "tzdb_version": "2026a",
+  "price_schedules": [{
+    "id": "opal-distance", "base": { "kind": "distance", "distance_source": "network_table", "distance_pricing": { "kind": "bands", "bands": [{ "up_to_inclusive": 10000, "price": { "amount_minor": 420, "currency": "AUD" } }, { "up_to_inclusive": 20000, "price": { "amount_minor": 520, "currency": "AUD" } }] } },
+    "service_modifiers": [{ "kind": "time_band", "precedence": 1, "time_bands": [{ "days": ["monday", "tuesday", "wednesday", "thursday", "friday"], "start_local_time": "10:00", "end_local_time": "15:00", "holiday_treatment": "include", "straddle_rule": "obligation_start", "adjustment": { "kind": "multiply_ratio", "numerator": 7, "denominator": 10, "rounding": "nearest_ties_even" } }], "adjustment": { "kind": "add_minor", "amount": { "amount_minor": 0, "currency": "AUD" } } }],
+    "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"]
+  }],
+  "products": [{ "id": "OPAL_TRIP", "kind": "single", "price_schedule_id": "opal-distance", "charging_basis": "journey", "priority": 10, "eligibility": { "mode_ids": ["rail"] } }],
+  "windows": [
+    { "id": "opal-day", "type": "service_day", "start_local_time": "04:00", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 86400, "grace_seconds": 7200 },
+    { "id": "opal-week", "type": "calendar_week", "week_start": "monday", "straddle_rule": "obligation_end", "finalization_lateness_seconds": 172800, "grace_seconds": 7200 }
+  ],
+  "caps": [{ "id": "opal-reward", "kind": "cap", "window_id": "opal-week", "metric": "journey_count", "accrual_basis": { "charge_value": "notional", "include_penalties": false, "include_supplements": false }, "scope": { "kind": "fare_account" }, "nested_accumulation": [], "threshold": { "kind": "fixed", "value": 8 }, "on_reach": { "kind": "discount_percent", "percent_basis_points": 10000 }, "eligibility": { "accrual_scope": { "product_ids": ["OPAL_TRIP"] }, "benefit_scope": { "product_ids": ["OPAL_TRIP"] } }, "reversal_mode": "replay_until_finalized", "precedence": 10, "stacking": { "suspends_cap_ids": [], "continues_accrual_after_reach": true } }],
+  "journey_rules": { "leg_reconstruction": { "mode": "tap_pairing", "timeout_seconds": 18000, "interlining": true }, "transfers": [{ "id": "opal-transfer", "duration_seconds": 3600, "anchor": "last_boarding", "maximum_transfers": 4, "discount": { "kind": "add_minor", "amount": { "amount_minor": -200, "currency": "AUD" } }, "allow_return_trip": true, "route_change_required": false }], "out_of_station_interchanges": [], "incomplete_journey": { "action": "maximum_fare", "price_schedule_id": "opal-distance", "correction_reopens": true }, "pricing_basis": "linked_journey", "stopover": { "maximum_dwell_seconds": 3600, "on_exceed": "split_journey" } },
+  "embedded_tests": [{ "name": "short-trip", "evaluation_time": "2026-07-16T12:00:00+10:00", "events": [], "expected_total": { "amount_minor": 420, "currency": "AUD" } }]
+}

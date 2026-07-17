@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0", "policy_id": "invalid-missing-clamp", "currency": "EUR", "timezone": "Europe/Paris", "tzdb_version": "2026a",
+  "price_schedules": [{ "id": "fare", "base": { "kind": "flat", "price": { "amount_minor": 200, "currency": "EUR" } }, "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] }],
+  "products": [{ "id": "PASS", "kind": "pass", "price_schedule_id": "fare", "charging_basis": "journey", "priority": 1, "eligibility": { "mode_ids": ["bus"] }, "validity_window_id": "fiscal" }],
+  "windows": [{ "id": "fiscal", "type": "set_date", "anchor_month_day": 31, "anchor_local_time": "00:00", "period": "month", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 0, "grace_seconds": 0 }],
+  "caps": [],
+  "journey_rules": { "leg_reconstruction": { "mode": "single_tap", "timeout_seconds": 3600, "interlining": false }, "transfers": [], "out_of_station_interchanges": [], "incomplete_journey": { "action": "reject", "correction_reopens": false }, "pricing_basis": "boarding", "stopover": { "maximum_dwell_seconds": 0, "on_exceed": "split_journey" } },
+  "embedded_tests": [{ "name": "invalid", "evaluation_time": "2026-07-16T12:00:00+02:00", "events": [], "expected_total": { "amount_minor": 200, "currency": "EUR" } }]
+}
