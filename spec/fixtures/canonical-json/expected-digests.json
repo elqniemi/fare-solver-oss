@@ -1,0 +1,16 @@
+{
+  "algorithm": "sha256",
+  "authored_policy": {
+    "source": "authored-policy.json",
+    "equivalent_source": "authored-policy-reformatted.json",
+    "digest": "sha256:d913d5f6275a38329f5f5e77be7526ef69f547d2dfeeafa366cdb40743eb7a5a"
+  },
+  "compiled_ir": {
+    "source": "compiled-ir.bin",
+    "digest": "sha256:5abc9d2b4c0c038bdd629870079a9b5faee757048a4a194213f9e29585b55e29"
+  },
+  "price_epoch": {
+    "source": "price-epoch-content.json",
+    "digest": "sha256:950a4afb0e641cf533a156ea05d02b80a21e2725e52d9481c706753c0b90a336"
+  }
+}
