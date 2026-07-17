@@ -1,0 +1,17 @@
+[package]
+name = "fare-solver-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fare-solver-engine = { version = "0.1.0", path = "../engine" }
+
+[lints]
+workspace = true
+

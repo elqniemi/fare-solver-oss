@@ -1,0 +1,15 @@
+[package]
+name = "transit-policy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+policy-core = { version = "0.1.0", path = "../policy-core" }
+transit-model = { version = "0.1.0", path = "../transit-model" }
+
+[lints]
+workspace = true
+

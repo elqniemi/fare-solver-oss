@@ -1,0 +1,18 @@
+[package]
+name = "fare-solver-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+explanation = { version = "0.1.0", path = "../explanation" }
+policy-core = { version = "0.1.0", path = "../policy-core" }
+solver = { version = "0.1.0", path = "../solver" }
+transit-journey = { version = "0.1.0", path = "../transit-journey" }
+transit-policy = { version = "0.1.0", path = "../transit-policy" }
+
+[lints]
+workspace = true
+

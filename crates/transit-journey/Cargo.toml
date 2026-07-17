@@ -1,0 +1,15 @@
+[package]
+name = "transit-journey"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+timebase = { version = "0.1.0", path = "../timebase" }
+transit-model = { version = "0.1.0", path = "../transit-model" }
+
+[lints]
+workspace = true
+

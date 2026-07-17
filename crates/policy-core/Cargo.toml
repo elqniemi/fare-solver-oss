@@ -1,0 +1,17 @@
+[package]
+name = "policy-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+caps = { version = "0.1.0", path = "../caps" }
+money = { version = "0.1.0", path = "../money" }
+timebase = { version = "0.1.0", path = "../timebase" }
+windows = { version = "0.1.0", path = "../windows" }
+
+[lints]
+workspace = true
+
