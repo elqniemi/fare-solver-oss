@@ -7,5 +7,5 @@
   ],
   "description": "A second boarding at 89 minutes reuses the paid single.",
   "evaluation_at": "2026-03-10T09:29:00Z",
-  "expected_decision_digest": "sha256:1bbb614c5525709ec595dab050dc7e732f18531afa1df91e431872adffe5b541"
+  "expected_decision_digest": "sha256:f7573d69ba30e4f15856ae1a1038743bb9b793d974f8ea6f12cbca0473b947b3"
 }

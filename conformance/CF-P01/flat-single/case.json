@@ -2,8 +2,10 @@
   "format_version": "1",
   "family": "CF-P01",
   "case": "flat-single",
-  "taxonomy_ids": ["P-01"],
+  "taxonomy_ids": [
+    "P-01"
+  ],
   "description": "One validation buys one flat fare for 300 EUR minor units.",
   "evaluation_at": "2026-03-10T10:00:00Z",
-  "expected_decision_digest": "sha256:3971b4c10e5a4f65276a92f48f3ace0975baeae98fe02f73c3c01b0c70bfb0bb"
+  "expected_decision_digest": "sha256:8172162411764f7db1cdc9b086dc6359180533f8f89a7618b43a584c2102e86f"
 }

@@ -10,5 +10,5 @@
   ],
   "description": "An AB transfer inside 90 minutes reuses the 320-unit single.",
   "evaluation_at": "2026-06-10T09:00:00+03:00",
-  "expected_decision_digest": "sha256:29c043454955f409df519db445e59cc1d998430252545c7cf1219a2ef7dc54ca"
+  "expected_decision_digest": "sha256:ac66f009df388b355da390a80402543e61d0f2dca047fc020249ae4dac3c777a"
 }

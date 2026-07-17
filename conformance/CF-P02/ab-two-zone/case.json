@@ -7,5 +7,5 @@
   ],
   "description": "Zones A and B select the 320-unit AB fare.",
   "evaluation_at": "2026-06-10T08:00:00+03:00",
-  "expected_decision_digest": "sha256:5849463a0475f9313541e847142484c1e9714d678b856b5eb17bf8c7c8059098"
+  "expected_decision_digest": "sha256:131d50385f183d1bd47066d23c352ddffea1cbf3b71d2d4b206fa3dc369f7b31"
 }

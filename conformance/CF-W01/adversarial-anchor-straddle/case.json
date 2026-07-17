@@ -7,5 +7,5 @@
   ],
   "description": "Boardings around 04:30 accrue to two distinct service days.",
   "evaluation_at": "2026-06-10T04:31:00+03:00",
-  "expected_decision_digest": "sha256:f32b3875d80e43bd6a6d60c0bf787a2033fb8638bb85a98da66aff619af0398b"
+  "expected_decision_digest": "sha256:52bc77f2a78d987e9a866af0b257a41fd83135a07f23fb4d962649297bfc4ac0"
 }

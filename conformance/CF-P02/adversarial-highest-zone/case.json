@@ -7,5 +7,5 @@
   ],
   "description": "A boundary observation containing C cannot be undercharged as AB.",
   "evaluation_at": "2026-06-10T08:00:00+03:00",
-  "expected_decision_digest": "sha256:bacbb6c09f01a1f9b45e7d29b77963924683fa99ac99a38446e15e7cd24def96"
+  "expected_decision_digest": "sha256:9f4bd3174dfc64984ee6434037ccc890976fb6e58168682f5751a45201df7b0d"
 }

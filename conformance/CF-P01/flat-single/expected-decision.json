@@ -9,21 +9,41 @@
       "entry_id": "entry_cf_p01_debit",
       "type": "debit",
       "effective_at": "2026-03-10T08:00:00Z",
-      "amount": { "minor_units": 300, "currency": "EUR" },
-      "rule_ids": ["rule_flat_300"],
-      "event_ids": ["evt_cf_p01_validate"],
-      "details": { "obligation_ref": "obligation_cf_p01_1", "product_ref": "SINGLE" }
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_flat_300"
+      ],
+      "event_ids": [
+        "evt_cf_p01_validate"
+      ],
+      "details": {
+        "obligation_ref": "obligation_cf_p01_1",
+        "product_ref": "SINGLE"
+      }
     }
   ],
   "period_totals": [],
-  "settlement_instruction": { "action": "collect", "amount": { "minor_units": 300, "currency": "EUR" } },
+  "settlement_instruction": {
+    "action": "collect",
+    "amount": {
+      "minor_units": 300,
+      "currency": "EUR"
+    }
+  },
   "entitlements": [],
   "plan": [
     {
       "obligation_ref": "obligation_cf_p01_1",
       "action": "purchase:SINGLE",
-      "rule_ids": ["rule_flat_300"],
-      "event_ids": ["evt_cf_p01_validate"]
+      "rule_ids": [
+        "rule_flat_300"
+      ],
+      "event_ids": [
+        "evt_cf_p01_validate"
+      ]
     }
   ],
   "explanation": {
@@ -33,14 +53,20 @@
         "node_id": "node_cf_p01_root",
         "code": "FLAT_FARE_SELECTED",
         "child_node_ids": [],
-        "rule_ids": ["rule_flat_300"],
-        "event_ids": ["evt_cf_p01_validate"],
-        "ledger_entry_ids": ["entry_cf_p01_debit"]
+        "rule_ids": [
+          "rule_flat_300"
+        ],
+        "event_ids": [
+          "evt_cf_p01_validate"
+        ],
+        "ledger_entry_ids": [
+          "entry_cf_p01_debit"
+        ]
       }
     ]
   },
   "authored_policy_digest": "sha256:ff58a8c001679caafbba1685e2874f4124160b1cc22a87e790f38587e169ac14",
-  "compiled_ir_digest": "sha256:87d455b7594925155a3a9156afd75c2b4fa7a3b12c65af26e4c2be8b3696896b",
+  "compiled_ir_digest": "sha256:f5baa9a5d439ff04ec53af5d803ae542305be8456bb07067d0baee381c3478d1",
   "policy_schema_version": "1.0",
   "tzdb_version": "2026a",
   "solver_version": "0.1.0",

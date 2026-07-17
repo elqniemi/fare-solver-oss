@@ -5,6 +5,10 @@
 
 #![forbid(unsafe_code)]
 
+mod m1;
+
+pub use m1::{solve_authored_json, solve_ir, solve_json, EngineError};
+
 /// Return the engine version embedded at build time.
 #[must_use]
 pub const fn engine_version() -> &'static str {

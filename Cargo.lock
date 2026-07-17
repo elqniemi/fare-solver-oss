@@ -227,8 +227,13 @@ name = "fare-solver-engine"
 version = "0.1.0"
 dependencies = [
  "explanation",
+ "money",
  "policy-core",
+ "serde",
+ "serde_json",
+ "sha2",
  "solver",
+ "timebase",
  "transit-journey",
  "transit-policy",
 ]

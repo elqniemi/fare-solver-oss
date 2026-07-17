@@ -7,5 +7,5 @@
   ],
   "description": "Equal-cost products resolve by the declared ascending product priority.",
   "evaluation_at": "2026-03-10T08:00:00Z",
-  "expected_decision_digest": "sha256:bb0ffcc8c969e4bad1c9ae5e0feb7392e725f4d2da46d7e21c675c90d486b5f8"
+  "expected_decision_digest": "sha256:b229795c4a9cfd17bc9213ef7a9231d96a691378353f65bcf10296267e6c0e45"
 }
