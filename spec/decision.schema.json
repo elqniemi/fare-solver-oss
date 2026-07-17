@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fare-solver.org/spec/v1/decision.schema.json",
+  "title": "Fare Solver Decision v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "decision_id",
+    "account_version",
+    "coverage_status",
+    "finality",
+    "ledger_delta",
+    "period_totals",
+    "settlement_instruction",
+    "entitlements",
+    "plan",
+    "explanation",
+    "authored_policy_digest",
+    "compiled_ir_digest",
+    "policy_schema_version",
+    "tzdb_version",
+    "solver_version",
+    "solver_profile",
+    "engine_artifact",
+    "price_epoch_digests",
+    "snapshot"
+  ],
+  "properties": {
+    "schema_version": { "const": "1" },
+    "decision_id": { "$ref": "#/$defs/opaqueId" },
+    "account_version": { "type": "integer", "minimum": 0 },
+    "coverage_status": {
+      "enum": ["covered", "not_covered", "incomplete"]
+    },
+    "finality": {
+      "enum": ["provisional", "finalized", "revised"]
+    },
+    "ledger_delta": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ledgerEntry" }
+    },
+    "period_totals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["period_ref", "total"],
+        "properties": {
+          "period_ref": { "$ref": "#/$defs/opaqueId" },
+          "total": { "$ref": "#/$defs/money" }
+        }
+      }
+    },
+    "settlement_instruction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "amount"],
+      "properties": {
+        "action": { "enum": ["collect", "refund", "none"] },
+        "amount": { "$ref": "#/$defs/money" }
+      }
+    },
+    "entitlements": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entitlement" }
+    },
+    "plan": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/planStep" }
+    },
+    "explanation": { "$ref": "#/$defs/explanationGraph" },
+    "authored_policy_digest": { "$ref": "#/$defs/digest" },
+    "compiled_ir_digest": { "$ref": "#/$defs/digest" },
+    "policy_schema_version": { "type": "string", "minLength": 1 },
+    "tzdb_version": { "type": "string", "pattern": "^[0-9]{4}[a-z]$" },
+    "solver_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$"
+    },
+    "solver_profile": {
+      "enum": ["real-time", "extended-reconciliation"]
+    },
+    "engine_artifact": { "$ref": "#/$defs/digest" },
+    "price_epoch_digests": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/digest" },
+      "uniqueItems": true
+    },
+    "snapshot": {
+      "type": "string",
+      "contentEncoding": "base64"
+    }
+  },
+  "$defs": {
+    "opaqueId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "money": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minor_units", "currency"],
+      "properties": {
+        "minor_units": { "type": "integer" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+      }
+    },
+    "ledgerEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry_id",
+        "type",
+        "effective_at",
+        "rule_ids",
+        "event_ids",
+        "details"
+      ],
+      "properties": {
+        "entry_id": { "$ref": "#/$defs/opaqueId" },
+        "type": {
+          "enum": [
+            "debit",
+            "credit",
+            "entitlement_grant",
+            "entitlement_expiry",
+            "cap_progress",
+            "cap_reached",
+            "product_replacement",
+            "incomplete_journey",
+            "manual_adjustment",
+            "clearing_allocation",
+            "period_finalization",
+            "period_revision",
+            "tier_discount",
+            "deductible_progress"
+          ]
+        },
+        "effective_at": { "$ref": "#/$defs/timestamp" },
+        "amount": { "$ref": "#/$defs/money" },
+        "rule_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/opaqueId" }
+        },
+        "event_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/opaqueId" }
+        },
+        "product_ref": { "$ref": "#/$defs/opaqueId" },
+        "accumulator_ref": { "$ref": "#/$defs/opaqueId" },
+        "details": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+          "additionalProperties": {
+            "type": ["string", "integer", "boolean", "null"]
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "debit",
+                  "credit",
+                  "manual_adjustment",
+                  "clearing_allocation",
+                  "period_revision",
+                  "tier_discount"
+                ]
+              }
+            }
+          },
+          "then": { "required": ["amount"] }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "entitlement_grant",
+                  "entitlement_expiry",
+                  "product_replacement"
+                ]
+              }
+            }
+          },
+          "then": { "required": ["product_ref"] }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "cap_progress",
+                  "cap_reached",
+                  "period_finalization",
+                  "period_revision",
+                  "tier_discount",
+                  "deductible_progress"
+                ]
+              }
+            }
+          },
+          "then": { "required": ["accumulator_ref"] }
+        }
+      ]
+    },
+    "entitlement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entitlement_ref", "product_ref", "valid_from", "valid_until"],
+      "properties": {
+        "entitlement_ref": { "$ref": "#/$defs/opaqueId" },
+        "product_ref": { "$ref": "#/$defs/opaqueId" },
+        "valid_from": { "$ref": "#/$defs/timestamp" },
+        "valid_until": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "planStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["obligation_ref", "action", "rule_ids", "event_ids"],
+      "properties": {
+        "obligation_ref": { "$ref": "#/$defs/opaqueId" },
+        "action": { "type": "string", "minLength": 1 },
+        "rule_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/opaqueId" }
+        },
+        "event_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/opaqueId" }
+        }
+      }
+    },
+    "explanationNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node_id",
+        "code",
+        "child_node_ids",
+        "rule_ids",
+        "event_ids",
+        "ledger_entry_ids"
+      ],
+      "properties": {
+        "node_id": { "$ref": "#/$defs/opaqueId" },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "child_node_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/opaqueId" }
+        },
+        "rule_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/opaqueId" }
+        },
+        "event_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/opaqueId" }
+        },
+        "ledger_entry_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/opaqueId" }
+        }
+      }
+    },
+    "explanationGraph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root_node_id", "nodes"],
+      "properties": {
+        "root_node_id": { "$ref": "#/$defs/opaqueId" },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/explanationNode" }
+        }
+      }
+    }
+  }
+}
+
