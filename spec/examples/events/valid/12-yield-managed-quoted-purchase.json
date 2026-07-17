@@ -1,0 +1,28 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_quoted_purchase_001",
+  "account_ref": "acct_test_009",
+  "credential_ref": "cred_test_app_009",
+  "event_type": "purchase",
+  "occurred_at": "2026-03-10T14:05:00Z",
+  "source": {
+    "source_id": "offer_system_test_01",
+    "source_sequence": 901
+  },
+  "quoted_price": {
+    "quote_ref": "quote_test_advance_001",
+    "amount": {
+      "minor_units": 1750,
+      "currency": "GBP"
+    },
+    "valid_from": "2026-03-10T14:00:00Z",
+    "valid_until": "2026-03-10T14:10:00Z",
+    "product_ref": "product_test_advance_single",
+    "price_epoch_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "event_data": {
+    "kind": "purchase",
+    "product_ref": "product_test_advance_single",
+    "quantity": 1
+  }
+}

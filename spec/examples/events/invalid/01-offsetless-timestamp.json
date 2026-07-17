@@ -1,0 +1,14 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_invalid_offset",
+  "account_ref": "acct_test_invalid",
+  "event_type": "validate",
+  "occurred_at": "2026-03-10T09:00:00",
+  "source": {
+    "source_id": "validator_test_invalid",
+    "source_sequence": 1
+  },
+  "event_data": {
+    "kind": "validate"
+  }
+}

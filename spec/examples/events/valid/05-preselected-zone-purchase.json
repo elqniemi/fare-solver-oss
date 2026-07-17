@@ -1,0 +1,33 @@
+{
+  "schema_version": "1",
+  "event_id": "evt_test_zone_purchase_001",
+  "account_ref": "acct_test_003",
+  "credential_ref": "cred_test_ticket_003",
+  "rider_slot_refs": ["rider_test_adult", "rider_test_child"],
+  "event_type": "preselected_zone_purchase",
+  "occurred_at": "2026-03-10T10:00:00+01:00",
+  "source": {
+    "source_id": "ticket_machine_test_03",
+    "source_sequence": 30001
+  },
+  "service": {
+    "network_ref": "network_test_regional",
+    "zone_refs": ["zone_test_a", "zone_test_b"]
+  },
+  "quoted_price": {
+    "quote_ref": "quote_test_zones_ab",
+    "amount": {
+      "minor_units": 320,
+      "currency": "EUR"
+    },
+    "valid_from": "2026-03-10T09:55:00+01:00",
+    "valid_until": "2026-03-10T10:05:00+01:00",
+    "product_ref": "product_test_single_ab"
+  },
+  "event_data": {
+    "kind": "preselected_zone_purchase",
+    "product_ref": "product_test_single_ab",
+    "selected_zone_refs": ["zone_test_a", "zone_test_b"],
+    "quantity": 2
+  }
+}

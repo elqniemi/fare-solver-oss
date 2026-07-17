@@ -1,0 +1,21 @@
+[package]
+name = "fare-solver-proto-smoke"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+prost = "0.13.5"
+
+[build-dependencies]
+prost-build = "0.13.5"
+protoc-bin-vendored = "3.2.0"
+# Keep transitive build tooling within the workspace's Rust 1.83 MSRV.
+indexmap = "=2.7.1"
+tempfile = "=3.15.0"
+
+[lints]
+workspace = true
