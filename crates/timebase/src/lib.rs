@@ -5,9 +5,11 @@
 
 #![forbid(unsafe_code)]
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
+use std::hash::{Hash, Hasher};
 
 const SECONDS_PER_DAY: i64 = 86_400;
 
@@ -39,9 +41,13 @@ impl UtcOffset {
 }
 
 /// An absolute instant paired with the explicit offset supplied by its source.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+///
+/// Equality, ordering, and hashing use only the absolute timestamp. The source offset is retained
+/// as input metadata and never changes an instant's identity.
+#[derive(Clone, Copy, Debug)]
 pub struct Instant {
     unix_seconds: i64,
+    nanosecond: u32,
     source_offset: UtcOffset,
 }
 
@@ -51,7 +57,29 @@ impl Instant {
     pub const fn from_unix_seconds(unix_seconds: i64, source_offset: UtcOffset) -> Self {
         Self {
             unix_seconds,
+            nanosecond: 0,
             source_offset,
+        }
+    }
+
+    /// Construct an instant from Unix seconds, nanoseconds, and the offset carried by the input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TimeError::ComponentOutOfRange`] when `nanosecond` is not below one billion.
+    pub const fn from_unix_timestamp(
+        unix_seconds: i64,
+        nanosecond: u32,
+        source_offset: UtcOffset,
+    ) -> Result<Self, TimeError> {
+        if nanosecond < 1_000_000_000 {
+            Ok(Self {
+                unix_seconds,
+                nanosecond,
+                source_offset,
+            })
+        } else {
+            Err(TimeError::ComponentOutOfRange)
         }
     }
 
@@ -65,17 +93,23 @@ impl Instant {
         let date = parse_date(date_text)?;
         let (time_text, offset) = parse_time_and_offset(time_and_offset)?;
         let time = parse_time(time_text)?;
-        let local_seconds = date_time_to_epoch(LocalDateTime { date, time })?;
+        let local_seconds = date_time_to_epoch(LocalDateTime::new(date, time))?;
         let unix_seconds = local_seconds
             .checked_sub(i64::from(offset.seconds()))
             .ok_or(TimeError::ArithmeticOverflow)?;
-        Ok(Self::from_unix_seconds(unix_seconds, offset))
+        Self::from_unix_timestamp(unix_seconds, time.nanosecond(), offset)
     }
 
     /// Return seconds since the Unix epoch.
     #[must_use]
     pub const fn unix_seconds(self) -> i64 {
         self.unix_seconds
+    }
+
+    /// Return the fractional nanosecond within the Unix second.
+    #[must_use]
+    pub const fn nanosecond(self) -> u32 {
+        self.nanosecond
     }
 
     /// Return the offset explicitly carried by the parsed source timestamp.
@@ -85,15 +119,39 @@ impl Instant {
     }
 }
 
+impl PartialEq for Instant {
+    fn eq(&self, other: &Self) -> bool {
+        (self.unix_seconds, self.nanosecond) == (other.unix_seconds, other.nanosecond)
+    }
+}
+
+impl Eq for Instant {}
+
+impl PartialOrd for Instant {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Instant {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.unix_seconds, self.nanosecond).cmp(&(other.unix_seconds, other.nanosecond))
+    }
+}
+
+impl Hash for Instant {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.unix_seconds.hash(state);
+        self.nanosecond.hash(state);
+    }
+}
+
 /// A Gregorian calendar date.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct LocalDate {
-    /// Proleptic Gregorian year.
-    pub year: i32,
-    /// Month in `1..=12`.
-    pub month: u8,
-    /// Day in `1..=31`, validated against the month and year.
-    pub day: u8,
+    year: i32,
+    month: u8,
+    day: u8,
 }
 
 impl LocalDate {
@@ -107,35 +165,98 @@ impl LocalDate {
         validate_date(date)?;
         Ok(date)
     }
+
+    /// Return the proleptic Gregorian year.
+    #[must_use]
+    pub const fn year(self) -> i32 {
+        self.year
+    }
+
+    /// Return the month in `1..=12`.
+    #[must_use]
+    pub const fn month(self) -> u8 {
+        self.month
+    }
+
+    /// Return the validated day of the month.
+    #[must_use]
+    pub const fn day(self) -> u8 {
+        self.day
+    }
 }
 
-/// A wall-clock time with one-second precision.
+/// A wall-clock time with nanosecond precision.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct LocalTime {
-    /// Hour in `0..=23`.
-    pub hour: u8,
-    /// Minute in `0..=59`.
-    pub minute: u8,
-    /// Second in `0..=59`.
-    pub second: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+    nanosecond: u32,
 }
 
 impl LocalTime {
+    /// Midnight with no fractional second.
+    pub const MIDNIGHT: Self = Self {
+        hour: 0,
+        minute: 0,
+        second: 0,
+        nanosecond: 0,
+    };
+
     /// Construct a validated local time. Leap seconds are rejected.
     ///
     /// # Errors
     ///
     /// Returns [`TimeError::ComponentOutOfRange`] when any component is invalid.
-    pub fn new(hour: u8, minute: u8, second: u8) -> Result<Self, TimeError> {
-        if hour < 24 && minute < 60 && second < 60 {
+    pub const fn new(hour: u8, minute: u8, second: u8) -> Result<Self, TimeError> {
+        Self::from_hms_nano(hour, minute, second, 0)
+    }
+
+    /// Construct a validated local time with nanosecond precision. Leap seconds are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TimeError::ComponentOutOfRange`] when any component is invalid.
+    pub const fn from_hms_nano(
+        hour: u8,
+        minute: u8,
+        second: u8,
+        nanosecond: u32,
+    ) -> Result<Self, TimeError> {
+        if hour < 24 && minute < 60 && second < 60 && nanosecond < 1_000_000_000 {
             Ok(Self {
                 hour,
                 minute,
                 second,
+                nanosecond,
             })
         } else {
             Err(TimeError::ComponentOutOfRange)
         }
+    }
+
+    /// Return the hour in `0..=23`.
+    #[must_use]
+    pub const fn hour(self) -> u8 {
+        self.hour
+    }
+
+    /// Return the minute in `0..=59`.
+    #[must_use]
+    pub const fn minute(self) -> u8 {
+        self.minute
+    }
+
+    /// Return the second in `0..=59`.
+    #[must_use]
+    pub const fn second(self) -> u8 {
+        self.second
+    }
+
+    /// Return the fractional nanosecond within the second.
+    #[must_use]
+    pub const fn nanosecond(self) -> u32 {
+        self.nanosecond
     }
 
     fn seconds_since_midnight(self) -> i64 {
@@ -146,10 +267,28 @@ impl LocalTime {
 /// A local date and time without an implied timezone or offset.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct LocalDateTime {
-    /// Calendar date.
-    pub date: LocalDate,
-    /// Wall-clock time.
-    pub time: LocalTime,
+    date: LocalDate,
+    time: LocalTime,
+}
+
+impl LocalDateTime {
+    /// Construct a local date-time from validated components.
+    #[must_use]
+    pub const fn new(date: LocalDate, time: LocalTime) -> Self {
+        Self { date, time }
+    }
+
+    /// Return the calendar date.
+    #[must_use]
+    pub const fn date(self) -> LocalDate {
+        self.date
+    }
+
+    /// Return the wall-clock time.
+    #[must_use]
+    pub const fn time(self) -> LocalTime {
+        self.time
+    }
 }
 
 /// How to resolve a repeated local wall time during a backward DST transition.
@@ -161,6 +300,50 @@ pub enum AmbiguousTime {
     Later,
     /// Reject the ambiguous local time.
     Reject,
+}
+
+/// How to resolve a local wall time skipped by a forward timezone transition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NonexistentTime {
+    /// Reject the nonexistent wall time.
+    Reject,
+    /// Move forward by the transition gap, preserving minutes, seconds, and nanoseconds.
+    ShiftForward,
+    /// Move backward by the transition gap, preserving minutes, seconds, and nanoseconds.
+    ShiftBackward,
+}
+
+/// Explicit resolution for repeated and skipped local wall times.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LocalTimeResolution {
+    ambiguous: AmbiguousTime,
+    nonexistent: NonexistentTime,
+}
+
+impl LocalTimeResolution {
+    /// Reject both repeated and skipped local wall times.
+    pub const REJECT: Self = Self::new(AmbiguousTime::Reject, NonexistentTime::Reject);
+
+    /// Construct an explicit transition-resolution policy.
+    #[must_use]
+    pub const fn new(ambiguous: AmbiguousTime, nonexistent: NonexistentTime) -> Self {
+        Self {
+            ambiguous,
+            nonexistent,
+        }
+    }
+
+    /// Return the repeated-time policy.
+    #[must_use]
+    pub const fn ambiguous(self) -> AmbiguousTime {
+        self.ambiguous
+    }
+
+    /// Return the skipped-time policy.
+    #[must_use]
+    pub const fn nonexistent(self) -> NonexistentTime {
+        self.nonexistent
+    }
 }
 
 /// Explicit behavior when a target month does not contain the source day.
@@ -186,12 +369,31 @@ impl Interval {
     ///
     /// # Errors
     ///
-    /// Returns [`TimeError::ArithmeticOverflow`] if subtraction exceeds `i64`.
+    /// Returns [`TimeError::NonIntegralSecondDuration`] when the exact duration contains a
+    /// fractional second, or [`TimeError::ArithmeticOverflow`] when it exceeds `i64` seconds.
     pub fn duration_seconds(self) -> Result<i64, TimeError> {
-        self.end
-            .unix_seconds()
-            .checked_sub(self.start.unix_seconds())
-            .ok_or(TimeError::ArithmeticOverflow)
+        let nanoseconds = self.duration_nanoseconds()?;
+        if nanoseconds % 1_000_000_000 != 0 {
+            return Err(TimeError::NonIntegralSecondDuration);
+        }
+        i64::try_from(nanoseconds / 1_000_000_000).map_err(|_| TimeError::ArithmeticOverflow)
+    }
+
+    /// Return the exact interval length in nanoseconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TimeError::ArithmeticOverflow`] if the scaled result exceeds `i128`.
+    pub fn duration_nanoseconds(self) -> Result<i128, TimeError> {
+        let start = i128::from(self.start.unix_seconds())
+            .checked_mul(1_000_000_000)
+            .and_then(|value| value.checked_add(i128::from(self.start.nanosecond())))
+            .ok_or(TimeError::ArithmeticOverflow)?;
+        let end = i128::from(self.end.unix_seconds())
+            .checked_mul(1_000_000_000)
+            .and_then(|value| value.checked_add(i128::from(self.end.nanosecond())))
+            .ok_or(TimeError::ArithmeticOverflow)?;
+        end.checked_sub(start).ok_or(TimeError::ArithmeticOverflow)
     }
 }
 
@@ -206,12 +408,29 @@ pub enum TimeError {
     ComponentOutOfRange,
     /// A UTC offset lies outside the supported range.
     OffsetOutOfRange,
+    /// RFC 3339 used `-00:00`, which declares that the local offset is unknown.
+    UnknownLocalOffset,
+    /// A fractional second exceeds the exact nanosecond precision supported by this crate.
+    SubsecondPrecisionOutOfRange,
     /// Checked integer arithmetic overflowed.
     ArithmeticOverflow,
+    /// An exact duration contains a fractional second.
+    NonIntegralSecondDuration,
     /// The selected embedded tzdb version is unavailable.
     UnknownTzdbVersion(String),
     /// The selected timezone is unavailable in the embedded dataset.
     UnknownTimeZone(String),
+    /// The requested instant lies outside the exact embedded data horizon for a timezone.
+    TzdbHorizonExceeded {
+        /// Requested timezone name.
+        zone: String,
+        /// Requested Unix second.
+        requested: i64,
+        /// Inclusive first supported Unix second, when bounded.
+        valid_from: Option<i64>,
+        /// Exclusive final supported Unix second, when bounded.
+        valid_until: Option<i64>,
+    },
     /// A local time falls in a forward-transition gap.
     NonexistentLocalTime,
     /// A repeated local time requires an explicit earlier/later choice.
@@ -225,11 +444,29 @@ impl Display for TimeError {
             Self::MissingOffset => formatter.write_str("timestamp requires an explicit UTC offset"),
             Self::ComponentOutOfRange => formatter.write_str("date or time component out of range"),
             Self::OffsetOutOfRange => formatter.write_str("UTC offset out of range"),
+            Self::UnknownLocalOffset => {
+                formatter.write_str("timestamp declares an unknown local offset")
+            }
+            Self::SubsecondPrecisionOutOfRange => {
+                formatter.write_str("fractional second exceeds nanosecond precision")
+            }
             Self::ArithmeticOverflow => formatter.write_str("time arithmetic overflow"),
+            Self::NonIntegralSecondDuration => {
+                formatter.write_str("duration is not an integral number of seconds")
+            }
             Self::UnknownTzdbVersion(version) => {
                 write!(formatter, "unknown tzdb version: {version}")
             }
             Self::UnknownTimeZone(zone) => write!(formatter, "unknown embedded timezone: {zone}"),
+            Self::TzdbHorizonExceeded {
+                zone,
+                requested,
+                valid_from,
+                valid_until,
+            } => write!(
+                formatter,
+                "timezone {zone} has no exact data for Unix second {requested}; supported range is {valid_from:?}..{valid_until:?}"
+            ),
             Self::NonexistentLocalTime => formatter.write_str("local time does not exist"),
             Self::AmbiguousLocalTime => formatter.write_str("local time is ambiguous"),
         }
@@ -249,7 +486,12 @@ struct ZoneData {
     name: &'static str,
     initial_offset: i32,
     transitions: &'static [Transition],
+    valid_from_utc: Option<i64>,
+    valid_until_utc: Option<i64>,
 }
+
+const HELSINKI_VALID_FROM_UTC: i64 = 1_704_067_200;
+const HELSINKI_VALID_UNTIL_UTC: i64 = 1_830_297_600;
 
 const HELSINKI_TRANSITIONS: &[Transition] = &[
     Transition {
@@ -297,16 +539,22 @@ const ZONES_2024A: &[ZoneData] = &[
         name: "Etc/UTC",
         initial_offset: 0,
         transitions: &[],
+        valid_from_utc: None,
+        valid_until_utc: None,
     },
     ZoneData {
         name: "Europe/Helsinki",
         initial_offset: 7_200,
         transitions: HELSINKI_TRANSITIONS,
+        valid_from_utc: Some(HELSINKI_VALID_FROM_UTC),
+        valid_until_utc: Some(HELSINKI_VALID_UNTIL_UTC),
     },
     ZoneData {
         name: "Test/Versioned",
         initial_offset: 3_600,
         transitions: VERSIONED_2024_TRANSITIONS,
+        valid_from_utc: None,
+        valid_until_utc: None,
     },
 ];
 
@@ -315,20 +563,29 @@ const ZONES_2026A: &[ZoneData] = &[
         name: "Etc/UTC",
         initial_offset: 0,
         transitions: &[],
+        valid_from_utc: None,
+        valid_until_utc: None,
     },
     ZoneData {
         name: "Europe/Helsinki",
         initial_offset: 7_200,
         transitions: HELSINKI_TRANSITIONS,
+        valid_from_utc: Some(HELSINKI_VALID_FROM_UTC),
+        valid_until_utc: Some(HELSINKI_VALID_UNTIL_UTC),
     },
     ZoneData {
         name: "Test/Versioned",
         initial_offset: 3_600,
         transitions: VERSIONED_2026_TRANSITIONS,
+        valid_from_utc: None,
+        valid_until_utc: None,
     },
 ];
 
-/// A selected immutable embedded timezone database release.
+/// A selected immutable subset of an embedded timezone database release.
+///
+/// Each zone carries an explicit exact-data horizon. Queries outside that horizon fail rather
+/// than extending the last known offset.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TimeZoneDatabase {
     version: &'static str,
@@ -371,9 +628,11 @@ impl TimeZoneDatabase {
     ///
     /// # Errors
     ///
-    /// Returns a typed error when the zone is absent or its stored offset is invalid.
+    /// Returns a typed error when the zone is absent, the instant is outside its exact-data
+    /// horizon, or its stored offset is invalid.
     pub fn offset_at(self, zone: &str, instant: Instant) -> Result<UtcOffset, TimeError> {
         let data = self.zone(zone)?;
+        ensure_in_horizon(data, instant.unix_seconds())?;
         let mut offset = data.initial_offset;
         for transition in data.transitions {
             if instant.unix_seconds() < transition.at_utc {
@@ -399,10 +658,10 @@ impl TimeZoneDatabase {
             .unix_seconds()
             .checked_add(i64::from(offset.seconds()))
             .ok_or(TimeError::ArithmeticOverflow)?;
-        epoch_to_date_time(local_seconds)
+        epoch_to_date_time(local_seconds, instant.nanosecond())
     }
 
-    /// Resolve a local wall time to an instant, explicitly handling repeated times.
+    /// Resolve a local wall time to an instant using explicit transition behavior.
     ///
     /// # Errors
     ///
@@ -412,7 +671,7 @@ impl TimeZoneDatabase {
         self,
         zone: &str,
         local: LocalDateTime,
-        ambiguous: AmbiguousTime,
+        resolution: LocalTimeResolution,
     ) -> Result<Instant, TimeError> {
         let data = self.zone(zone)?;
         let local_seconds = date_time_to_epoch(local)?;
@@ -423,16 +682,20 @@ impl TimeZoneDatabase {
                 .checked_sub(i64::from(offset_seconds))
                 .ok_or(TimeError::ArithmeticOverflow)?;
             let source_offset = UtcOffset::from_seconds(offset_seconds)?;
-            let candidate = Instant::from_unix_seconds(unix_seconds, source_offset);
+            let candidate = Instant::from_unix_timestamp(
+                unix_seconds,
+                local.time().nanosecond(),
+                source_offset,
+            )?;
             if self.offset_at(zone, candidate)? == source_offset {
                 matches.push(candidate);
             }
         }
         matches.sort_unstable();
         match matches.as_slice() {
-            [] => Err(TimeError::NonexistentLocalTime),
+            [] => resolve_nonexistent(data, local_seconds, local.time().nanosecond(), resolution),
             [instant] => Ok(*instant),
-            [earlier, later] => match ambiguous {
+            [earlier, later] => match resolution.ambiguous() {
                 AmbiguousTime::Earlier => Ok(*earlier),
                 AmbiguousTime::Later => Ok(*later),
                 AmbiguousTime::Reject => Err(TimeError::AmbiguousLocalTime),
@@ -455,6 +718,7 @@ pub struct ServiceDayCalendar {
     tzdb: TimeZoneDatabase,
     zone: String,
     start_time: LocalTime,
+    transition_resolution: LocalTimeResolution,
 }
 
 impl ServiceDayCalendar {
@@ -467,6 +731,7 @@ impl ServiceDayCalendar {
         tzdb: TimeZoneDatabase,
         zone: impl Into<String>,
         start_time: LocalTime,
+        transition_resolution: LocalTimeResolution,
     ) -> Result<Self, TimeError> {
         let zone = zone.into();
         tzdb.zone(&zone)?;
@@ -474,6 +739,7 @@ impl ServiceDayCalendar {
             tzdb,
             zone,
             start_time,
+            transition_resolution,
         })
     }
 
@@ -485,22 +751,8 @@ impl ServiceDayCalendar {
     pub fn bounds(&self, service_date: LocalDate) -> Result<Interval, TimeError> {
         validate_date(service_date)?;
         let next_date = add_days(service_date, 1)?;
-        let start = self.tzdb.local_to_instant(
-            &self.zone,
-            LocalDateTime {
-                date: service_date,
-                time: self.start_time,
-            },
-            AmbiguousTime::Earlier,
-        )?;
-        let end = self.tzdb.local_to_instant(
-            &self.zone,
-            LocalDateTime {
-                date: next_date,
-                time: self.start_time,
-            },
-            AmbiguousTime::Earlier,
-        )?;
+        let start = self.start_of(service_date)?;
+        let end = self.start_of(next_date)?;
         Ok(Interval { start, end })
     }
 
@@ -511,11 +763,19 @@ impl ServiceDayCalendar {
     /// Returns a typed timezone or checked-calendar-arithmetic error.
     pub fn service_date_at(&self, instant: Instant) -> Result<LocalDate, TimeError> {
         let local = self.tzdb.instant_to_local(&self.zone, instant)?;
-        if local.time < self.start_time {
-            add_days(local.date, -1)
+        if instant < self.start_of(local.date())? {
+            add_days(local.date(), -1)
         } else {
-            Ok(local.date)
+            Ok(local.date())
         }
+    }
+
+    fn start_of(&self, service_date: LocalDate) -> Result<Instant, TimeError> {
+        self.tzdb.local_to_instant(
+            &self.zone,
+            LocalDateTime::new(service_date, self.start_time),
+            self.transition_resolution,
+        )
     }
 }
 
@@ -611,14 +871,95 @@ fn possible_offsets(zone: &ZoneData) -> Vec<i32> {
     offsets
 }
 
+fn ensure_in_horizon(zone: &ZoneData, unix_seconds: i64) -> Result<(), TimeError> {
+    let before_start = zone
+        .valid_from_utc
+        .is_some_and(|valid_from| unix_seconds < valid_from);
+    let at_or_after_end = zone
+        .valid_until_utc
+        .is_some_and(|valid_until| unix_seconds >= valid_until);
+    if before_start || at_or_after_end {
+        Err(TimeError::TzdbHorizonExceeded {
+            zone: zone.name.to_owned(),
+            requested: unix_seconds,
+            valid_from: zone.valid_from_utc,
+            valid_until: zone.valid_until_utc,
+        })
+    } else {
+        Ok(())
+    }
+}
+
+fn resolve_nonexistent(
+    zone: &ZoneData,
+    local_seconds: i64,
+    nanosecond: u32,
+    resolution: LocalTimeResolution,
+) -> Result<Instant, TimeError> {
+    if resolution.nonexistent() == NonexistentTime::Reject {
+        return Err(TimeError::NonexistentLocalTime);
+    }
+
+    let mut offset_before = zone.initial_offset;
+    for transition in zone.transitions {
+        let offset_after = transition.offset_after;
+        if offset_after > offset_before {
+            let gap_start = transition
+                .at_utc
+                .checked_add(i64::from(offset_before))
+                .ok_or(TimeError::ArithmeticOverflow)?;
+            let gap_end = transition
+                .at_utc
+                .checked_add(i64::from(offset_after))
+                .ok_or(TimeError::ArithmeticOverflow)?;
+            if (gap_start..gap_end).contains(&local_seconds) {
+                let (unix_seconds, selected_offset) = match resolution.nonexistent() {
+                    NonexistentTime::Reject => return Err(TimeError::NonexistentLocalTime),
+                    NonexistentTime::ShiftForward => (
+                        local_seconds
+                            .checked_sub(i64::from(offset_before))
+                            .ok_or(TimeError::ArithmeticOverflow)?,
+                        offset_after,
+                    ),
+                    NonexistentTime::ShiftBackward => (
+                        local_seconds
+                            .checked_sub(i64::from(offset_after))
+                            .ok_or(TimeError::ArithmeticOverflow)?,
+                        offset_before,
+                    ),
+                };
+                ensure_in_horizon(zone, unix_seconds)?;
+                return Instant::from_unix_timestamp(
+                    unix_seconds,
+                    nanosecond,
+                    UtcOffset::from_seconds(selected_offset)?,
+                );
+            }
+        }
+        offset_before = offset_after;
+    }
+    Err(TimeError::NonexistentLocalTime)
+}
+
 fn parse_date(input: &str) -> Result<LocalDate, TimeError> {
-    let mut components = input.split('-');
-    let year = parse_component::<i32>(components.next())?;
-    let month = parse_component::<u8>(components.next())?;
-    let day = parse_component::<u8>(components.next())?;
-    if components.next().is_some() {
+    let bytes = input.as_bytes();
+    if bytes.len() != 10
+        || bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
+    {
         return Err(TimeError::InvalidFormat);
     }
+    let year = input
+        .get(0..4)
+        .ok_or(TimeError::InvalidFormat)?
+        .parse::<i32>()
+        .map_err(|_| TimeError::InvalidFormat)?;
+    let month = parse_two_digits(input.get(5..7))?;
+    let day = parse_two_digits(input.get(8..10))?;
     LocalDate::new(year, month, day)
 }
 
@@ -626,51 +967,84 @@ fn parse_time_and_offset(input: &str) -> Result<(&str, UtcOffset), TimeError> {
     if let Some(time) = input.strip_suffix('Z') {
         return Ok((time, UtcOffset::from_seconds(0)?));
     }
-    let offset_position = input
-        .char_indices()
-        .skip(1)
-        .find_map(|(index, character)| matches!(character, '+' | '-').then_some(index))
-        .ok_or(TimeError::MissingOffset)?;
+    let Some(offset_position) = input.len().checked_sub(6) else {
+        return Err(TimeError::MissingOffset);
+    };
+    if !matches!(input.as_bytes().get(offset_position), Some(b'+' | b'-')) {
+        return if input.bytes().any(|byte| matches!(byte, b'+' | b'-')) {
+            Err(TimeError::InvalidFormat)
+        } else {
+            Err(TimeError::MissingOffset)
+        };
+    }
     let (time, offset_text) = input.split_at(offset_position);
-    let sign = if offset_text.starts_with('-') { -1 } else { 1 };
-    let unsigned = offset_text
-        .strip_prefix(['+', '-'])
-        .ok_or(TimeError::InvalidFormat)?;
-    let (hour_text, minute_text) = unsigned.split_once(':').ok_or(TimeError::InvalidFormat)?;
-    let hours = hour_text
-        .parse::<i32>()
-        .map_err(|_| TimeError::InvalidFormat)?;
-    let minutes = minute_text
-        .parse::<i32>()
-        .map_err(|_| TimeError::InvalidFormat)?;
-    if hours > 23 || minutes > 59 || hour_text.len() != 2 || minute_text.len() != 2 {
+    let bytes = offset_text.as_bytes();
+    if bytes.len() != 6
+        || bytes.get(3) != Some(&b':')
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 0 | 3) || byte.is_ascii_digit())
+    {
+        return Err(TimeError::InvalidFormat);
+    }
+    let hours = parse_two_digits(offset_text.get(1..3))?;
+    let minutes = parse_two_digits(offset_text.get(4..6))?;
+    if hours > 23 || minutes > 59 {
         return Err(TimeError::OffsetOutOfRange);
     }
-    let seconds = sign * (hours * 3_600 + minutes * 60);
+    if offset_text == "-00:00" {
+        return Err(TimeError::UnknownLocalOffset);
+    }
+    let sign = if offset_text.starts_with('-') { -1 } else { 1 };
+    let seconds = sign * (i32::from(hours) * 3_600 + i32::from(minutes) * 60);
     Ok((time, UtcOffset::from_seconds(seconds)?))
 }
 
 fn parse_time(input: &str) -> Result<LocalTime, TimeError> {
-    let mut components = input.split(':');
-    let hour = parse_component::<u8>(components.next())?;
-    let minute = parse_component::<u8>(components.next())?;
-    let second_text = components.next().ok_or(TimeError::InvalidFormat)?;
-    if components.next().is_some() || second_text.contains('.') {
+    let (whole_seconds, fraction) = match input.split_once('.') {
+        Some((whole_seconds, fraction)) => (whole_seconds, Some(fraction)),
+        None => (input, None),
+    };
+    let bytes = whole_seconds.as_bytes();
+    if bytes.len() != 8
+        || bytes.get(2) != Some(&b':')
+        || bytes.get(5) != Some(&b':')
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 2 | 5) || byte.is_ascii_digit())
+    {
         return Err(TimeError::InvalidFormat);
     }
-    let second = second_text
-        .parse::<u8>()
-        .map_err(|_| TimeError::InvalidFormat)?;
-    LocalTime::new(hour, minute, second)
+    let hour = parse_two_digits(whole_seconds.get(0..2))?;
+    let minute = parse_two_digits(whole_seconds.get(3..5))?;
+    let second = parse_two_digits(whole_seconds.get(6..8))?;
+    let nanosecond = match fraction {
+        None => 0,
+        Some(value) if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) => {
+            return Err(TimeError::InvalidFormat);
+        }
+        Some(value) if value.len() > 9 => {
+            return Err(TimeError::SubsecondPrecisionOutOfRange);
+        }
+        Some(value) => {
+            let parsed = value.parse::<u32>().map_err(|_| TimeError::InvalidFormat)?;
+            parsed
+                * 10_u32.pow(9 - u32::try_from(value.len()).map_err(|_| TimeError::InvalidFormat)?)
+        }
+    };
+    LocalTime::from_hms_nano(hour, minute, second, nanosecond)
 }
 
-fn parse_component<T>(component: Option<&str>) -> Result<T, TimeError>
-where
-    T: std::str::FromStr,
-{
-    component
-        .ok_or(TimeError::InvalidFormat)?
-        .parse::<T>()
+fn parse_two_digits(component: Option<&str>) -> Result<u8, TimeError> {
+    let component = component.ok_or(TimeError::InvalidFormat)?.as_bytes();
+    if component.len() != 2 || !component.iter().all(u8::is_ascii_digit) {
+        return Err(TimeError::InvalidFormat);
+    }
+    std::str::from_utf8(component)
+        .map_err(|_| TimeError::InvalidFormat)?
+        .parse::<u8>()
         .map_err(|_| TimeError::InvalidFormat)
 }
 
@@ -706,7 +1080,7 @@ fn date_time_to_epoch(value: LocalDateTime) -> Result<i64, TimeError> {
         .ok_or(TimeError::ArithmeticOverflow)
 }
 
-fn epoch_to_date_time(seconds: i64) -> Result<LocalDateTime, TimeError> {
+fn epoch_to_date_time(seconds: i64, nanosecond: u32) -> Result<LocalDateTime, TimeError> {
     let days = seconds.div_euclid(SECONDS_PER_DAY);
     let seconds_in_day = seconds.rem_euclid(SECONDS_PER_DAY);
     let date = civil_from_days(days)?;
@@ -714,10 +1088,10 @@ fn epoch_to_date_time(seconds: i64) -> Result<LocalDateTime, TimeError> {
     let minute =
         u8::try_from((seconds_in_day % 3_600) / 60).map_err(|_| TimeError::ArithmeticOverflow)?;
     let second = u8::try_from(seconds_in_day % 60).map_err(|_| TimeError::ArithmeticOverflow)?;
-    Ok(LocalDateTime {
+    Ok(LocalDateTime::new(
         date,
-        time: LocalTime::new(hour, minute, second)?,
-    })
+        LocalTime::from_hms_nano(hour, minute, second, nanosecond)?,
+    ))
 }
 
 fn add_days(date: LocalDate, days: i64) -> Result<LocalDate, TimeError> {
@@ -764,12 +1138,6 @@ fn civil_from_days(days: i64) -> Result<LocalDate, TimeError> {
 mod tests {
     use super::*;
 
-    const MIDNIGHT: LocalTime = LocalTime {
-        hour: 0,
-        minute: 0,
-        second: 0,
-    };
-
     #[test]
     fn rejects_offset_less_timestamp() {
         assert_eq!(
@@ -780,11 +1148,63 @@ mod tests {
 
     #[test]
     fn parses_equivalent_explicit_offsets_to_same_instant() {
-        let utc = Instant::parse_rfc3339("2026-07-17T09:00:00Z");
-        let eastern = Instant::parse_rfc3339("2026-07-17T12:00:00+03:00");
+        let utc = Instant::parse_rfc3339("2026-07-17T09:00:00Z")
+            .unwrap_or_else(|error| panic!("valid UTC timestamp: {error}"));
+        let eastern = Instant::parse_rfc3339("2026-07-17T12:00:00+03:00")
+            .unwrap_or_else(|error| panic!("valid offset timestamp: {error}"));
+        assert_eq!(utc, eastern);
+        assert_eq!(utc.cmp(&eastern), Ordering::Equal);
+        assert_ne!(utc.source_offset(), eastern.source_offset());
+    }
+
+    #[test]
+    fn parses_fractional_seconds_exactly() -> Result<(), TimeError> {
+        let short = Instant::parse_rfc3339("2026-07-17T09:00:00.1Z")?;
+        let padded = Instant::parse_rfc3339("2026-07-17T09:00:00.100000000Z")?;
+        let later = Instant::parse_rfc3339("2026-07-17T09:00:00.100000001Z")?;
+        assert_eq!(short.nanosecond(), 100_000_000);
+        assert_eq!(short, padded);
+        assert!(short < later);
         assert_eq!(
-            utc.map(Instant::unix_seconds),
-            eastern.map(Instant::unix_seconds)
+            TimeZoneDatabase::load("2026a")?
+                .instant_to_local("Etc/UTC", short)?
+                .time()
+                .nanosecond(),
+            100_000_000
+        );
+        assert_eq!(
+            Instant::parse_rfc3339("2026-07-17T09:00:00.1000000000Z"),
+            Err(TimeError::SubsecondPrecisionOutOfRange)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_noncanonical_rfc3339_shapes_and_offsets() {
+        for malformed in [
+            "2026-7-17T09:00:00Z",
+            "2026-07-7T09:00:00Z",
+            "2026-07-17T9:00:00Z",
+            "2026-07-17T09:0:00Z",
+            "2026-07-17T09:00:0Z",
+            "2026-07-17T09:00:00.Z",
+            "2026-07-17T09:00:00+-1:00",
+            "2026-07-17T09:00:00+00:-1",
+            "2026-07-17T09:00:00+1:00",
+        ] {
+            assert_eq!(
+                Instant::parse_rfc3339(malformed),
+                Err(TimeError::InvalidFormat),
+                "{malformed}"
+            );
+        }
+        assert_eq!(
+            Instant::parse_rfc3339("2026-07-17T09:00:00+24:00"),
+            Err(TimeError::OffsetOutOfRange)
+        );
+        assert_eq!(
+            Instant::parse_rfc3339("2026-07-17T09:00:00-00:00"),
+            Err(TimeError::UnknownLocalOffset)
         );
     }
 
@@ -793,7 +1213,8 @@ mod tests {
         let calendar = ServiceDayCalendar::new(
             TimeZoneDatabase::load("2026a")?,
             "Europe/Helsinki",
-            MIDNIGHT,
+            LocalTime::MIDNIGHT,
+            LocalTimeResolution::REJECT,
         )?;
         let spring = calendar.bounds(LocalDate::new(2026, 3, 29)?)?;
         let autumn = calendar.bounds(LocalDate::new(2026, 10, 25)?)?;
@@ -832,19 +1253,16 @@ mod tests {
 
     #[test]
     fn selected_tzdb_version_changes_historical_boundary() -> Result<(), TimeError> {
-        let local = LocalDateTime {
-            date: LocalDate::new(2001, 1, 1)?,
-            time: MIDNIGHT,
-        };
+        let local = LocalDateTime::new(LocalDate::new(2001, 1, 1)?, LocalTime::MIDNIGHT);
         let old = TimeZoneDatabase::load("2024a")?.local_to_instant(
             "Test/Versioned",
             local,
-            AmbiguousTime::Reject,
+            LocalTimeResolution::REJECT,
         )?;
         let revised = TimeZoneDatabase::load("2026a")?.local_to_instant(
             "Test/Versioned",
             local,
-            AmbiguousTime::Reject,
+            LocalTimeResolution::REJECT,
         )?;
         assert_eq!(old.unix_seconds() - revised.unix_seconds(), 3_600);
         Ok(())
@@ -865,17 +1283,139 @@ mod tests {
     #[test]
     fn repeated_local_time_requires_resolution() -> Result<(), TimeError> {
         let tzdb = TimeZoneDatabase::load("2026a")?;
-        let repeated = LocalDateTime {
-            date: LocalDate::new(2026, 10, 25)?,
-            time: LocalTime::new(3, 30, 0)?,
-        };
+        let repeated = LocalDateTime::new(LocalDate::new(2026, 10, 25)?, LocalTime::new(3, 30, 0)?);
         assert_eq!(
-            tzdb.local_to_instant("Europe/Helsinki", repeated, AmbiguousTime::Reject),
+            tzdb.local_to_instant("Europe/Helsinki", repeated, LocalTimeResolution::REJECT),
             Err(TimeError::AmbiguousLocalTime)
         );
-        let earlier = tzdb.local_to_instant("Europe/Helsinki", repeated, AmbiguousTime::Earlier)?;
-        let later = tzdb.local_to_instant("Europe/Helsinki", repeated, AmbiguousTime::Later)?;
+        let earlier = tzdb.local_to_instant(
+            "Europe/Helsinki",
+            repeated,
+            LocalTimeResolution::new(AmbiguousTime::Earlier, NonexistentTime::Reject),
+        )?;
+        let later = tzdb.local_to_instant(
+            "Europe/Helsinki",
+            repeated,
+            LocalTimeResolution::new(AmbiguousTime::Later, NonexistentTime::Reject),
+        )?;
         assert_eq!(later.unix_seconds() - earlier.unix_seconds(), 3_600);
+        Ok(())
+    }
+
+    #[test]
+    fn service_day_anchor_resolution_is_explicit() -> Result<(), TimeError> {
+        let tzdb = TimeZoneDatabase::load("2026a")?;
+        let skipped_start = LocalTime::new(3, 30, 0)?;
+        let service_date = LocalDate::new(2026, 3, 29)?;
+        let rejecting = ServiceDayCalendar::new(
+            tzdb,
+            "Europe/Helsinki",
+            skipped_start,
+            LocalTimeResolution::REJECT,
+        )?;
+        assert_eq!(
+            rejecting.bounds(service_date),
+            Err(TimeError::NonexistentLocalTime)
+        );
+
+        let forward_calendar = ServiceDayCalendar::new(
+            tzdb,
+            "Europe/Helsinki",
+            skipped_start,
+            LocalTimeResolution::new(AmbiguousTime::Reject, NonexistentTime::ShiftForward),
+        )?;
+        let forward = forward_calendar.bounds(service_date)?;
+        let backward_calendar = ServiceDayCalendar::new(
+            tzdb,
+            "Europe/Helsinki",
+            skipped_start,
+            LocalTimeResolution::new(AmbiguousTime::Reject, NonexistentTime::ShiftBackward),
+        )?;
+        let backward = backward_calendar.bounds(service_date)?;
+        assert_eq!(
+            forward.start.unix_seconds() - backward.start.unix_seconds(),
+            3_600
+        );
+        let inside_backward_only = Instant::parse_rfc3339("2026-03-29T00:45:00Z")?;
+        assert_eq!(
+            backward_calendar.service_date_at(inside_backward_only)?,
+            service_date
+        );
+        assert_eq!(
+            forward_calendar.service_date_at(inside_backward_only)?,
+            LocalDate::new(2026, 3, 28)?
+        );
+
+        let repeated_date = LocalDate::new(2026, 10, 25)?;
+        let earlier_calendar = ServiceDayCalendar::new(
+            tzdb,
+            "Europe/Helsinki",
+            skipped_start,
+            LocalTimeResolution::new(AmbiguousTime::Earlier, NonexistentTime::Reject),
+        )?;
+        let earlier = earlier_calendar.bounds(repeated_date)?;
+        let later_calendar = ServiceDayCalendar::new(
+            tzdb,
+            "Europe/Helsinki",
+            skipped_start,
+            LocalTimeResolution::new(AmbiguousTime::Later, NonexistentTime::Reject),
+        )?;
+        let later = later_calendar.bounds(repeated_date)?;
+        assert_eq!(
+            later.start.unix_seconds() - earlier.start.unix_seconds(),
+            3_600
+        );
+        let inside_earlier_only = Instant::parse_rfc3339("2026-10-25T00:45:00Z")?;
+        assert_eq!(
+            earlier_calendar.service_date_at(inside_earlier_only)?,
+            repeated_date
+        );
+        assert_eq!(
+            later_calendar.service_date_at(inside_earlier_only)?,
+            LocalDate::new(2026, 10, 24)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn bounded_zone_fails_outside_exact_embedded_horizon() -> Result<(), TimeError> {
+        let tzdb = TimeZoneDatabase::load("2026a")?;
+        let outside = Instant::parse_rfc3339("2028-07-01T00:00:00Z")?;
+        assert!(matches!(
+            tzdb.offset_at("Europe/Helsinki", outside),
+            Err(TimeError::TzdbHorizonExceeded { .. })
+        ));
+        assert_eq!(
+            tzdb.offset_at("Etc/UTC", outside)?,
+            UtcOffset::from_seconds(0)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fractional_interval_duration_never_rounds() -> Result<(), TimeError> {
+        let start = Instant::parse_rfc3339("2026-07-17T09:00:00.900Z")?;
+        let end = Instant::parse_rfc3339("2026-07-17T09:00:01.100Z")?;
+        let interval = Interval { start, end };
+        assert_eq!(interval.duration_nanoseconds()?, 200_000_000);
+        assert_eq!(
+            interval.duration_seconds(),
+            Err(TimeError::NonIntegralSecondDuration)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn validated_calendar_components_have_read_only_accessors() -> Result<(), TimeError> {
+        let date = LocalDate::new(2026, 7, 17)?;
+        let time = LocalTime::from_hms_nano(12, 34, 56, 789)?;
+        let local = LocalDateTime::new(date, time);
+        assert_eq!((date.year(), date.month(), date.day()), (2026, 7, 17));
+        assert_eq!(
+            (time.hour(), time.minute(), time.second(), time.nanosecond()),
+            (12, 34, 56, 789)
+        );
+        assert_eq!((local.date(), local.time()), (date, time));
         Ok(())
     }
 }
