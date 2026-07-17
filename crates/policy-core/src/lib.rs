@@ -9,15 +9,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
+use jsonschema::error::ValidationErrorKind;
+use jsonschema::Draft;
 use money::CurrencyCode;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Number, Value};
 use sha2::{Digest, Sha256};
 use timebase::{Instant, TimeZoneDatabase, UtcOffset};
+use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
+use yaml_rust2::scanner::Marker;
 
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
+const POLICY_SCHEMA: &str = include_str!("../../../spec/policy.schema.json");
 
 /// The crate's semantic API version.
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -310,6 +315,7 @@ pub fn compile_yaml(source: &[u8]) -> Result<CompiledPolicy, CompileError> {
 /// Returns ordered typed issues for malformed, semantically invalid, or unsupported policies.
 pub fn compile(source: &[u8], format: SourceFormat) -> Result<CompiledPolicy, CompileError> {
     let value = parse_source(source, format)?;
+    validate_policy_schema(&value)?;
     let policy: AuthoredPolicy = serde_json::from_value(value.clone()).map_err(|error| {
         CompileError::one(invalid(
             "INVALID_POLICY_SHAPE",
@@ -366,9 +372,7 @@ fn parse_source(source: &[u8], format: SourceFormat) -> Result<Value, CompileErr
         SourceFormat::Json => serde_json::from_slice::<StrictValue>(source)
             .map(|value| value.0)
             .map_err(|error| error.to_string()),
-        SourceFormat::Yaml => serde_yaml::from_slice::<StrictValue>(source)
-            .map(|value| value.0)
-            .map_err(|error| error.to_string()),
+        SourceFormat::Yaml => parse_yaml(source),
     };
     parsed.map_err(|message| {
         CompileError::one(invalid(
@@ -378,6 +382,148 @@ fn parse_source(source: &[u8], format: SourceFormat) -> Result<Value, CompileErr
             None,
         ))
     })
+}
+
+fn parse_yaml(source: &[u8]) -> Result<Value, String> {
+    let text = std::str::from_utf8(source).map_err(|error| error.to_string())?;
+    let mut tag_detector = YamlTagDetector::default();
+    Parser::new_from_str(text)
+        .load(&mut tag_detector, true)
+        .map_err(|error| error.to_string())?;
+    if let Some((line, column)) = tag_detector.first_tag {
+        return Err(format!(
+            "YAML tags are forbidden (tag at line {line}, column {column})"
+        ));
+    }
+    let yaml =
+        serde_yaml::from_slice::<serde_yaml::Value>(source).map_err(|error| error.to_string())?;
+    validate_yaml_value(&yaml, "")?;
+    serde_yaml::from_slice::<StrictValue>(source)
+        .map(|value| value.0)
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Default)]
+struct YamlTagDetector {
+    first_tag: Option<(usize, usize)>,
+}
+
+impl MarkedEventReceiver for YamlTagDetector {
+    fn on_event(&mut self, event: Event, marker: Marker) {
+        let has_tag = match event {
+            Event::Scalar(_, _, _, tag)
+            | Event::SequenceStart(_, tag)
+            | Event::MappingStart(_, tag) => tag.is_some(),
+            _ => false,
+        };
+        if has_tag && self.first_tag.is_none() {
+            self.first_tag = Some((marker.line(), marker.col()));
+        }
+    }
+}
+
+fn validate_yaml_value(value: &serde_yaml::Value, path: &str) -> Result<(), String> {
+    match value {
+        serde_yaml::Value::Null | serde_yaml::Value::Bool(_) | serde_yaml::Value::String(_) => {
+            Ok(())
+        }
+        serde_yaml::Value::Number(number) => {
+            let valid = number
+                .as_i64()
+                .is_some_and(|value| (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&value))
+                || number
+                    .as_u64()
+                    .is_some_and(|value| value <= MAX_SAFE_INTEGER as u64);
+            if valid {
+                Ok(())
+            } else {
+                Err(format!(
+                    "YAML number at {path:?} is not an I-JSON safe integer"
+                ))
+            }
+        }
+        serde_yaml::Value::Sequence(values) => {
+            for (index, item) in values.iter().enumerate() {
+                validate_yaml_value(item, &format!("{path}/{index}"))?;
+            }
+            Ok(())
+        }
+        serde_yaml::Value::Mapping(mapping) => {
+            for (key, item) in mapping {
+                let serde_yaml::Value::String(key) = key else {
+                    return Err(format!("YAML mapping key at {path:?} is not a string"));
+                };
+                validate_yaml_value(item, &format!("{path}/{}", escape_pointer(key)))?;
+            }
+            Ok(())
+        }
+        serde_yaml::Value::Tagged(_) => Err(format!("YAML tag at {path:?} is forbidden")),
+    }
+}
+
+fn validate_policy_schema(value: &Value) -> Result<(), CompileError> {
+    let schema: Value = serde_json::from_str(POLICY_SCHEMA).map_err(|error| {
+        CompileError::one(invalid(
+            "INTERNAL_POLICY_SCHEMA",
+            "",
+            format!("embedded policy schema cannot be decoded: {error}"),
+            None,
+        ))
+    })?;
+    let validator = jsonschema::options()
+        .with_draft(Draft::Draft202012)
+        .should_validate_formats(true)
+        .build(&schema)
+        .map_err(|error| {
+            CompileError::one(invalid(
+                "INTERNAL_POLICY_SCHEMA",
+                "",
+                format!("embedded policy schema cannot be compiled: {error}"),
+                None,
+            ))
+        })?;
+    let mut issues = Vec::new();
+    if let Err(errors) = validator.validate(value) {
+        for error in errors {
+            let base = error.instance_path.to_string();
+            match &error.kind {
+                ValidationErrorKind::AdditionalProperties { unexpected }
+                | ValidationErrorKind::UnevaluatedProperties { unexpected } => {
+                    for property in unexpected {
+                        issues.push(invalid(
+                            "POLICY_SCHEMA_VIOLATION",
+                            format!("{base}/{}", escape_pointer(property)),
+                            format!("property {property:?} is not allowed by policy.schema.json"),
+                            None,
+                        ));
+                    }
+                }
+                ValidationErrorKind::Required { property } => {
+                    let pointer = property.as_str().map_or_else(
+                        || base.clone(),
+                        |property| format!("{base}/{}", escape_pointer(property)),
+                    );
+                    issues.push(invalid(
+                        "POLICY_SCHEMA_VIOLATION",
+                        pointer,
+                        format!("required property is missing: {property}"),
+                        None,
+                    ));
+                }
+                _ => issues.push(invalid(
+                    "POLICY_SCHEMA_VIOLATION",
+                    base,
+                    format!("authored policy violates policy.schema.json: {error}"),
+                    None,
+                )),
+            }
+        }
+    }
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(CompileError::new(issues))
+    }
 }
 
 struct StrictValue(Value);
@@ -1096,12 +1242,27 @@ fn validate_product(
     issues: &mut Vec<CompileIssue>,
 ) {
     let path = format!("/products/{index}");
-    unsupported_extra(&product.extra, &path, None, issues);
+    for key in product.extra.keys() {
+        let taxonomy = match key.as_str() {
+            "group_terms" => "P-13",
+            "penalty_terms" => "P-16",
+            "balance_terms" => "P-18",
+            "supplement_product_ids" => "P-06",
+            "through_operator_ids" => "P-20",
+            "settlement_party_id" => "P-21",
+            _ => "G-03",
+        };
+        issues.push(unsupported(
+            format!("{path}/{}", escape_pointer(key)),
+            taxonomy,
+            format!("field {key:?} is outside the M1 profile"),
+        ));
+    }
     validate_matcher(&product.eligibility, &format!("{path}/eligibility"), issues);
     if !matches!(product.kind.as_str(), "single" | "pass") {
         issues.push(unsupported(
             format!("{path}/kind"),
-            "P-17",
+            taxonomy_for_product(&product.kind),
             format!("product kind {:?} is outside M1", product.kind),
         ));
     }
@@ -1335,6 +1496,16 @@ fn validate_cap(
                 "UNKNOWN_REFERENCE",
                 format!("{path}/eligibility/accrual_scope/product_ids/{product_index}"),
                 "cap accrual scope references an unknown product",
+                Some("C-07"),
+            ));
+        }
+    }
+    for (product_index, id) in cap.eligibility.benefit_scope.product_ids.iter().enumerate() {
+        if !product_ids.contains(id.as_str()) {
+            issues.push(invalid(
+                "UNKNOWN_REFERENCE",
+                format!("{path}/eligibility/benefit_scope/product_ids/{product_index}"),
+                "cap benefit scope references an unknown product",
                 Some("C-07"),
             ));
         }
@@ -1667,7 +1838,21 @@ fn validate_money(
 }
 
 fn validate_matcher(matcher: &MatcherInput, path: &str, issues: &mut Vec<CompileIssue>) {
-    unsupported_extra(&matcher.extra, path, Some("P-02"), issues);
+    for key in matcher.extra.keys() {
+        let taxonomy = match key.as_str() {
+            "operator_ids" | "network_ids" => "P-20",
+            "route_ids" | "service_classes" => "P-07",
+            "rider_category_ids" => "P-12",
+            "media_ids" => "P-14",
+            "directions" => "P-09",
+            _ => "G-03",
+        };
+        issues.push(unsupported(
+            format!("{path}/{}", escape_pointer(key)),
+            taxonomy,
+            format!("field {key:?} is outside the M1 profile"),
+        ));
+    }
     validate_id_set(&matcher.product_ids, &format!("{path}/product_ids"), issues);
     validate_id_set(&matcher.mode_ids, &format!("{path}/mode_ids"), issues);
     validate_id_set(&matcher.zone_ids, &format!("{path}/zone_ids"), issues);
@@ -1837,6 +2022,18 @@ fn taxonomy_for_window(kind: &str) -> &'static str {
         "n_of_m" => "W-09",
         "nested" => "W-10",
         "rolling_calendar" => "W-11",
+        _ => "G-03",
+    }
+}
+
+fn taxonomy_for_product(kind: &str) -> &'static str {
+    match kind {
+        "supplement" => "P-06",
+        "pass" => "P-17",
+        "bundle" | "stored_value" => "P-18",
+        "group" => "P-13",
+        "penalty" => "P-16",
+        "through_fare" => "P-20",
         _ => "G-03",
     }
 }

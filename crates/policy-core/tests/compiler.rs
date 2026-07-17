@@ -218,6 +218,209 @@ fn malformed_numeric_and_duplicate_inputs_fail_loudly() {
 }
 
 #[test]
+fn complete_policy_schema_is_enforced_before_profile_validation() {
+    let fixture = read(repository().join("spec/fixtures/canonical-json/authored-policy.json"));
+    let original: serde_json::Value = ok(serde_json::from_slice(&fixture));
+    let mutations = [
+        ("/embedded_tests/0", {
+            let mut value = original.clone();
+            value["embedded_tests"][0] = serde_json::Value::Null;
+            value
+        }),
+        ("/products/0/bogus", {
+            let mut value = original.clone();
+            value["products"][0]["bogus"] = serde_json::json!(1);
+            value
+        }),
+        ("/products/0/kind", {
+            let mut value = original;
+            value["products"][0]["kind"] = serde_json::json!("bogus");
+            value
+        }),
+    ];
+
+    for (pointer, value) in mutations {
+        let error = match compile_json(&ok(serde_json::to_vec(&value))) {
+            Ok(_) => panic!("schema-invalid policy unexpectedly compiled at {pointer}"),
+            Err(error) => error,
+        };
+        let Some(issue) = error
+            .issues()
+            .iter()
+            .find(|issue| issue.json_pointer() == pointer)
+        else {
+            panic!("missing schema issue at {pointer}: {error:?}");
+        };
+        assert_eq!(issue.code(), "POLICY_SCHEMA_VIOLATION");
+        assert_eq!(issue.kind(), IssueKind::InvalidPolicy);
+        assert_eq!(issue.taxonomy_id(), None);
+    }
+}
+
+#[test]
+fn yaml_tags_and_non_string_mapping_keys_are_rejected_at_decode() {
+    let fixture = read(repository().join("spec/fixtures/canonical-json/authored-policy.json"));
+    let text = ok(String::from_utf8(fixture));
+    let tagged = text.replacen(
+        "\"evaluation_time\": \"",
+        "\"evaluation_time\": !!timestamp \"",
+        1,
+    );
+    let non_string_key = text.replacen(
+        "\"schema_version\":",
+        "1: \"invalid\", \"schema_version\":",
+        1,
+    );
+
+    for (case, source) in [
+        ("tagged scalar", tagged),
+        ("non-string key", non_string_key),
+    ] {
+        let error = match compile_yaml(source.as_bytes()) {
+            Ok(_) => panic!("{case} unexpectedly compiled"),
+            Err(error) => error,
+        };
+        assert_eq!(error.issues().len(), 1);
+        assert_eq!(error.issues()[0].code(), "INVALID_SOURCE");
+        assert_eq!(error.issues()[0].kind(), IssueKind::InvalidPolicy);
+    }
+}
+
+#[test]
+fn every_unsupported_product_kind_reports_its_taxonomy() {
+    let fixture = read(repository().join("spec/fixtures/canonical-json/authored-policy.json"));
+    let original: serde_json::Value = ok(serde_json::from_slice(&fixture));
+    let cases = [
+        ("supplement", "P-06", None),
+        (
+            "bundle",
+            "P-18",
+            Some(serde_json::json!({
+                "balance_terms": {"kind": "ride_bundle", "initial_units": 10, "units_per_use": 1}
+            })),
+        ),
+        (
+            "stored_value",
+            "P-18",
+            Some(serde_json::json!({
+                "balance_terms": {"kind": "stored_value", "initial_units": 10, "units_per_use": 1}
+            })),
+        ),
+        (
+            "group",
+            "P-13",
+            Some(serde_json::json!({
+                "group_terms": {"minimum_slots": 1, "maximum_slots": 4, "pricing": "fixed_group"}
+            })),
+        ),
+        (
+            "penalty",
+            "P-16",
+            Some(serde_json::json!({
+                "penalty_terms": {"reason": "inspection", "price_schedule_id": "flat-fare"}
+            })),
+        ),
+        (
+            "through_fare",
+            "P-20",
+            Some(serde_json::json!({"through_operator_ids": ["OPERATOR"]})),
+        ),
+    ];
+
+    for (kind, taxonomy, extra) in cases {
+        let mut value = original.clone();
+        value["products"][0]["kind"] = serde_json::json!(kind);
+        if let Some(extra) = extra {
+            let object = value["products"][0]
+                .as_object_mut()
+                .unwrap_or_else(|| panic!("fixture product is not an object"));
+            let extra = extra
+                .as_object()
+                .unwrap_or_else(|| panic!("test extra is not an object"));
+            object.extend(extra.clone());
+        }
+        let error = match compile_json(&ok(serde_json::to_vec(&value))) {
+            Ok(_) => panic!("unsupported product kind {kind} unexpectedly compiled"),
+            Err(error) => error,
+        };
+        let issue = error
+            .issues()
+            .iter()
+            .find(|issue| issue.json_pointer() == "/products/0/kind")
+            .unwrap_or_else(|| panic!("missing product-kind issue for {kind}: {error:?}"));
+        assert_eq!(issue.kind(), IssueKind::UnsupportedFeature);
+        assert_eq!(issue.taxonomy_id(), Some(taxonomy));
+    }
+}
+
+#[test]
+fn unsupported_matcher_selectors_report_their_taxonomies() {
+    let fixture = read(repository().join("spec/fixtures/canonical-json/authored-policy.json"));
+    let original: serde_json::Value = ok(serde_json::from_slice(&fixture));
+    let cases = [
+        ("operator_ids", serde_json::json!(["OP"]), "P-20"),
+        ("network_ids", serde_json::json!(["NETWORK"]), "P-20"),
+        ("route_ids", serde_json::json!(["ROUTE"]), "P-07"),
+        ("service_classes", serde_json::json!(["EXPRESS"]), "P-07"),
+        ("rider_category_ids", serde_json::json!(["ADULT"]), "P-12"),
+        ("media_ids", serde_json::json!(["CARD"]), "P-14"),
+        ("directions", serde_json::json!(["inbound"]), "P-09"),
+    ];
+
+    for (selector, selector_value, taxonomy) in cases {
+        let mut value = original.clone();
+        value["products"][0]["eligibility"][selector] = selector_value;
+        let pointer = format!("/products/0/eligibility/{selector}");
+        let error = match compile_json(&ok(serde_json::to_vec(&value))) {
+            Ok(_) => panic!("unsupported matcher {selector} unexpectedly compiled"),
+            Err(error) => error,
+        };
+        let issue = error
+            .issues()
+            .iter()
+            .find(|issue| issue.json_pointer() == pointer)
+            .unwrap_or_else(|| panic!("missing matcher issue for {selector}: {error:?}"));
+        assert_eq!(issue.kind(), IssueKind::UnsupportedFeature);
+        assert_eq!(issue.taxonomy_id(), Some(taxonomy));
+    }
+}
+
+#[test]
+fn cap_benefit_scope_product_references_are_validated() {
+    let fixture = read(repository().join("conformance/CF-SYS-HSL/ab-single/policy.json"));
+    let mut value: serde_json::Value = ok(serde_json::from_slice(&fixture));
+    value["caps"][0]["eligibility"]["benefit_scope"] =
+        serde_json::json!({"product_ids": ["MISSING"]});
+    let error = match compile_json(&ok(serde_json::to_vec(&value))) {
+        Ok(_) => panic!("unknown cap benefit product unexpectedly compiled"),
+        Err(error) => error,
+    };
+    let issue = error
+        .issues()
+        .iter()
+        .find(|issue| issue.json_pointer() == "/caps/0/eligibility/benefit_scope/product_ids/0")
+        .unwrap_or_else(|| panic!("missing benefit-scope reference issue: {error:?}"));
+    assert_eq!(issue.code(), "UNKNOWN_REFERENCE");
+    assert_eq!(issue.kind(), IssueKind::InvalidPolicy);
+    assert_eq!(issue.taxonomy_id(), Some("C-07"));
+}
+
+#[test]
+fn certificate_overflow_fails_loudly() {
+    let fixture = read(repository().join("conformance/CF-SYS-HSL/ab-single/policy.json"));
+    let mut value: serde_json::Value = ok(serde_json::from_slice(&fixture));
+    value["journey_rules"]["transfers"][0]["maximum_transfers"] = serde_json::json!(u32::MAX);
+    let error = match compile_json(&ok(serde_json::to_vec(&value))) {
+        Ok(_) => panic!("overflowing resource certificate unexpectedly compiled"),
+        Err(error) => error,
+    };
+    assert_eq!(error.issues().len(), 1);
+    assert_eq!(error.issues()[0].code(), "RESOURCE_CERTIFICATE_OVERFLOW");
+    assert_eq!(error.issues()[0].kind(), IssueKind::InvalidPolicy);
+    assert_eq!(error.issues()[0].taxonomy_id(), Some("G-03"));
+}
+
+#[test]
 fn semantic_reference_and_currency_failures_keep_exact_pointers() {
     let fixture = read(repository().join("spec/fixtures/canonical-json/authored-policy.json"));
     let mut value: serde_json::Value = match serde_json::from_slice(&fixture) {
