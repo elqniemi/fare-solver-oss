@@ -45,6 +45,7 @@ fn compiles_every_authored_m1_conformance_policy() {
         "CF-W01",
         "CF-C05",
         "CF-SYS-HSL",
+        "CF-EDGE-TIEBREAK",
     ];
     let mut compiled = 0_usize;
     for family in families {
@@ -68,7 +69,7 @@ fn compiles_every_authored_m1_conformance_policy() {
             compiled += 1;
         }
     }
-    assert_eq!(compiled, 18);
+    assert_eq!(compiled, 21);
 }
 
 #[test]

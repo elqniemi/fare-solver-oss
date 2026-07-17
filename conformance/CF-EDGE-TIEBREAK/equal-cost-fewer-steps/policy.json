@@ -42,8 +42,8 @@
   ],
   "products": [
     {
-      "id": "A_TWO_RIDE",
-      "kind": "bundle",
+      "id": "A_PASS",
+      "kind": "pass",
       "price_schedule_id": "base-price",
       "charging_basis": "journey",
       "priority": 10,
@@ -52,11 +52,7 @@
           "bus"
         ]
       },
-      "balance_terms": {
-        "kind": "ride_bundle",
-        "initial_units": 2,
-        "units_per_use": 1
-      }
+      "validity_window_id": "service-day"
     },
     {
       "id": "B_SINGLE",
@@ -71,7 +67,16 @@
       }
     }
   ],
-  "windows": [],
+  "windows": [
+    {
+      "id": "service-day",
+      "type": "service_day",
+      "start_local_time": "04:30",
+      "straddle_rule": "obligation_start",
+      "finalization_lateness_seconds": 86400,
+      "grace_seconds": 0
+    }
+  ],
   "caps": [],
   "journey_rules": {
     "leg_reconstruction": {
