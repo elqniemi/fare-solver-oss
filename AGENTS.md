@@ -74,6 +74,16 @@ cd bindings/python && maturin develop && pytest && mypy --strict .
 - Money and window code needs two reviewers; one must run the relevant `CF-*` families locally
   and say so in the review.
 
+## No retrospective meta-commentary
+
+Later instructions and decisions supersede earlier ones silently. Write every deliverable —
+docs, code, comments, commit messages, responses — as if the current state had been the intent
+from the outset. Never narrate what changed, reference superseded versions or plans, or contrast
+with earlier states ("instead of", "previously", "updated version", "as requested", "changed
+from"). Change tracking lives in git history and PR descriptions, not inside the artifact. Where
+prior context is materially necessary (a migration guide, a changelog entry), make it an
+explicit, separate artifact.
+
 ## Common traps
 
 - Don't use `chrono`/OS time — use `timebase`. Don't put calendar math anywhere but

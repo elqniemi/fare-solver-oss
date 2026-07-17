@@ -22,7 +22,7 @@ crates complete with property tests.
 
 ### REPO-01 — Repo bootstrap
 - Deps: —
-- Do: cargo workspace per ARCHITECTURE §4.5 (incl. `bindings/python`, `spec/`, `conformance/`
+- Do: cargo workspace per ARCHITECTURE §3.5 (incl. `bindings/python`, `spec/`, `conformance/`
   dirs); Apache-2.0 LICENSE; CI: rust job (fmt, clippy `-D warnings`, test, deny), buf
   lint/breaking, kernel-dependency-direction lint (G-01), maturin build smoke job;
   `CONTRIBUTING.md` with branch protection + review rules.
@@ -34,8 +34,8 @@ crates complete with property tests.
 
 ### SPEC-01 — Canonical fare-event schema v1
 - Deps: REPO-01
-- Do: JSON Schema + protobuf for the canonical event (v0 §6 base) extended with the full J-01
-  vocabulary (validate, inspection, preselected purchase, reversal, correction, imported
+- Do: JSON Schema + protobuf for the canonical event — identifiers, account/credential refs,
+  rider slots, service attributes, source sequencing — with the full J-01 vocabulary (validate, inspection, preselected purchase, reversal, correction, imported
   entitlement, cycle-boundary, price-epoch reference), distance/stop-sequence attributes
   (P-04/P-05), quoted-price attachment (P-10/P-11); ordering + quarantine rules in
   `spec/events.md`.
@@ -46,7 +46,7 @@ crates complete with property tests.
 
 ### SPEC-02 — Policy package schema v1 (full taxonomy)
 - Deps: REPO-01
-- Do: rewrite `spec/policy.schema.json` from the v0 draft to express **all** P-01…P-21,
+- Do: author `spec/policy.schema.json` expressing **all** P-01…P-21,
   W-01…W-12, C-01…C-10, J-02…J-07 (details in the taxonomy doc): distance bands, OD matrices,
   stop-count bands, time bands + holiday calendars, direction; window objects (anchor type,
   W-06 expiry modes, clamping, grace, straddle); cap objects (metric, accrual basis, scope,
@@ -63,9 +63,12 @@ crates complete with property tests.
 
 ### SPEC-03 — Decision, ledger, explanation schema v1
 - Deps: REPO-01
-- Do: protobuf + JSON Schema for Decision (v0 §10 shape + `engine_artifact`,
-  `price_epoch_digests`), ledger entry types (v0 §9 + `tier_discount`, `deductible_progress`),
-  explanation graph, finality states; semantics per type in `spec/ledger.md`.
+- Do: protobuf + JSON Schema for Decision (fields per ARCHITECTURE §6, incl. `engine_artifact`
+  and `price_epoch_digests`); ledger entry types: debit, credit, entitlement_grant,
+  entitlement_expiry, cap_progress, cap_reached, product_replacement, incomplete_journey,
+  manual_adjustment, clearing_allocation, period_finalization, period_revision, tier_discount,
+  deductible_progress; explanation graph; finality states; semantics per type in
+  `spec/ledger.md`.
 - DoD: [ ] codegen compiles; [ ] example decision validates; [ ] every ledger type has constant +
   example + one-sentence semantics.
 
@@ -86,7 +89,7 @@ crates complete with property tests.
 
 ### ENG-01 — Workspace crates skeleton
 - Deps: REPO-01
-- Do: all crates from ARCHITECTURE §4.5 with documented stub APIs; workspace lints
+- Do: all crates from ARCHITECTURE §3.5 with documented stub APIs; workspace lints
   (`forbid(unsafe_code)` except `ffi`); `deny.toml`; MSRV pin.
 - DoD: [ ] builds + clippy green; [ ] each `lib.rs` states purity contract and taxonomy IDs.
 

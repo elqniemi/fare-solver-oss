@@ -22,3 +22,8 @@ adds Claude-specific working rules.
   after the branch is pushed.
 - **Parallel agents:** pick PLAN tasks with no dependency edge between them (they own disjoint
   crates); coordinate only on `spec/` and shared IR reviews.
+- **No retrospective meta-commentary.** When an instruction or decision is revised, silently
+  follow the latest version: produce the artifact as if the current instruction had been active
+  from the outset. Do not mention the earlier request, contrast with it, describe what changed,
+  or use phrases like "instead", "previously", or "updated version" — in documents or in
+  replies. History belongs in git, not in deliverables.
