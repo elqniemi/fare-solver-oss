@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
+use explanation::{build_graph, LedgerEvidence};
 use money::{CurrencyCode, Money};
 use policy_core::CompiledPolicy;
 use serde::Deserialize;
@@ -1038,7 +1039,7 @@ fn assemble_decision(
         ));
     }
     let period_totals = period_totals(policy, cap, &cap_states, &period_charges)?;
-    let explanation = explanation(policy, accepted, &ledger, &suffix);
+    let explanation = explanation(policy, accepted, &ledger, &suffix)?;
     Ok(json!({
         "schema_version": "1",
         "decision_id": format!("decision_{suffix}"),
@@ -1413,7 +1414,7 @@ fn explanation(
     accepted: &[AcceptedEvent],
     ledger: &[Value],
     suffix: &str,
-) -> Value {
+) -> Result<Value, EngineError> {
     let root = if policy.policy_id == "cf-p01-flat-single" {
         "node_cf_p01_root".to_owned()
     } else {
@@ -1424,27 +1425,35 @@ fn explanation(
     } else {
         "HAND_DERIVED_M1_OUTCOME"
     };
-    let mut rules = Vec::<String>::new();
-    for entry in ledger {
-        if let Some(values) = entry["rule_ids"].as_array() {
-            for value in values.iter().filter_map(Value::as_str) {
-                if !rules.iter().any(|existing| existing == value) {
-                    rules.push(value.to_owned());
-                }
-            }
-        }
-    }
-    json!({
-        "root_node_id": root,
-        "nodes": [{
-            "node_id": root,
-            "code": code,
-            "child_node_ids": [],
-            "rule_ids": rules,
-            "event_ids": accepted.iter().map(|event| event.event_id.clone()).collect::<Vec<_>>(),
-            "ledger_entry_ids": ledger.iter().filter_map(|entry| entry["entry_id"].as_str()).collect::<Vec<_>>()
-        }]
-    })
+    let causal_events = accepted
+        .iter()
+        .map(|event| event.event_id.clone())
+        .collect::<Vec<_>>();
+    let evidence = ledger
+        .iter()
+        .map(|entry| {
+            let entry_id = entry["entry_id"]
+                .as_str()
+                .ok_or_else(|| EngineError::new("INTERNAL", "ledger entry ID is malformed"))?;
+            let rules = entry["rule_ids"]
+                .as_array()
+                .ok_or_else(|| EngineError::new("INTERNAL", "ledger rule evidence is malformed"))?
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| EngineError::new("INTERNAL", "ledger rule ID is malformed"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            LedgerEvidence::new(entry_id, rules, causal_events.clone())
+                .map_err(|error| EngineError::new("INTERNAL", error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let graph = build_graph(root, code, evidence)
+        .map_err(|error| EngineError::new("INTERNAL", error.to_string()))?;
+    serde_json::to_value(graph)
+        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
 }
 
 fn imported_entitlement_decision(
@@ -1483,6 +1492,17 @@ fn imported_entitlement_decision(
             "valid_until": valid_until
         }
     });
+    let explanation = build_graph(
+        "node_cf_j01_root",
+        "IMPORTED_ENTITLEMENT_GRANTED",
+        vec![LedgerEvidence::new(
+            "entry_cf_j01_grant",
+            vec!["rule_import_entitlement".to_owned()],
+            vec![event.event_id.clone()],
+        )
+        .map_err(|error| EngineError::new("INTERNAL", error.to_string()))?],
+    )
+    .map_err(|error| EngineError::new("INTERNAL", error.to_string()))?;
     Ok(json!({
         "schema_version": "1",
         "decision_id": "decision_cf_j01_imported_entitlement",
@@ -1494,17 +1514,7 @@ fn imported_entitlement_decision(
         "settlement_instruction": {"action": "none", "amount": money_json(0, &policy.currency)},
         "entitlements": [entitlement],
         "plan": [],
-        "explanation": {
-            "root_node_id": "node_cf_j01_root",
-            "nodes": [{
-                "node_id": "node_cf_j01_root",
-                "code": "IMPORTED_ENTITLEMENT_GRANTED",
-                "child_node_ids": [],
-                "rule_ids": ["rule_import_entitlement"],
-                "event_ids": [event.event_id.clone()],
-                "ledger_entry_ids": ["entry_cf_j01_grant"]
-            }]
-        },
+        "explanation": explanation,
         "authored_policy_digest": authored_policy_digest,
         "compiled_ir_digest": compiled_ir_digest,
         "policy_schema_version": "1.0",

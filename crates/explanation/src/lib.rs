@@ -4,5 +4,325 @@
 
 #![forbid(unsafe_code)]
 
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
+
+use serde::Serialize;
+
 /// The crate's semantic API version.
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Causal evidence for one projected ledger entry.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LedgerEvidence {
+    ledger_entry_id: String,
+    rule_ids: Vec<String>,
+    event_ids: Vec<String>,
+}
+
+impl LedgerEvidence {
+    /// Construct evidence that links one ledger entry to its authorizing rules and source events.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError`] if the ledger ID, rule set, or event set is empty.
+    pub fn new(
+        ledger_entry_id: impl Into<String>,
+        rule_ids: Vec<String>,
+        event_ids: Vec<String>,
+    ) -> Result<Self, BuildError> {
+        let ledger_entry_id = ledger_entry_id.into();
+        if ledger_entry_id.is_empty() {
+            return Err(BuildError::EmptyLedgerEntryId);
+        }
+        if rule_ids.is_empty() || rule_ids.iter().any(String::is_empty) {
+            return Err(BuildError::MissingRuleEvidence { ledger_entry_id });
+        }
+        if event_ids.is_empty() || event_ids.iter().any(String::is_empty) {
+            return Err(BuildError::MissingEventEvidence { ledger_entry_id });
+        }
+        Ok(Self {
+            ledger_entry_id,
+            rule_ids: ordered_unique(rule_ids),
+            event_ids: ordered_unique(event_ids),
+        })
+    }
+}
+
+/// A deterministic proof graph included in a Decision.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ExplanationGraph {
+    root_node_id: String,
+    nodes: Vec<ExplanationNode>,
+}
+
+impl ExplanationGraph {
+    /// Root proof-node identifier.
+    #[must_use]
+    pub fn root_node_id(&self) -> &str {
+        &self.root_node_id
+    }
+
+    /// Proof nodes in stable graph order.
+    #[must_use]
+    pub fn nodes(&self) -> &[ExplanationNode] {
+        &self.nodes
+    }
+
+    /// Serialize as compact canonical JSON bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only if the statically serializable graph cannot be represented as JSON.
+    pub fn canonical_json(&self) -> Result<Vec<u8>, serde_json::Error> {
+        let value = serde_json::to_value(self)?;
+        serde_json::to_vec(&value)
+    }
+}
+
+/// One typed node in a deterministic explanation graph.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ExplanationNode {
+    node_id: String,
+    code: String,
+    child_node_ids: Vec<String>,
+    rule_ids: Vec<String>,
+    event_ids: Vec<String>,
+    ledger_entry_ids: Vec<String>,
+}
+
+impl ExplanationNode {
+    /// Stable node identifier.
+    #[must_use]
+    pub fn node_id(&self) -> &str {
+        &self.node_id
+    }
+
+    /// Stable machine-readable explanation code.
+    #[must_use]
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    /// Direct child node identifiers.
+    #[must_use]
+    pub fn child_node_ids(&self) -> &[String] {
+        &self.child_node_ids
+    }
+
+    /// Rules reachable from this node.
+    #[must_use]
+    pub fn rule_ids(&self) -> &[String] {
+        &self.rule_ids
+    }
+
+    /// Events reachable from this node.
+    #[must_use]
+    pub fn event_ids(&self) -> &[String] {
+        &self.event_ids
+    }
+
+    /// Ledger entries proved by this node.
+    #[must_use]
+    pub fn ledger_entry_ids(&self) -> &[String] {
+        &self.ledger_entry_ids
+    }
+}
+
+/// Stable typed failure while constructing a proof graph.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BuildError {
+    /// The requested root node ID was empty.
+    EmptyRootNodeId,
+    /// The requested root explanation code was empty.
+    EmptyCode,
+    /// One evidence record omitted its ledger entry ID.
+    EmptyLedgerEntryId,
+    /// One ledger entry had no usable authorizing rule.
+    MissingRuleEvidence {
+        /// Ledger entry without rule evidence.
+        ledger_entry_id: String,
+    },
+    /// One ledger entry had no usable causal event.
+    MissingEventEvidence {
+        /// Ledger entry without event evidence.
+        ledger_entry_id: String,
+    },
+    /// Two evidence records named the same ledger entry.
+    DuplicateLedgerEntry {
+        /// Repeated ledger entry identifier.
+        ledger_entry_id: String,
+    },
+}
+
+impl Display for BuildError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyRootNodeId => formatter.write_str("explanation root node ID is empty"),
+            Self::EmptyCode => formatter.write_str("explanation code is empty"),
+            Self::EmptyLedgerEntryId => formatter.write_str("ledger entry ID is empty"),
+            Self::MissingRuleEvidence { ledger_entry_id } => {
+                write!(
+                    formatter,
+                    "ledger entry {ledger_entry_id} has no rule evidence"
+                )
+            }
+            Self::MissingEventEvidence { ledger_entry_id } => {
+                write!(
+                    formatter,
+                    "ledger entry {ledger_entry_id} has no event evidence"
+                )
+            }
+            Self::DuplicateLedgerEntry { ledger_entry_id } => {
+                write!(
+                    formatter,
+                    "ledger entry {ledger_entry_id} has duplicate evidence"
+                )
+            }
+        }
+    }
+}
+
+impl Error for BuildError {}
+
+/// Build a single-root proof graph over a canonically ordered ledger projection.
+///
+/// Every accepted ledger entry is reachable from the root together with at least one rule and one
+/// event. The caller's ledger order is retained; duplicate rule and event IDs retain first-use
+/// order so the same explicit evidence always produces byte-identical graph JSON.
+///
+/// # Errors
+///
+/// Returns [`BuildError`] for an empty root/code or duplicate ledger evidence.
+pub fn build_graph(
+    root_node_id: impl Into<String>,
+    code: impl Into<String>,
+    evidence: Vec<LedgerEvidence>,
+) -> Result<ExplanationGraph, BuildError> {
+    let root_node_id = root_node_id.into();
+    if root_node_id.is_empty() {
+        return Err(BuildError::EmptyRootNodeId);
+    }
+    let code = code.into();
+    if code.is_empty() {
+        return Err(BuildError::EmptyCode);
+    }
+
+    let mut ledger_entry_ids = Vec::with_capacity(evidence.len());
+    let mut rule_ids = Vec::new();
+    let mut event_ids = Vec::new();
+    for item in evidence {
+        if ledger_entry_ids.contains(&item.ledger_entry_id) {
+            return Err(BuildError::DuplicateLedgerEntry {
+                ledger_entry_id: item.ledger_entry_id,
+            });
+        }
+        ledger_entry_ids.push(item.ledger_entry_id);
+        append_unique(&mut rule_ids, item.rule_ids);
+        append_unique(&mut event_ids, item.event_ids);
+    }
+
+    Ok(ExplanationGraph {
+        root_node_id: root_node_id.clone(),
+        nodes: vec![ExplanationNode {
+            node_id: root_node_id,
+            code,
+            child_node_ids: Vec::new(),
+            rule_ids,
+            event_ids,
+            ledger_entry_ids,
+        }],
+    })
+}
+
+fn ordered_unique(values: Vec<String>) -> Vec<String> {
+    let mut output = Vec::with_capacity(values.len());
+    append_unique(&mut output, values);
+    output
+}
+
+fn append_unique(output: &mut Vec<String>, values: Vec<String>) {
+    for value in values {
+        if !output.contains(&value) {
+            output.push(value);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_graph, BuildError, LedgerEvidence};
+    use std::error::Error;
+
+    #[test]
+    fn every_ledger_entry_reaches_rule_and_event_evidence() -> Result<(), Box<dyn Error>> {
+        let graph = build_graph(
+            "node_root",
+            "FARE_PLAN_SELECTED",
+            vec![
+                LedgerEvidence::new(
+                    "entry_1",
+                    vec!["rule_flat".to_owned()],
+                    vec!["event_1".to_owned()],
+                )?,
+                LedgerEvidence::new(
+                    "entry_2",
+                    vec!["rule_cap".to_owned(), "rule_flat".to_owned()],
+                    vec!["event_2".to_owned()],
+                )?,
+            ],
+        )?;
+
+        let root = &graph.nodes()[0];
+        assert_eq!(root.ledger_entry_ids(), ["entry_1", "entry_2"]);
+        assert_eq!(root.rule_ids(), ["rule_flat", "rule_cap"]);
+        assert_eq!(root.event_ids(), ["event_1", "event_2"]);
+        assert!(root.child_node_ids().is_empty());
+        assert_eq!(root.node_id(), graph.root_node_id());
+        assert_eq!(root.code(), "FARE_PLAN_SELECTED");
+        Ok(())
+    }
+
+    #[test]
+    fn canonical_json_is_stable_and_recursively_key_ordered() -> Result<(), Box<dyn Error>> {
+        let graph = build_graph(
+            "node_root",
+            "FLAT_FARE_SELECTED",
+            vec![LedgerEvidence::new(
+                "entry_1",
+                vec!["rule_1".to_owned()],
+                vec!["event_1".to_owned()],
+            )?],
+        )?;
+
+        let bytes = graph.canonical_json()?;
+        assert_eq!(bytes, graph.canonical_json()?);
+        assert_eq!(
+            std::str::from_utf8(&bytes)?,
+            r#"{"nodes":[{"child_node_ids":[],"code":"FLAT_FARE_SELECTED","event_ids":["event_1"],"ledger_entry_ids":["entry_1"],"node_id":"node_root","rule_ids":["rule_1"]}],"root_node_id":"node_root"}"#
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_missing_or_duplicate_causal_evidence() -> Result<(), Box<dyn Error>> {
+        assert_eq!(
+            LedgerEvidence::new("entry_1", Vec::new(), vec!["event_1".to_owned()]),
+            Err(BuildError::MissingRuleEvidence {
+                ledger_entry_id: "entry_1".to_owned()
+            })
+        );
+        let duplicate = LedgerEvidence::new(
+            "entry_1",
+            vec!["rule_1".to_owned()],
+            vec!["event_1".to_owned()],
+        )?;
+        assert_eq!(
+            build_graph("node_root", "CODE", vec![duplicate.clone(), duplicate]),
+            Err(BuildError::DuplicateLedgerEntry {
+                ledger_entry_id: "entry_1".to_owned()
+            })
+        );
+        Ok(())
+    }
+}
