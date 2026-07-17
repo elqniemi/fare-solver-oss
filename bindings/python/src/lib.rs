@@ -75,6 +75,34 @@ impl PyMoney {
         Ok(value)
     }
 
+    /// Render the amount using an explicit minor-unit exponent and integer arithmetic only.
+    #[pyo3(signature = (minor_digits=2))]
+    fn format(&self, minor_digits: u8, py: Python<'_>) -> PyResult<String> {
+        if minor_digits > 9 {
+            return Err(boundary_error(
+                py,
+                "minor_digits must be in the range 0..=9",
+                INVALID_ARGUMENT,
+            ));
+        }
+        let amount = i128::from(self.amount_minor());
+        let negative = amount < 0;
+        let magnitude = amount.abs();
+        let divisor = 10_i128.pow(u32::from(minor_digits));
+        let major = magnitude / divisor;
+        let minor = magnitude % divisor;
+        let sign = if negative { "-" } else { "" };
+        if minor_digits == 0 {
+            Ok(format!("{sign}{major} {}", self.currency()))
+        } else {
+            Ok(format!(
+                "{sign}{major}.{minor:0width$} {}",
+                self.currency(),
+                width = usize::from(minor_digits)
+            ))
+        }
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Money(amount_minor={}, currency='{}')",

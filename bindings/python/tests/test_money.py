@@ -65,3 +65,13 @@ def test_money_ordering_requires_one_currency() -> None:
     with pytest.raises(fs.Error, match="currency mismatch") as raised:
         _ = fs.Money(100, "EUR") < fs.Money(200, "USD")
     assert raised.value.code == 1
+
+
+def test_money_format_is_integer_only_and_explicit() -> None:
+    assert fs.Money(800, "EUR").format() == "8.00 EUR"
+    assert fs.Money(-5, "EUR").format() == "-0.05 EUR"
+    assert fs.Money(800, "JPY").format(0) == "800 JPY"
+    assert fs.Money(1, "BHD").format(3) == "0.001 BHD"
+
+    with pytest.raises(fs.Error, match="0..=9"):
+        fs.Money(1, "EUR").format(10)
