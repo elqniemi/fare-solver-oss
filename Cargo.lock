@@ -603,6 +603,8 @@ version = "0.1.0"
 name = "transit-journey"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "timebase",
  "transit-model",
 ]
