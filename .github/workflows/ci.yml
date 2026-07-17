@@ -64,6 +64,7 @@ jobs:
           github_token: ${{ github.token }}
       - run: python -m pip install -r spec/tests/requirements.txt
       - run: python scripts/validate-event-examples.py
+      - run: python scripts/validate-decision-examples.py
       - run: buf lint
       - run: buf breaking --against spec/buf-breaking-baseline.binpb
 

@@ -7,12 +7,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let proto_root = manifest_dir.join("../proto");
     let event_proto = proto_root.join("fare_solver/v1/event.proto");
+    let decision_proto = proto_root.join("fare_solver/v1/decision.proto");
     let version_proto = proto_root.join("fare_solver/v1/version.proto");
     let protoc = protoc_bin_vendored::protoc_bin_path()?;
 
     std::env::set_var("PROTOC", protoc);
-    prost_build::Config::new().compile_protos(&[event_proto, version_proto], &[proto_root])?;
+    prost_build::Config::new()
+        .compile_protos(&[event_proto, decision_proto, version_proto], &[proto_root])?;
     println!("cargo:rerun-if-changed=../proto/fare_solver/v1/event.proto");
+    println!("cargo:rerun-if-changed=../proto/fare_solver/v1/decision.proto");
     println!("cargo:rerun-if-changed=../proto/fare_solver/v1/version.proto");
     Ok(())
 }

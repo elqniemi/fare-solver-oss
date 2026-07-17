@@ -48,7 +48,7 @@
         "required": ["period_ref", "total"],
         "properties": {
           "period_ref": { "$ref": "#/$defs/opaqueId" },
-          "total": { "$ref": "#/$defs/money" }
+          "total": { "$ref": "#/$defs/nonnegativeMoney" }
         }
       }
     },
@@ -58,7 +58,7 @@
       "required": ["action", "amount"],
       "properties": {
         "action": { "enum": ["collect", "refund", "none"] },
-        "amount": { "$ref": "#/$defs/money" }
+        "amount": { "$ref": "#/$defs/nonnegativeMoney" }
       }
     },
     "entitlements": {
@@ -108,7 +108,7 @@
       "format": "date-time",
       "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
     },
-    "money": {
+    "signedMoney": {
       "type": "object",
       "additionalProperties": false,
       "required": ["minor_units", "currency"],
@@ -116,6 +116,16 @@
         "minor_units": { "type": "integer" },
         "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
       }
+    },
+    "nonnegativeMoney": {
+      "allOf": [
+        { "$ref": "#/$defs/signedMoney" },
+        {
+          "properties": {
+            "minor_units": { "minimum": 0 }
+          }
+        }
+      ]
     },
     "ledgerEntry": {
       "type": "object",
@@ -149,7 +159,7 @@
           ]
         },
         "effective_at": { "$ref": "#/$defs/timestamp" },
-        "amount": { "$ref": "#/$defs/money" },
+        "amount": { "$ref": "#/$defs/signedMoney" },
         "rule_ids": {
           "type": "array",
           "minItems": 1,
@@ -178,11 +188,24 @@
                 "enum": [
                   "debit",
                   "credit",
-                  "manual_adjustment",
                   "clearing_allocation",
-                  "period_revision",
                   "tier_discount"
                 ]
+              }
+            }
+          },
+          "then": {
+            "required": ["amount"],
+            "properties": {
+              "amount": { "$ref": "#/$defs/nonnegativeMoney" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["manual_adjustment", "period_revision"]
               }
             }
           },
@@ -301,4 +324,3 @@
     }
   }
 }
-
