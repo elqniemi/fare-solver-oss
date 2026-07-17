@@ -1,0 +1,12 @@
+{
+  "format_version": "1",
+  "family": "CF-C05",
+  "case": "grant-at-threshold",
+  "taxonomy_ids": [
+    "C-05",
+    "W-01"
+  ],
+  "description": "The third fare is clipped to 200 and grants day coverage at 800.",
+  "evaluation_at": "2026-06-10T12:00:00+03:00",
+  "expected_decision_digest": "sha256:cd6f7fc4bd5e37d3a56cd2a2f0d0ae542ef2b72c87dddc61a91ee0f19af065a8"
+}

@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-EDGE-DST",
+  "case": "adversarial-repeated-hour",
+  "taxonomy_ids": [
+    "W-01"
+  ],
+  "description": "Two explicit offsets distinguish both occurrences of the repeated local hour.",
+  "evaluation_at": "2026-10-25T03:30:00+02:00",
+  "expected_decision_digest": "sha256:b9d03ce880d50d440ce1f334501d4f064f8728afa15255b15dbb472612c80b42"
+}

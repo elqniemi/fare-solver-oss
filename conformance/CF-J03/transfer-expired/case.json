@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-J03",
+  "case": "transfer-expired",
+  "taxonomy_ids": [
+    "J-03"
+  ],
+  "description": "A second boarding after the transfer window buys another single.",
+  "evaluation_at": "2026-03-10T09:31:00Z",
+  "expected_decision_digest": "sha256:506ac7b5ff872cf74ab9ca3e192922a9b06d2c89e74086a3ffe0d5272abc2ec8"
+}

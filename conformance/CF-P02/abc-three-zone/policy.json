@@ -1,0 +1,103 @@
+{
+  "schema_version": "1.0",
+  "policy_id": "cf-p02-abc-three-zone",
+  "currency": "EUR",
+  "timezone": "Europe/Helsinki",
+  "tzdb_version": "2026a",
+  "price_schedules": [
+    {
+      "id": "base-price",
+      "base": {
+        "kind": "zone",
+        "zone_selection": "highest_zone",
+        "zone_prices": [
+          {
+            "zone_ids": [
+              "A",
+              "B"
+            ],
+            "price": {
+              "amount_minor": 320,
+              "currency": "EUR"
+            }
+          },
+          {
+            "zone_ids": [
+              "A",
+              "B",
+              "C"
+            ],
+            "price": {
+              "amount_minor": 440,
+              "currency": "EUR"
+            }
+          }
+        ]
+      },
+      "composition_precedence": [
+        "base",
+        "service",
+        "dynamic",
+        "rider_media_group",
+        "promotion"
+      ]
+    }
+  ],
+  "products": [
+    {
+      "id": "ABC_SINGLE",
+      "kind": "single",
+      "price_schedule_id": "base-price",
+      "charging_basis": "boarding",
+      "priority": 10,
+      "eligibility": {
+        "zone_ids": [
+          "A",
+          "B",
+          "C"
+        ]
+      }
+    }
+  ],
+  "windows": [],
+  "caps": [],
+  "journey_rules": {
+    "leg_reconstruction": {
+      "mode": "single_tap",
+      "timeout_seconds": 7200,
+      "interlining": false
+    },
+    "transfers": [],
+    "out_of_station_interchanges": [],
+    "incomplete_journey": {
+      "action": "reject",
+      "correction_reopens": true
+    },
+    "pricing_basis": "boarding",
+    "stopover": {
+      "maximum_dwell_seconds": 0,
+      "on_exceed": "split_journey"
+    }
+  },
+  "embedded_tests": [
+    {
+      "name": "authored-case",
+      "evaluation_time": "2026-06-10T08:00:00+03:00",
+      "events": [],
+      "expected_total": {
+        "amount_minor": 440,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "service_catalog": {
+    "zones": [
+      "A",
+      "B",
+      "C"
+    ],
+    "modes": [
+      "bus"
+    ]
+  }
+}

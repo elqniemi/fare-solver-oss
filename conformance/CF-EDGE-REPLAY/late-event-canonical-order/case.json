@@ -1,0 +1,12 @@
+{
+  "format_version": "1",
+  "family": "CF-EDGE-REPLAY",
+  "case": "late-event-canonical-order",
+  "taxonomy_ids": [
+    "J-01",
+    "J-02"
+  ],
+  "description": "A late earlier event is replayed before the already accepted later event.",
+  "evaluation_at": "2026-03-10T09:00:00Z",
+  "expected_decision_digest": "sha256:6d1f8f59982c28d4e40e754f8fd5084bd5e3e85049c92bdf2f2109acc5701b05"
+}

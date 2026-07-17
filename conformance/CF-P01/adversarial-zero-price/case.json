@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-P01",
+  "case": "adversarial-zero-price",
+  "taxonomy_ids": [
+    "P-01"
+  ],
+  "description": "A zero-minor-unit flat fare remains an exact covered decision.",
+  "evaluation_at": "2026-03-10T08:00:00Z",
+  "expected_decision_digest": "sha256:8323818a997c766a4609e1853222f21b8a80d964e12cc693ed3ff9e7a6003057"
+}

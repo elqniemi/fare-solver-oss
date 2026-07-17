@@ -1,0 +1,65 @@
+[
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_c05_grant_at_threshold_1",
+    "account_ref": "acct_cf_c05_grant_at_threshold",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-06-10T08:00:00+03:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 1
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-1"
+    }
+  },
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_c05_grant_at_threshold_2",
+    "account_ref": "acct_cf_c05_grant_at_threshold",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-06-10T10:00:00+03:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 2
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-2"
+    }
+  },
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_c05_grant_at_threshold_3",
+    "account_ref": "acct_cf_c05_grant_at_threshold",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-06-10T12:00:00+03:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 3
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-3"
+    }
+  }
+]

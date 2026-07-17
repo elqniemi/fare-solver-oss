@@ -1,0 +1,187 @@
+{
+  "schema_version": "1.0",
+  "policy_id": "cf-sys-hsl-ab-single",
+  "currency": "EUR",
+  "timezone": "Europe/Helsinki",
+  "tzdb_version": "2026a",
+  "price_schedules": [
+    {
+      "id": "base-price",
+      "base": {
+        "kind": "zone",
+        "zone_selection": "highest_zone",
+        "zone_prices": [
+          {
+            "zone_ids": [
+              "A",
+              "B"
+            ],
+            "price": {
+              "amount_minor": 320,
+              "currency": "EUR"
+            }
+          },
+          {
+            "zone_ids": [
+              "A",
+              "B",
+              "C"
+            ],
+            "price": {
+              "amount_minor": 440,
+              "currency": "EUR"
+            }
+          }
+        ]
+      },
+      "composition_precedence": [
+        "base",
+        "service",
+        "dynamic",
+        "rider_media_group",
+        "promotion"
+      ]
+    }
+  ],
+  "products": [
+    {
+      "id": "AB_SINGLE",
+      "kind": "single",
+      "price_schedule_id": "base-price",
+      "charging_basis": "boarding",
+      "priority": 10,
+      "eligibility": {
+        "zone_ids": [
+          "A",
+          "B"
+        ]
+      }
+    },
+    {
+      "id": "DAY_COVERAGE",
+      "kind": "pass",
+      "price_schedule_id": "base-price",
+      "charging_basis": "journey",
+      "priority": 100,
+      "eligibility": {
+        "zone_ids": [
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "validity_window_id": "service-day"
+    }
+  ],
+  "windows": [
+    {
+      "id": "service-day",
+      "type": "service_day",
+      "start_local_time": "04:30",
+      "straddle_rule": "obligation_start",
+      "finalization_lateness_seconds": 86400,
+      "grace_seconds": 0
+    }
+  ],
+  "caps": [
+    {
+      "id": "daily-cap",
+      "kind": "cap",
+      "window_id": "service-day",
+      "metric": "spend",
+      "accrual_basis": {
+        "charge_value": "paid",
+        "include_penalties": false,
+        "include_supplements": true
+      },
+      "scope": {
+        "kind": "fare_account"
+      },
+      "nested_accumulation": [],
+      "threshold": {
+        "kind": "fixed",
+        "value": 800,
+        "currency": "EUR"
+      },
+      "on_reach": {
+        "kind": "grant_product",
+        "product_id": "DAY_COVERAGE"
+      },
+      "eligibility": {
+        "accrual_scope": {
+          "product_ids": [
+            "AB_SINGLE"
+          ]
+        },
+        "benefit_scope": {
+          "zone_ids": [
+            "A",
+            "B",
+            "C"
+          ]
+        }
+      },
+      "reversal_mode": "replay_until_finalized",
+      "precedence": 10,
+      "stacking": {
+        "suspends_cap_ids": [],
+        "continues_accrual_after_reach": false
+      }
+    }
+  ],
+  "journey_rules": {
+    "leg_reconstruction": {
+      "mode": "single_tap",
+      "timeout_seconds": 7200,
+      "interlining": false
+    },
+    "transfers": [
+      {
+        "id": "transfer-90m",
+        "duration_seconds": 5400,
+        "anchor": "first_validation",
+        "maximum_transfers": 3,
+        "discount": {
+          "kind": "set_price",
+          "price": {
+            "amount_minor": 0,
+            "currency": "EUR"
+          }
+        },
+        "allow_return_trip": true,
+        "route_change_required": false
+      }
+    ],
+    "out_of_station_interchanges": [],
+    "incomplete_journey": {
+      "action": "reject",
+      "correction_reopens": true
+    },
+    "pricing_basis": "boarding",
+    "stopover": {
+      "maximum_dwell_seconds": 0,
+      "on_exceed": "split_journey"
+    }
+  },
+  "embedded_tests": [
+    {
+      "name": "authored-case",
+      "evaluation_time": "2026-06-10T08:00:00+03:00",
+      "events": [],
+      "expected_total": {
+        "amount_minor": 320,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "service_catalog": {
+    "zones": [
+      "A",
+      "B",
+      "C"
+    ],
+    "modes": [
+      "bus"
+    ]
+  }
+}

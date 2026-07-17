@@ -1,0 +1,116 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_edge_dst_adversarial_repeated_hour",
+  "account_version": 2,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {
+      "entry_id": "entry_cf_edge_dst_adversarial_repeated_hour_1",
+      "type": "debit",
+      "effective_at": "2026-10-25T03:30:00+03:00",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_dst_adversarial_repeated_hour_1"
+      ],
+      "details": {
+        "obligation_ref": "obligation_1",
+        "product_ref": "SINGLE"
+      }
+    },
+    {
+      "entry_id": "entry_cf_edge_dst_adversarial_repeated_hour_2",
+      "type": "debit",
+      "effective_at": "2026-10-25T03:30:00+02:00",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_dst_adversarial_repeated_hour_2"
+      ],
+      "details": {
+        "obligation_ref": "obligation_2",
+        "product_ref": "SINGLE"
+      }
+    }
+  ],
+  "period_totals": [
+    {
+      "period_ref": "service-day:2026-10-24-repeated-hour",
+      "total": {
+        "minor_units": 600,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "settlement_instruction": {
+    "action": "collect",
+    "amount": {
+      "minor_units": 600,
+      "currency": "EUR"
+    }
+  },
+  "entitlements": [],
+  "plan": [
+    {
+      "obligation_ref": "obligation_1",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_dst_adversarial_repeated_hour_1"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_2",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_dst_adversarial_repeated_hour_2"
+      ]
+    }
+  ],
+  "explanation": {
+    "root_node_id": "node_cf_edge_dst_adversarial_repeated_hour_root",
+    "nodes": [
+      {
+        "node_id": "node_cf_edge_dst_adversarial_repeated_hour_root",
+        "code": "HAND_DERIVED_M1_OUTCOME",
+        "child_node_ids": [],
+        "rule_ids": [
+          "rule_authored"
+        ],
+        "event_ids": [
+          "evt_cf_edge_dst_adversarial_repeated_hour_1",
+          "evt_cf_edge_dst_adversarial_repeated_hour_2"
+        ],
+        "ledger_entry_ids": [
+          "entry_cf_edge_dst_adversarial_repeated_hour_1",
+          "entry_cf_edge_dst_adversarial_repeated_hour_2"
+        ]
+      }
+    ]
+  },
+  "authored_policy_digest": "sha256:43b2ebc1f239c4d7dc9bf832faff60f3a84ea34187826865f7a6fde507bdc16b",
+  "compiled_ir_digest": "sha256:eb7c1b04143bb0fddef9a92601c8c717aec9223e70f595068f8d3aaf5f4c27f4",
+  "policy_schema_version": "1.0",
+  "tzdb_version": "2026a",
+  "solver_version": "0.1.0",
+  "solver_profile": "real-time",
+  "engine_artifact": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests": [],
+  "snapshot": "AA=="
+}

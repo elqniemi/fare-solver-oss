@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-EDGE-REPLAY",
+  "case": "identical-duplicate-dedup",
+  "taxonomy_ids": [
+    "J-01"
+  ],
+  "description": "A byte-identical retry is removed before canonical replay.",
+  "evaluation_at": "2026-03-10T08:00:00Z",
+  "expected_decision_digest": "sha256:ea58da23a906e126b63b20cdb37b9e69891aa059a39b65bda95cd7b95ee3eb88"
+}

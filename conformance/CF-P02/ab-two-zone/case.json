@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-P02",
+  "case": "ab-two-zone",
+  "taxonomy_ids": [
+    "P-02"
+  ],
+  "description": "Zones A and B select the 320-unit AB fare.",
+  "evaluation_at": "2026-06-10T08:00:00+03:00",
+  "expected_decision_digest": "sha256:5849463a0475f9313541e847142484c1e9714d678b856b5eb17bf8c7c8059098"
+}

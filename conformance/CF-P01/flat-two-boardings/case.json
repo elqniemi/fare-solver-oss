@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-P01",
+  "case": "flat-two-boardings",
+  "taxonomy_ids": [
+    "P-01"
+  ],
+  "description": "Two independent boardings each buy the same flat single.",
+  "evaluation_at": "2026-03-10T09:00:00Z",
+  "expected_decision_digest": "sha256:c37f916aa0a6d07f0e160e8e9b8d7a15caa9852cd117adbfc4532b0280ab9627"
+}

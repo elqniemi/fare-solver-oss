@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-W01",
+  "case": "adversarial-anchor-straddle",
+  "taxonomy_ids": [
+    "W-01"
+  ],
+  "description": "Boardings around 04:30 accrue to two distinct service days.",
+  "evaluation_at": "2026-06-10T04:31:00+03:00",
+  "expected_decision_digest": "sha256:f32b3875d80e43bd6a6d60c0bf787a2033fb8638bb85a98da66aff619af0398b"
+}

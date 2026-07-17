@@ -1,0 +1,12 @@
+{
+  "format_version": "1",
+  "family": "CF-EDGE-REPLAY",
+  "case": "adversarial-reversal",
+  "taxonomy_ids": [
+    "C-08",
+    "J-01"
+  ],
+  "description": "A later reversal replays the account to a zero net charge.",
+  "evaluation_at": "2026-03-10T09:00:00Z",
+  "expected_decision_digest": "sha256:61de239739d593b826c8afea6cbe649996b6e503d6c2dfb652d62260c82d8f0e"
+}

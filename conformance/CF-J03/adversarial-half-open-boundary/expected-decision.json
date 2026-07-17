@@ -1,0 +1,108 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_j03_adversarial_half_open_boundary",
+  "account_version": 2,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {
+      "entry_id": "entry_cf_j03_adversarial_half_open_boundary_1",
+      "type": "debit",
+      "effective_at": "2026-03-10T08:00:00Z",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_j03_adversarial_half_open_boundary_1"
+      ],
+      "details": {
+        "obligation_ref": "obligation_1",
+        "product_ref": "SINGLE"
+      }
+    },
+    {
+      "entry_id": "entry_cf_j03_adversarial_half_open_boundary_2",
+      "type": "debit",
+      "effective_at": "2026-03-10T09:30:00Z",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_j03_adversarial_half_open_boundary_2"
+      ],
+      "details": {
+        "obligation_ref": "obligation_2",
+        "product_ref": "SINGLE"
+      }
+    }
+  ],
+  "period_totals": [],
+  "settlement_instruction": {
+    "action": "collect",
+    "amount": {
+      "minor_units": 600,
+      "currency": "EUR"
+    }
+  },
+  "entitlements": [],
+  "plan": [
+    {
+      "obligation_ref": "obligation_1",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_j03_adversarial_half_open_boundary_1"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_2",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_j03_adversarial_half_open_boundary_2"
+      ]
+    }
+  ],
+  "explanation": {
+    "root_node_id": "node_cf_j03_adversarial_half_open_boundary_root",
+    "nodes": [
+      {
+        "node_id": "node_cf_j03_adversarial_half_open_boundary_root",
+        "code": "HAND_DERIVED_M1_OUTCOME",
+        "child_node_ids": [],
+        "rule_ids": [
+          "rule_authored"
+        ],
+        "event_ids": [
+          "evt_cf_j03_adversarial_half_open_boundary_1",
+          "evt_cf_j03_adversarial_half_open_boundary_2"
+        ],
+        "ledger_entry_ids": [
+          "entry_cf_j03_adversarial_half_open_boundary_1",
+          "entry_cf_j03_adversarial_half_open_boundary_2"
+        ]
+      }
+    ]
+  },
+  "authored_policy_digest": "sha256:fcbb517dc8402542d0892f9e366de1d8d632c0d492ac33ab37cdf41a2c8bb222",
+  "compiled_ir_digest": "sha256:426cdc7c1a7890b629bd24806d5905b8f1dbddf3bfcd2dc971f669cdc672f5f3",
+  "policy_schema_version": "1.0",
+  "tzdb_version": "2026a",
+  "solver_version": "0.1.0",
+  "solver_profile": "real-time",
+  "engine_artifact": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests": [],
+  "snapshot": "AA=="
+}

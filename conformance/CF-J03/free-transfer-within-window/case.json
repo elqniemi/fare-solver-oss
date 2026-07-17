@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-J03",
+  "case": "free-transfer-within-window",
+  "taxonomy_ids": [
+    "J-03"
+  ],
+  "description": "A second boarding at 89 minutes reuses the paid single.",
+  "evaluation_at": "2026-03-10T09:29:00Z",
+  "expected_decision_digest": "sha256:1bbb614c5525709ec595dab050dc7e732f18531afa1df91e431872adffe5b541"
+}

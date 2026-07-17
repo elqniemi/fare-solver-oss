@@ -305,6 +305,7 @@ pub fn engine_version() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{fixture_backed_stub_cases, load_corpus};
+    use std::collections::BTreeSet;
     use std::error::Error;
     use std::path::Path;
 
@@ -316,9 +317,12 @@ mod tests {
             .iter()
             .map(|case| format!("{}/{}", case.manifest.family, case.manifest.case_name))
             .collect::<Vec<_>>();
+        let mut sorted = identities.clone();
+        sorted.sort();
+        assert_eq!(identities, sorted, "corpus order must be byte-stable");
         assert_eq!(
-            identities,
-            ["CF-J01/imported-entitlement", "CF-P01/flat-single"]
+            identities.len(),
+            identities.iter().collect::<BTreeSet<_>>().len()
         );
         assert!(cases.iter().all(|case| !case.compiled_ir.is_empty()));
         let stub_identities = fixture_backed_stub_cases()
