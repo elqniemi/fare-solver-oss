@@ -221,6 +221,7 @@ struct Search<'a> {
     candidates: &'a [CandidateAction],
     candidates_by_obligation: Vec<Vec<usize>>,
     covered: Vec<bool>,
+    action_selected: Vec<bool>,
     selected: Vec<usize>,
     current_cost: u128,
     best: Option<BestPlan>,
@@ -235,17 +236,8 @@ struct Search<'a> {
 /// Returns a typed [`SolveError`] for invalid input, infeasibility, resource exhaustion, money
 /// overflow, or a ledger-prefix conflict. No error contains a partial plan or ledger.
 pub fn solve(request: &SolveRequest) -> Result<SolveResult, SolveError> {
-    validate(request)?;
-    let mut canonical_indices: Vec<usize> = (0..request.candidates.len()).collect();
-    canonical_indices.sort_by(|left, right| {
-        request.candidates[*left]
-            .action_id
-            .cmp(&request.candidates[*right].action_id)
-    });
-    let canonical_candidates: Vec<CandidateAction> = canonical_indices
-        .into_iter()
-        .map(|index| request.candidates[index].clone())
-        .collect();
+    let canonical_candidates = canonicalize_candidates(&request.candidates);
+    validate(request, &canonical_candidates)?;
     let candidates_by_obligation =
         remap_candidates(request.obligations.len(), &canonical_candidates);
 
@@ -254,6 +246,7 @@ pub fn solve(request: &SolveRequest) -> Result<SolveResult, SolveError> {
         candidates: &canonical_candidates,
         candidates_by_obligation,
         covered: vec![false; request.obligations.len()],
+        action_selected: vec![false; canonical_candidates.len()],
         selected: Vec::new(),
         current_cost: 0,
         best: None,
@@ -292,7 +285,38 @@ pub fn solve(request: &SolveRequest) -> Result<SolveResult, SolveError> {
     })
 }
 
-fn validate(request: &SolveRequest) -> Result<Vec<Vec<usize>>, SolveError> {
+fn canonicalize_candidates(candidates: &[CandidateAction]) -> Vec<CandidateAction> {
+    let mut canonical = candidates.to_vec();
+    for candidate in &mut canonical {
+        candidate.covers.sort_unstable();
+    }
+    canonical.sort_by(|left, right| {
+        (
+            &left.action_id,
+            &left.product_id,
+            left.product_priority,
+            &left.rule_id,
+            left.cost.currency().as_str(),
+            left.cost.amount_minor(),
+            &left.covers,
+        )
+            .cmp(&(
+                &right.action_id,
+                &right.product_id,
+                right.product_priority,
+                &right.rule_id,
+                right.cost.currency().as_str(),
+                right.cost.amount_minor(),
+                &right.covers,
+            ))
+    });
+    canonical
+}
+
+fn validate(
+    request: &SolveRequest,
+    candidates: &[CandidateAction],
+) -> Result<Vec<Vec<usize>>, SolveError> {
     if request.fuel == 0 {
         return Err(SolveError::ZeroFuel);
     }
@@ -306,7 +330,7 @@ fn validate(request: &SolveRequest) -> Result<Vec<Vec<usize>>, SolveError> {
     }
     let mut action_ids = BTreeSet::new();
     let mut by_obligation = vec![Vec::new(); request.obligations.len()];
-    for (candidate_index, candidate) in request.candidates.iter().enumerate() {
+    for (candidate_index, candidate) in candidates.iter().enumerate() {
         if !action_ids.insert(&candidate.action_id) {
             return Err(SolveError::DuplicateActionId {
                 action_id: candidate.action_id.clone(),
@@ -388,22 +412,16 @@ impl Search<'_> {
             }
         }
         let Some(first_uncovered) = self.covered.iter().position(|covered| !covered) else {
-            let objective = objective(self.candidates, &self.selected, self.current_cost);
-            if self
-                .best
-                .as_ref()
-                .is_none_or(|best| objective < best.objective)
-            {
-                self.best = Some(BestPlan {
-                    objective,
-                    selected_indices: self.selected.clone(),
-                });
-            }
+            self.record_complete();
+            self.extend_with_zero_cost_actions(0)?;
             return Ok(());
         };
         debug_assert!(first_uncovered < self.obligations);
         let options = self.candidates_by_obligation[first_uncovered].clone();
         for candidate_index in options {
+            if self.action_selected[candidate_index] {
+                continue;
+            }
             let candidate = &self.candidates[candidate_index];
             let next_cost =
                 self.current_cost + u128::from(candidate.cost.amount_minor().unsigned_abs());
@@ -416,18 +434,58 @@ impl Search<'_> {
             for &index in &changed {
                 self.covered[index] = true;
             }
+            self.action_selected[candidate_index] = true;
             self.selected.push(candidate_index);
             let prior_cost = self.current_cost;
             self.current_cost = next_cost;
             let result = self.visit();
             self.current_cost = prior_cost;
             self.selected.pop();
+            self.action_selected[candidate_index] = false;
             for index in changed {
                 self.covered[index] = false;
             }
             result?;
         }
         Ok(())
+    }
+
+    fn extend_with_zero_cost_actions(&mut self, start: usize) -> Result<(), SolveError> {
+        for candidate_index in start..self.candidates.len() {
+            if self.action_selected[candidate_index]
+                || self.candidates[candidate_index].cost.amount_minor() != 0
+            {
+                continue;
+            }
+            if self.consumed == self.fuel {
+                return Err(SolveError::FuelExhausted {
+                    consumed: self.consumed,
+                });
+            }
+            self.consumed += 1;
+            self.action_selected[candidate_index] = true;
+            self.selected.push(candidate_index);
+            self.record_complete();
+            let result = self.extend_with_zero_cost_actions(candidate_index + 1);
+            self.selected.pop();
+            self.action_selected[candidate_index] = false;
+            result?;
+        }
+        Ok(())
+    }
+
+    fn record_complete(&mut self) {
+        let objective = objective(self.candidates, &self.selected, self.current_cost);
+        if self
+            .best
+            .as_ref()
+            .is_none_or(|best| objective < best.objective)
+        {
+            self.best = Some(BestPlan {
+                objective,
+                selected_indices: self.selected.clone(),
+            });
+        }
     }
 }
 

@@ -120,6 +120,26 @@ fn normative_objective_resolves_every_tie_component() {
 }
 
 #[test]
+fn redundant_zero_cost_actions_remain_reachable_after_complete_coverage() {
+    let input = request(
+        2,
+        vec![
+            action("cover_all", "PASS", 10, "rule", 100, &[0, 1]),
+            action("free_late", "TRANSFER", 0, "rule", 0, &[1]),
+        ],
+    );
+    let expected = brute_force_oracle(2, &input.candidates);
+    assert_eq!(
+        expected,
+        Some(vec!["cover_all".to_owned(), "free_late".to_owned()])
+    );
+    assert_eq!(
+        solved(&input).selected_action_ids,
+        expected.unwrap_or_default()
+    );
+}
+
+#[test]
 fn shuffled_candidate_iteration_is_byte_for_byte_irrelevant() {
     let candidates = vec![
         action("single_1", "SINGLE", 10, "rule", 300, &[0]),
@@ -353,6 +373,33 @@ fn identity_currency_cost_and_feasibility_failures_are_typed() {
 }
 
 #[test]
+fn shuffled_invalid_candidate_sets_choose_the_same_error() {
+    let usd = match CurrencyCode::new("USD") {
+        Ok(currency) => currency,
+        Err(error) => panic!("fixture currency failed: {error}"),
+    };
+    let bad_currency = CandidateAction {
+        action_id: "z_bad_currency".to_owned(),
+        product_id: "PRODUCT".to_owned(),
+        product_priority: 10,
+        rule_id: "rule".to_owned(),
+        cost: Money::new(1, usd),
+        covers: vec![0],
+    };
+    let bad_negative = action("a_bad_negative", "PRODUCT", 10, "rule", -1, &[0]);
+    let forward = request(1, vec![bad_currency.clone(), bad_negative.clone()]);
+    let reverse = request(1, vec![bad_negative, bad_currency]);
+    assert_eq!(solve(&forward), solve(&reverse));
+    assert_eq!(
+        solve(&forward),
+        Err(SolveError::NegativeCost {
+            action_id: "a_bad_negative".to_owned(),
+            amount_minor: -1,
+        })
+    );
+}
+
+#[test]
 fn certified_candidate_bound_is_enforced_before_search() {
     let mut input = request(
         1,
@@ -465,6 +512,22 @@ fn exact_search_matches_independent_subset_oracle_through_eight_obligations() {
                 &(0..=(obligation_count / 2)).collect::<Vec<_>>(),
             ));
         }
+        candidates.push(action(
+            "free_late",
+            "TRANSFER",
+            as_u32(seed % 3),
+            "rule_transfer",
+            0,
+            &[obligation_count - 1],
+        ));
+        candidates.push(action(
+            "free_redundant",
+            "PROMOTION",
+            as_u32(seed % 2),
+            "rule_promotion",
+            0,
+            &(0..obligation_count).collect::<Vec<_>>(),
+        ));
         let Some(expected) = brute_force_oracle(obligation_count, &candidates) else {
             panic!("oracle found no plan for seed {seed}");
         };

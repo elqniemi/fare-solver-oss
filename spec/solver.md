@@ -29,7 +29,10 @@ a total deterministic order. Input iteration order never participates in the obj
 The exact branch search chooses the first uncovered obligation and explores every candidate that
 covers it in canonical action order. A dominance bound may discard a branch only when its current
 cost already exceeds the best complete cost; equal-cost branches remain reachable for later
-objective components. Each visited search node consumes exactly one unit of caller-supplied fuel.
+objective components. Once coverage is complete, the search also explores every subset of
+unselected zero-cost actions because one can still change a later lexicographic objective
+component. Positive-cost redundant actions cannot improve the first two components and are
+discarded. Each visited search node consumes exactly one unit of caller-supplied fuel.
 If the next node cannot be visited, evaluation returns `FUEL_EXHAUSTED` and no plan or ledger.
 
 The resource certificate bounds candidate count before evaluation. Policies outside a certified
