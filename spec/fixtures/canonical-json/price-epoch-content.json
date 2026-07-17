@@ -1,0 +1,10 @@
+{
+  "schema_version": "1",
+  "epoch_id": "epoch_test_am_peak",
+  "currency": "EUR",
+  "valid_from": "2026-07-17T06:00:00+02:00",
+  "valid_until": "2026-07-17T10:00:00+02:00",
+  "prices": [
+    { "schedule_key": "flat-fare", "amount_minor": 275 }
+  ]
+}
