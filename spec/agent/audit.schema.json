@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fare-solver.org/spec/v1/agent/audit.schema.json",
+  "title": "FAIP append-only invocation audit record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "audit_id",
+    "occurred_at",
+    "credential_tenant_hash",
+    "authenticated_subject_hash",
+    "client_id_hash",
+    "protocol",
+    "profile_version",
+    "operation",
+    "operation_class",
+    "invocation_id",
+    "request_digest",
+    "result_digest",
+    "granted_scopes",
+    "idempotency_key_hash",
+    "expected_account_version",
+    "result_account_version",
+    "approval_reference_hash",
+    "protocol_session_id_hash",
+    "task_id_hash",
+    "message_id_hash",
+    "trace_id",
+    "outcome",
+    "canonical_error_code"
+  ],
+  "properties": {
+    "schema_version": { "const": "1" },
+    "audit_id": { "$ref": "#/$defs/opaque" },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "credential_tenant_hash": { "$ref": "#/$defs/digest" },
+    "authenticated_subject_hash": { "$ref": "#/$defs/digest" },
+    "client_id_hash": { "$ref": "#/$defs/digest" },
+    "protocol": { "$ref": "envelope.schema.json#/$defs/protocol" },
+    "profile_version": { "const": "1.0" },
+    "operation": { "$ref": "envelope.schema.json#/$defs/operation" },
+    "operation_class": {
+      "enum": ["read", "compute", "account_mutation", "privileged_control"]
+    },
+    "invocation_id": { "$ref": "#/$defs/opaque" },
+    "request_digest": { "$ref": "#/$defs/digest" },
+    "result_digest": { "$ref": "#/$defs/digest" },
+    "granted_scopes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^fare:[a-z_]+:[a-z_]+$" }
+    },
+    "idempotency_key_hash": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+    "expected_account_version": { "type": ["integer", "null"], "minimum": 0 },
+    "result_account_version": { "type": ["integer", "null"], "minimum": 0 },
+    "approval_reference_hash": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+    "protocol_session_id_hash": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+    "task_id_hash": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+    "message_id_hash": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+    "trace_id": { "$ref": "#/$defs/opaque" },
+    "outcome": { "enum": ["success", "error", "canceled"] },
+    "canonical_error_code": {
+      "oneOf": [
+        { "$ref": "envelope.schema.json#/$defs/errorCode" },
+        { "type": "null" }
+      ]
+    }
+  },
+  "$defs": {
+    "opaque": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+  }
+}

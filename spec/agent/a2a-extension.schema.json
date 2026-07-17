@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fare-solver.org/spec/v1/agent/a2a-extension.schema.json",
+  "title": "FAIP A2A 1.0 extension v1",
+  "$defs": {
+    "typedDataPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["data", "mediaType"],
+      "properties": {
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["faipVersion", "skillId", "operation", "arguments"],
+          "properties": {
+            "faipVersion": { "const": "1.0" },
+            "skillId": { "type": "string", "pattern": "^fare-[a-z0-9-]+$" },
+            "operation": { "$ref": "envelope.schema.json#/$defs/operation" },
+            "arguments": { "type": "object" },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 512,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "expectedAccountVersion": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "mediaType": { "const": "application/vnd.fare-solver.faip+json;version=1" }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifactId", "name", "parts", "metadata", "extensions"],
+      "properties": {
+        "artifactId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["raw", "filename", "mediaType"],
+            "properties": {
+              "raw": { "type": "string", "contentEncoding": "base64" },
+              "filename": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+              "mediaType": {
+                "type": "string",
+                "pattern": "^application/vnd\\.fare-solver\\.[a-z0-9.-]+(?:\\+json|\\+protobuf);version=1$"
+              }
+            }
+          }
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["https://fare-solver.org/faip/extensions/v1"],
+          "properties": {
+            "https://fare-solver.org/faip/extensions/v1": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["profileVersion", "operation", "requestDigest", "resultDigest"],
+              "properties": {
+                "profileVersion": { "const": "1.0" },
+                "operation": { "$ref": "envelope.schema.json#/$defs/operation" },
+                "requestDigest": { "$ref": "envelope.schema.json#/$defs/digest" },
+                "resultDigest": { "$ref": "envelope.schema.json#/$defs/digest" }
+              }
+            }
+          }
+        },
+        "extensions": {
+          "type": "array",
+          "prefixItems": [{ "const": "https://fare-solver.org/faip/extensions/v1" }],
+          "items": false
+        }
+      }
+    },
+    "completedTask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "contextId", "status", "artifacts"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "contextId": { "type": "string", "minLength": 1 },
+        "status": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": { "const": "TASK_STATE_COMPLETED" }
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/artifact" }
+        }
+      }
+    }
+  }
+}

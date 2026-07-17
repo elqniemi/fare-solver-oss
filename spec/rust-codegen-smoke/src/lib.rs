@@ -2,16 +2,33 @@
 
 #![forbid(unsafe_code)]
 
-/// Version 1 public contract generated from `spec/proto`.
+/// Generated protobuf packages rooted at `fare_solver`.
 #[allow(
     missing_docs,
     clippy::doc_markdown,
     clippy::large_enum_variant,
     clippy::must_use_candidate
 )]
-pub mod v1 {
-    include!(concat!(env!("OUT_DIR"), "/fare_solver.v1.rs"));
+pub mod fare_solver {
+    /// Version 1 public fare-domain contract.
+    pub mod v1 {
+        include!(concat!(env!("OUT_DIR"), "/fare_solver.v1.rs"));
+    }
+
+    /// Agent interoperability packages.
+    pub mod agent {
+        /// Version 1 Fare Agent Interop Profile contract.
+        pub mod v1 {
+            include!(concat!(env!("OUT_DIR"), "/fare_solver.agent.v1.rs"));
+        }
+    }
 }
+
+/// Backward-compatible shorthand for the version 1 fare-domain package.
+pub use fare_solver::v1;
+
+/// Shorthand for the version 1 agent interoperability package.
+pub use fare_solver::agent::v1 as agent_v1;
 
 #[cfg(test)]
 mod tests {
