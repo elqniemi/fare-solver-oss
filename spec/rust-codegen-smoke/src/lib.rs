@@ -3,7 +3,12 @@
 #![forbid(unsafe_code)]
 
 /// Version 1 public contract generated from `spec/proto`.
-#[allow(missing_docs, clippy::doc_markdown, clippy::must_use_candidate)]
+#[allow(
+    missing_docs,
+    clippy::doc_markdown,
+    clippy::large_enum_variant,
+    clippy::must_use_candidate
+)]
 pub mod v1 {
     include!(concat!(env!("OUT_DIR"), "/fare_solver.v1.rs"));
 }
@@ -11,8 +16,10 @@ pub mod v1 {
 #[cfg(test)]
 mod tests {
     use super::v1::{
-        fare_event, CoverageStatus, Decision, DecisionMoneyAmount, EventSource, EventType,
-        FareEvent, Finality, LedgerEntry, LedgerEntryType, SolverProfile, TapInData,
+        fare_event, solve_response, CompiledPolicyInput, CoverageStatus, Decision,
+        DecisionMoneyAmount, EngineError, EventSource, EventType, FareErrorCode, FareEvent,
+        Finality, LedgerEntry, LedgerEntryType, SolveRequest, SolveResponse, SolverProfile,
+        TapInData,
     };
 
     #[test]
@@ -58,5 +65,38 @@ mod tests {
 
         assert_eq!(decision.coverage_status(), CoverageStatus::Covered);
         assert_eq!(decision.ledger_delta[0].r#type(), LedgerEntryType::Debit);
+    }
+
+    #[test]
+    fn generated_engine_boundary_types_and_error_numbers_are_usable() {
+        let request = SolveRequest {
+            schema_version: "1".to_owned(),
+            request_id: "request_test_codegen".to_owned(),
+            abi_major: 1,
+            policy: Some(CompiledPolicyInput {
+                compiled_ir: vec![0x01],
+                authored_policy_digest: "sha256:test-authored".to_owned(),
+                compiled_ir_digest: "sha256:test-compiled".to_owned(),
+                policy_schema_version: "1.0".to_owned(),
+                tzdb_version: "2026a".to_owned(),
+            }),
+            evaluation_time: "2026-03-10T08:15:00Z".to_owned(),
+            profile: SolverProfile::RealTime.into(),
+            ..SolveRequest::default()
+        };
+        let response = SolveResponse {
+            schema_version: "1".to_owned(),
+            request_id: request.request_id.clone(),
+            outcome: Some(solve_response::Outcome::Error(EngineError {
+                code: FareErrorCode::OutOfProfile.into(),
+                message: "certified profile exceeded".to_owned(),
+                issues: Vec::new(),
+            })),
+        };
+
+        assert_eq!(request.profile(), SolverProfile::RealTime);
+        assert_eq!(response.request_id, "request_test_codegen");
+        assert_eq!(FareErrorCode::InvalidArgument as i32, 1);
+        assert_eq!(FareErrorCode::Internal as i32, 15);
     }
 }
