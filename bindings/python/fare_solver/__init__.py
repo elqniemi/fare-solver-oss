@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass
 from typing import Any, Final
 
-from ._fare_solver import engine_version
+from ._fare_solver import Money, engine_version
 
 _MIN_ERROR_CODE: Final = 1
 _MAX_ERROR_CODE: Final = 15
@@ -114,6 +114,7 @@ __all__ = [
     "EventError",
     "InternalError",
     "Issue",
+    "Money",
     "PolicyError",
     "UnsupportedFeatureError",
     "engine_version",

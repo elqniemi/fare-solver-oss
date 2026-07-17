@@ -166,6 +166,7 @@ name = "fare-solver-python"
 version = "0.1.0"
 dependencies = [
  "fare-solver-engine",
+ "money",
  "pyo3",
 ]
 
