@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0", "policy_id": "first-use-day-ticket", "currency": "EUR", "timezone": "Europe/Amsterdam", "tzdb_version": "2026a",
+  "price_schedules": [
+    { "id": "day-ticket-price", "base": { "kind": "flat", "price": { "amount_minor": 900, "currency": "EUR" } }, "dynamic_source": { "kind": "event_quote", "schedule_key": "day-ticket-offer", "required": true, "quote_validity_seconds": 900 }, "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] },
+    { "id": "promo-credit", "base": { "kind": "flat", "price": { "amount_minor": 0, "currency": "EUR" } }, "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] }
+  ],
+  "products": [{ "id": "FIRST_USE_DAY", "kind": "pass", "price_schedule_id": "day-ticket-price", "charging_basis": "journey", "priority": 5, "eligibility": { "operator_ids": ["gvb"] }, "validity_window_id": "first-use-24h" }],
+  "promotions": [{ "id": "welcome-credit", "imported_entitlement_id": "PROMO_WELCOME", "validity_window_id": "first-use-24h", "eligible_scope": { "product_ids": ["FIRST_USE_DAY"] }, "action": { "kind": "add_minor", "amount": { "amount_minor": -100, "currency": "EUR" } }, "precedence": 10 }],
+  "windows": [{ "id": "first-use-24h", "type": "first_use", "duration_seconds": 86400, "expiry_mode": "dormant", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 86400, "grace_seconds": 3600 }],
+  "caps": [],
+  "journey_rules": { "leg_reconstruction": { "mode": "tap_pairing", "timeout_seconds": 14400, "interlining": true }, "transfers": [], "out_of_station_interchanges": [], "incomplete_journey": { "action": "reject", "correction_reopens": true }, "pricing_basis": "linked_journey", "stopover": { "maximum_dwell_seconds": 1800, "on_exceed": "split_journey" } },
+  "embedded_tests": [{ "name": "activate-day-ticket", "evaluation_time": "2026-07-16T12:00:00+02:00", "events": [], "expected_total": { "amount_minor": 900, "currency": "EUR" } }]
+}

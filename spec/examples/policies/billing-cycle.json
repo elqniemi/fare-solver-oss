@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0", "policy_id": "billing-cycle-archetype", "currency": "EUR", "timezone": "Europe/Paris", "tzdb_version": "2026a",
+  "rider_categories": [{ "id": "employee", "funding_source": "institution", "settlement_party_id": "employer-1" }],
+  "service_catalog": { "operators": ["operator-a", "operator-b"], "networks": ["alliance"] },
+  "price_schedules": [{ "id": "alliance-fare", "base": { "kind": "flat", "price": { "amount_minor": 250, "currency": "EUR" } }, "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] }],
+  "products": [
+    { "id": "ALLIANCE_THROUGH", "kind": "through_fare", "price_schedule_id": "alliance-fare", "charging_basis": "journey", "priority": 5, "eligibility": { "network_ids": ["alliance"], "rider_category_ids": ["employee"] }, "through_operator_ids": ["operator-a", "operator-b"], "settlement_party_id": "employer-1" },
+    { "id": "FAMILY_BILL", "kind": "group", "price_schedule_id": "alliance-fare", "charging_basis": "journey", "priority": 10, "eligibility": { "network_ids": ["alliance"] }, "group_terms": { "minimum_slots": 2, "maximum_slots": 5, "pricing": "companions_free" } }
+  ],
+  "windows": [
+    { "id": "account-cycle", "type": "billing_cycle", "boundary_source": "cycle_events", "straddle_rule": "obligation_end", "finalization_lateness_seconds": 259200, "grace_seconds": 7200 },
+    { "id": "fiscal-month", "type": "set_date", "anchor_month_day": 31, "anchor_local_time": "00:00", "period": "month", "clamping_rule": "clamp_to_last_day", "straddle_rule": "obligation_end", "finalization_lateness_seconds": 259200, "grace_seconds": 7200 },
+    { "id": "rolling-month", "type": "rolling_calendar", "calendar_amount": 1, "calendar_unit": "month", "clamping_rule": "clamp_to_last_day", "max_eligible_events": 500, "straddle_rule": "obligation_start", "finalization_lateness_seconds": 259200, "grace_seconds": 0 }
+  ],
+  "caps": [{ "id": "family-cycle", "kind": "cap", "window_id": "account-cycle", "metric": "spend", "accrual_basis": { "charge_value": "notional", "include_penalties": false, "include_supplements": true }, "scope": { "kind": "group", "per_slot_subcaps": true }, "nested_accumulation": [], "threshold": { "kind": "fixed", "value": 10000, "currency": "EUR" }, "on_reach": { "kind": "clip" }, "eligibility": { "accrual_scope": { "network_ids": ["alliance"] }, "benefit_scope": { "network_ids": ["alliance"] } }, "reversal_mode": "revision_after_finalization", "precedence": 10, "stacking": { "suspends_cap_ids": [], "continues_accrual_after_reach": false } }],
+  "journey_rules": { "leg_reconstruction": { "mode": "mixed", "timeout_seconds": 21600, "interlining": true }, "transfers": [], "out_of_station_interchanges": [], "incomplete_journey": { "action": "reject", "correction_reopens": true }, "pricing_basis": "linked_journey", "stopover": { "maximum_dwell_seconds": 3600, "on_exceed": "split_journey" } },
+  "clearing_rules": [{ "id": "alliance-split", "operator_ids": ["operator-a", "operator-b"], "allocation": [{ "operator_id": "operator-a", "weight": 3 }, { "operator_id": "operator-b", "weight": 2 }], "remainder_recipient_operator_id": "operator-a", "precedence": 10 }],
+  "embedded_tests": [{ "name": "employee-through-fare", "evaluation_time": "2026-07-16T12:00:00+02:00", "events": [], "expected_total": { "amount_minor": 250, "currency": "EUR" } }]
+}

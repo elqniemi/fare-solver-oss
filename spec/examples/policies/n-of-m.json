@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0", "policy_id": "n-of-m-archetype", "currency": "USD", "timezone": "America/Chicago", "tzdb_version": "2026a",
+  "price_schedules": [{ "id": "ride-fare", "base": { "kind": "flat", "price": { "amount_minor": 250, "currency": "USD" } }, "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"] }],
+  "products": [{ "id": "RIDE", "kind": "single", "price_schedule_id": "ride-fare", "charging_basis": "boarding", "priority": 10, "eligibility": { "mode_ids": ["bus"] } }],
+  "windows": [
+    { "id": "eight-in-seven", "type": "n_of_m", "n": 8, "m": 7, "count_unit": "service_day", "max_eligible_events": 100, "straddle_rule": "obligation_start", "finalization_lateness_seconds": 86400, "grace_seconds": 0 },
+    { "id": "rolling-24h", "type": "rolling_fixed", "duration_seconds": 86400, "max_eligible_events": 100, "straddle_rule": "obligation_start", "finalization_lateness_seconds": 86400, "grace_seconds": 0 },
+    { "id": "calendar-year", "type": "calendar_period", "period": "year", "straddle_rule": "obligation_start", "finalization_lateness_seconds": 172800, "grace_seconds": 0 }
+  ],
+  "caps": [
+    { "id": "eight-rides", "kind": "cap", "window_id": "eight-in-seven", "metric": "journey_count", "accrual_basis": { "charge_value": "paid", "include_penalties": false, "include_supplements": false }, "scope": { "kind": "rider_slot" }, "nested_accumulation": [], "threshold": { "kind": "fixed", "value": 8 }, "on_reach": { "kind": "tier", "tiers": [{ "up_to_inclusive": 8, "percent_basis_points": 0 }, { "up_to_inclusive": 100, "percent_basis_points": 10000 }] }, "eligibility": { "accrual_scope": { "product_ids": ["RIDE"] }, "benefit_scope": { "product_ids": ["RIDE"] } }, "reversal_mode": "replay_until_finalized", "precedence": 10, "stacking": { "suspends_cap_ids": ["deductible"], "continues_accrual_after_reach": true } },
+    { "id": "deductible", "kind": "deductible", "window_id": "calendar-year", "metric": "spend", "accrual_basis": { "charge_value": "notional", "include_penalties": false, "include_supplements": false }, "scope": { "kind": "fare_account" }, "nested_accumulation": [], "threshold": { "kind": "fixed", "value": 1000, "currency": "USD" }, "on_reach": { "kind": "discount_percent", "percent_basis_points": 5000 }, "eligibility": { "accrual_scope": { "product_ids": ["RIDE"] }, "benefit_scope": { "product_ids": ["RIDE"] } }, "reversal_mode": "replay_until_finalized", "precedence": 20, "stacking": { "suspends_cap_ids": [], "continues_accrual_after_reach": true } }
+  ],
+  "journey_rules": { "leg_reconstruction": { "mode": "single_tap", "timeout_seconds": 7200, "interlining": false }, "transfers": [], "out_of_station_interchanges": [], "incomplete_journey": { "action": "reject", "correction_reopens": false }, "pricing_basis": "boarding", "stopover": { "maximum_dwell_seconds": 0, "on_exceed": "split_journey" } },
+  "embedded_tests": [{ "name": "first-ride", "evaluation_time": "2026-07-16T12:00:00-05:00", "events": [], "expected_total": { "amount_minor": 250, "currency": "USD" } }]
+}
