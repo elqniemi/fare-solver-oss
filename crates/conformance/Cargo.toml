@@ -1,0 +1,14 @@
+[package]
+name = "fare-solver-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+fare-solver-engine = { version = "0.1.0", path = "../engine" }
+
+[lints]
+workspace = true
+

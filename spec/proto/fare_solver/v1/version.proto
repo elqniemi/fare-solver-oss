@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package fare_solver.v1;
+
+// Identifies a versioned fare-solver contract implementation.
+message EngineVersion {
+  // Semantic version of the engine and public contracts.
+  string version = 1;
+}
+
