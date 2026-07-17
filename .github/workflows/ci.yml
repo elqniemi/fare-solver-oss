@@ -65,6 +65,9 @@ jobs:
       - run: python -m pip install -r spec/tests/requirements.txt
       - run: python scripts/validate-event-examples.py
       - run: python scripts/validate-decision-examples.py
+      - run: python scripts/verify-canonical-digests.py
+      - run: ./scripts/verify-canonical-digests-jq.sh
+      - run: python scripts/validate-conformance-vectors.py
       - run: buf lint
       - run: buf breaking --against spec/buf-breaking-baseline.binpb
 

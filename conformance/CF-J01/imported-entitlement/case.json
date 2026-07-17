@@ -1,0 +1,9 @@
+{
+  "format_version": "1",
+  "family": "CF-J01",
+  "case": "imported-entitlement",
+  "taxonomy_ids": ["J-01", "P-17"],
+  "description": "An explicit imported pass grants coverage without a passenger charge.",
+  "evaluation_at": "2026-03-10T10:00:00+01:00",
+  "expected_decision_digest": "sha256:cffffbdb4e7374450b00e2a74d12691db62ac803b5cb125d60d36b7d780f0f08"
+}

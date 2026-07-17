@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0",
+  "policy_id": "cf-j01-imported-entitlement",
+  "currency": "EUR",
+  "timezone": "Europe/Amsterdam",
+  "tzdb_version": "2026a",
+  "price_schedules": [
+    {
+      "id": "month-pass-price",
+      "base": { "kind": "flat", "price": { "amount_minor": 5000, "currency": "EUR" } },
+      "composition_precedence": ["base", "service", "dynamic", "rider_media_group", "promotion"]
+    }
+  ],
+  "products": [
+    {
+      "id": "MONTH_PASS",
+      "kind": "pass",
+      "price_schedule_id": "month-pass-price",
+      "charging_basis": "journey",
+      "priority": 10,
+      "eligibility": { "network_ids": ["network_test"] },
+      "validity_window_id": "calendar-month"
+    }
+  ],
+  "windows": [
+    {
+      "id": "calendar-month",
+      "type": "calendar_month",
+      "straddle_rule": "obligation_start",
+      "finalization_lateness_seconds": 86400,
+      "grace_seconds": 0
+    }
+  ],
+  "caps": [],
+  "journey_rules": {
+    "leg_reconstruction": { "mode": "mixed", "timeout_seconds": 14400, "interlining": true },
+    "transfers": [],
+    "out_of_station_interchanges": [],
+    "incomplete_journey": { "action": "reject", "correction_reopens": true },
+    "pricing_basis": "linked_journey",
+    "stopover": { "maximum_dwell_seconds": 1800, "on_exceed": "split_journey" }
+  },
+  "embedded_tests": [
+    {
+      "name": "import-pass",
+      "evaluation_time": "2026-03-10T10:00:00+01:00",
+      "events": [],
+      "expected_total": { "amount_minor": 0, "currency": "EUR" }
+    }
+  ]
+}

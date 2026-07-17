@@ -1,0 +1,55 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_j01_imported_entitlement",
+  "account_version": 1,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {
+      "entry_id": "entry_cf_j01_grant",
+      "type": "entitlement_grant",
+      "effective_at": "2026-03-10T07:00:00+01:00",
+      "rule_ids": ["rule_import_entitlement"],
+      "event_ids": ["evt_cf_j01_entitlement"],
+      "product_ref": "MONTH_PASS",
+      "details": {
+        "entitlement_ref": "entitlement_cf_j01_month",
+        "valid_from": "2026-03-01T00:00:00+01:00",
+        "valid_until": "2026-04-01T00:00:00+02:00"
+      }
+    }
+  ],
+  "period_totals": [],
+  "settlement_instruction": { "action": "none", "amount": { "minor_units": 0, "currency": "EUR" } },
+  "entitlements": [
+    {
+      "entitlement_ref": "entitlement_cf_j01_month",
+      "product_ref": "MONTH_PASS",
+      "valid_from": "2026-03-01T00:00:00+01:00",
+      "valid_until": "2026-04-01T00:00:00+02:00"
+    }
+  ],
+  "plan": [],
+  "explanation": {
+    "root_node_id": "node_cf_j01_root",
+    "nodes": [
+      {
+        "node_id": "node_cf_j01_root",
+        "code": "IMPORTED_ENTITLEMENT_GRANTED",
+        "child_node_ids": [],
+        "rule_ids": ["rule_import_entitlement"],
+        "event_ids": ["evt_cf_j01_entitlement"],
+        "ledger_entry_ids": ["entry_cf_j01_grant"]
+      }
+    ]
+  },
+  "authored_policy_digest": "sha256:759afba0b2a664d32c37529bfa171b83a7528a2f4cc6fe1ff7399021c46f8a62",
+  "compiled_ir_digest": "sha256:c69467088535e9598c5a640758e665c83c90dedb287429dfad43120e83700f9a",
+  "policy_schema_version": "1.0",
+  "tzdb_version": "2026a",
+  "solver_version": "0.1.0",
+  "solver_profile": "real-time",
+  "engine_artifact": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests": [],
+  "snapshot": "AA=="
+}
