@@ -1,0 +1,753 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fare-solver.org/spec/v1/policy.schema.json",
+  "title": "Fare Solver authored policy package v1",
+  "description": "Authored policy contract covering P-01..P-21, W-01..W-12, C-01..C-10, and J-02..J-07.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "policy_id",
+    "currency",
+    "timezone",
+    "tzdb_version",
+    "price_schedules",
+    "products",
+    "windows",
+    "caps",
+    "journey_rules",
+    "embedded_tests"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "policy_id": { "$ref": "#/$defs/identifier" },
+    "currency": { "$ref": "#/$defs/currency" },
+    "timezone": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "tzdb_version": { "type": "string", "pattern": "^[0-9]{4}[a-z]$" },
+    "rider_categories": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/riderCategory" },
+      "uniqueItems": true
+    },
+    "service_catalog": { "$ref": "#/$defs/serviceCatalog" },
+    "holiday_calendars": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/holidayCalendar" },
+      "uniqueItems": true
+    },
+    "price_schedules": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/priceSchedule" }
+    },
+    "products": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/product" }
+    },
+    "promotions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/promotion" }
+    },
+    "windows": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/window" }
+    },
+    "caps": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/cap" }
+    },
+    "journey_rules": { "$ref": "#/$defs/journeyRules" },
+    "clearing_rules": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/clearingRule" }
+    },
+    "embedded_tests": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/embeddedTest" }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "money": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount_minor", "currency"],
+      "properties": {
+        "amount_minor": { "type": "integer", "minimum": 0 },
+        "currency": { "$ref": "#/$defs/currency" }
+      }
+    },
+    "signedMoney": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount_minor", "currency"],
+      "properties": {
+        "amount_minor": { "type": "integer" },
+        "currency": { "$ref": "#/$defs/currency" }
+      }
+    },
+    "matcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "product_ids": { "$ref": "#/$defs/identifierList" },
+        "operator_ids": { "$ref": "#/$defs/identifierList" },
+        "network_ids": { "$ref": "#/$defs/identifierList" },
+        "mode_ids": { "$ref": "#/$defs/identifierList" },
+        "route_ids": { "$ref": "#/$defs/identifierList" },
+        "service_classes": { "$ref": "#/$defs/identifierList" },
+        "zone_ids": { "$ref": "#/$defs/identifierList" },
+        "rider_category_ids": { "$ref": "#/$defs/identifierList" },
+        "media_ids": { "$ref": "#/$defs/identifierList" },
+        "directions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["inbound", "outbound", "clockwise", "counterclockwise"] }
+        }
+      }
+    },
+    "identifierList": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/identifier" }
+    },
+    "riderCategory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "funding_source"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "funding_source": { "enum": ["passenger", "operator", "institution", "public_authority"] },
+        "settlement_party_id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "serviceCatalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "operators": { "$ref": "#/$defs/identifierList" },
+        "networks": { "$ref": "#/$defs/identifierList" },
+        "modes": { "$ref": "#/$defs/identifierList" },
+        "routes": { "$ref": "#/$defs/identifierList" },
+        "service_classes": { "$ref": "#/$defs/identifierList" },
+        "zones": { "$ref": "#/$defs/identifierList" },
+        "stops": { "$ref": "#/$defs/identifierList" },
+        "media": { "$ref": "#/$defs/identifierList" },
+        "stop_sequences": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "stop_ids"],
+            "properties": {
+              "id": { "$ref": "#/$defs/identifier" },
+              "stop_ids": { "$ref": "#/$defs/identifierList" }
+            }
+          }
+        }
+      }
+    },
+    "holidayCalendar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "dates"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "dates": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "format": "date" }
+        }
+      }
+    },
+    "priceAdjustment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["set_price", "add_minor", "multiply_ratio"] },
+        "price": { "$ref": "#/$defs/money" },
+        "amount": { "$ref": "#/$defs/signedMoney" },
+        "numerator": { "type": "integer", "minimum": 0 },
+        "denominator": { "type": "integer", "minimum": 1 },
+        "rounding": { "enum": ["down", "up", "nearest_ties_even", "nearest_ties_away"] }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "set_price" } } }, "then": { "required": ["price"] } },
+        { "if": { "properties": { "kind": { "const": "add_minor" } } }, "then": { "required": ["amount"] } },
+        { "if": { "properties": { "kind": { "const": "multiply_ratio" } } }, "then": { "required": ["numerator", "denominator", "rounding"] } }
+      ]
+    },
+    "distancePricing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["bands", "per_unit"] },
+        "bands": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/integerBandPrice" }
+        },
+        "unit_distance_meters": { "type": "integer", "minimum": 1 },
+        "rate_minor_per_unit": { "type": "integer", "minimum": 0 },
+        "currency": { "$ref": "#/$defs/currency" },
+        "rounding": { "enum": ["down", "up", "nearest_ties_even", "nearest_ties_away"] }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "bands" } } }, "then": { "required": ["bands"] } },
+        { "if": { "properties": { "kind": { "const": "per_unit" } } }, "then": { "required": ["unit_distance_meters", "rate_minor_per_unit", "currency", "rounding"] } }
+      ]
+    },
+    "integerBandPrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["up_to_inclusive", "price"],
+      "properties": {
+        "up_to_inclusive": { "type": "integer", "minimum": 0 },
+        "price": { "$ref": "#/$defs/money" }
+      }
+    },
+    "basePrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["flat", "zone", "od_matrix", "distance", "stop_count"] },
+        "price": { "$ref": "#/$defs/money" },
+        "zone_selection": { "enum": ["zones_touched", "zone_count", "zone_span", "highest_zone"] },
+        "zone_prices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["zone_ids", "price"],
+            "properties": {
+              "zone_ids": { "$ref": "#/$defs/identifierList" },
+              "price": { "$ref": "#/$defs/money" }
+            }
+          }
+        },
+        "od_entries": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["origin_stop_id", "destination_stop_id", "price"],
+            "properties": {
+              "origin_stop_id": { "$ref": "#/$defs/identifier" },
+              "destination_stop_id": { "$ref": "#/$defs/identifier" },
+              "price": { "$ref": "#/$defs/money" }
+            }
+          }
+        },
+        "station_groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "stop_ids"],
+            "properties": {
+              "id": { "$ref": "#/$defs/identifier" },
+              "stop_ids": { "$ref": "#/$defs/identifierList" }
+            }
+          }
+        },
+        "distance_source": { "enum": ["event_supplied", "network_table", "straight_line"] },
+        "distance_pricing": { "$ref": "#/$defs/distancePricing" },
+        "stop_count_bands": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/integerBandPrice" }
+        },
+        "stop_sequence_id": { "$ref": "#/$defs/identifier" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "flat" } } }, "then": { "required": ["price"] } },
+        { "if": { "properties": { "kind": { "const": "zone" } } }, "then": { "required": ["zone_selection", "zone_prices"] } },
+        { "if": { "properties": { "kind": { "const": "od_matrix" } } }, "then": { "required": ["od_entries"] } },
+        { "if": { "properties": { "kind": { "const": "distance" } } }, "then": { "required": ["distance_source", "distance_pricing"] } },
+        { "if": { "properties": { "kind": { "const": "stop_count" } } }, "then": { "required": ["stop_count_bands", "stop_sequence_id"] } }
+      ]
+    },
+    "timeBand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["days", "start_local_time", "end_local_time", "holiday_treatment", "straddle_rule", "adjustment"],
+      "properties": {
+        "days": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] }
+        },
+        "start_local_time": { "$ref": "#/$defs/localTime" },
+        "end_local_time": { "$ref": "#/$defs/localTime" },
+        "holiday_calendar_id": { "$ref": "#/$defs/identifier" },
+        "holiday_treatment": { "enum": ["include", "exclude", "only"] },
+        "straddle_rule": { "$ref": "#/$defs/straddleRule" },
+        "adjustment": { "$ref": "#/$defs/priceAdjustment" }
+      }
+    },
+    "serviceModifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "precedence", "adjustment"],
+      "properties": {
+        "kind": { "enum": ["mode", "route_service", "time_band", "direction"] },
+        "precedence": { "type": "integer", "minimum": 0 },
+        "mode_ids": { "$ref": "#/$defs/identifierList" },
+        "route_ids": { "$ref": "#/$defs/identifierList" },
+        "service_classes": { "$ref": "#/$defs/identifierList" },
+        "time_bands": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/timeBand" } },
+        "directions": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["inbound", "outbound", "clockwise", "counterclockwise"] } },
+        "adjustment": { "$ref": "#/$defs/priceAdjustment" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "mode" } } }, "then": { "required": ["mode_ids"] } },
+        { "if": { "properties": { "kind": { "const": "route_service" } } }, "then": { "anyOf": [{ "required": ["route_ids"] }, { "required": ["service_classes"] }] } },
+        { "if": { "properties": { "kind": { "const": "time_band" } } }, "then": { "required": ["time_bands"] } },
+        { "if": { "properties": { "kind": { "const": "direction" } } }, "then": { "required": ["directions"] } }
+      ]
+    },
+    "dynamicSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "schedule_key", "required"],
+      "properties": {
+        "kind": { "enum": ["price_epoch", "event_quote"] },
+        "schedule_key": { "$ref": "#/$defs/identifier" },
+        "required": { "type": "boolean" },
+        "quote_validity_seconds": { "type": "integer", "minimum": 1 }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "event_quote" } } }, "then": { "required": ["quote_validity_seconds"] } }
+      ]
+    },
+    "categoryPricing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stacking", "overrides"],
+      "properties": {
+        "stacking": { "enum": ["best_of", "additive", "forbidden"] },
+        "overrides": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rider_category_id", "adjustment"],
+            "properties": {
+              "rider_category_id": { "$ref": "#/$defs/identifier" },
+              "adjustment": { "$ref": "#/$defs/priceAdjustment" }
+            }
+          }
+        }
+      }
+    },
+    "mediaPricing": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["media_ids", "adjustment"],
+        "properties": {
+          "media_ids": { "$ref": "#/$defs/identifierList" },
+          "adjustment": { "$ref": "#/$defs/priceAdjustment" }
+        }
+      }
+    },
+    "priceSchedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "base", "composition_precedence"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "base": { "$ref": "#/$defs/basePrice" },
+        "service_modifiers": { "type": "array", "items": { "$ref": "#/$defs/serviceModifier" } },
+        "dynamic_source": { "$ref": "#/$defs/dynamicSource" },
+        "category_pricing": { "$ref": "#/$defs/categoryPricing" },
+        "media_pricing": { "$ref": "#/$defs/mediaPricing" },
+        "composition_precedence": {
+          "type": "array",
+          "const": ["base", "service", "dynamic", "rider_media_group", "promotion"]
+        }
+      }
+    },
+    "groupTerms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minimum_slots", "maximum_slots", "pricing"],
+      "properties": {
+        "minimum_slots": { "type": "integer", "minimum": 1 },
+        "maximum_slots": { "type": "integer", "minimum": 1 },
+        "pricing": { "enum": ["per_slot", "fixed_group", "companions_free"] }
+      }
+    },
+    "balanceTerms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "initial_units", "units_per_use"],
+      "properties": {
+        "kind": { "enum": ["ride_bundle", "stored_value"] },
+        "initial_units": { "type": "integer", "minimum": 1 },
+        "units_per_use": { "type": "integer", "minimum": 1 },
+        "stored_value_price_schedule_id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "penaltyTerms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "price_schedule_id"],
+      "properties": {
+        "reason": { "enum": ["inspection", "incomplete_journey", "maximum_fare"] },
+        "price_schedule_id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "price_schedule_id", "charging_basis", "priority", "eligibility"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "kind": { "enum": ["single", "supplement", "pass", "bundle", "stored_value", "group", "penalty", "through_fare"] },
+        "price_schedule_id": { "$ref": "#/$defs/identifier" },
+        "charging_basis": { "enum": ["boarding", "journey", "direction"] },
+        "priority": { "type": "integer", "minimum": 0 },
+        "eligibility": { "$ref": "#/$defs/matcher" },
+        "validity_window_id": { "$ref": "#/$defs/identifier" },
+        "group_terms": { "$ref": "#/$defs/groupTerms" },
+        "balance_terms": { "$ref": "#/$defs/balanceTerms" },
+        "penalty_terms": { "$ref": "#/$defs/penaltyTerms" },
+        "supplement_product_ids": { "$ref": "#/$defs/identifierList" },
+        "through_operator_ids": { "$ref": "#/$defs/identifierList" },
+        "settlement_party_id": { "$ref": "#/$defs/identifier" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "pass" } } }, "then": { "required": ["validity_window_id"] } },
+        { "if": { "properties": { "kind": { "const": "group" } } }, "then": { "required": ["group_terms"] } },
+        { "if": { "properties": { "kind": { "enum": ["bundle", "stored_value"] } } }, "then": { "required": ["balance_terms"] } },
+        { "if": { "properties": { "kind": { "const": "penalty" } } }, "then": { "required": ["penalty_terms"] } },
+        { "if": { "properties": { "kind": { "const": "through_fare" } } }, "then": { "required": ["through_operator_ids"] } }
+      ]
+    },
+    "promotion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "imported_entitlement_id", "validity_window_id", "eligible_scope", "action", "precedence"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "imported_entitlement_id": { "$ref": "#/$defs/identifier" },
+        "validity_window_id": { "$ref": "#/$defs/identifier" },
+        "eligible_scope": { "$ref": "#/$defs/matcher" },
+        "action": { "$ref": "#/$defs/priceAdjustment" },
+        "precedence": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "localTime": {
+      "type": "string",
+      "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$"
+    },
+    "straddleRule": { "enum": ["obligation_start", "obligation_end", "split"] },
+    "clampingRule": { "enum": ["clamp_to_last_day", "overflow_to_next"] },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "straddle_rule", "finalization_lateness_seconds", "grace_seconds"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "type": { "enum": ["service_day", "calendar_week", "calendar_month", "calendar_period", "rolling_fixed", "first_use", "set_date", "billing_cycle", "n_of_m", "nested", "rolling_calendar"] },
+        "straddle_rule": { "$ref": "#/$defs/straddleRule" },
+        "finalization_lateness_seconds": { "type": "integer", "minimum": 0 },
+        "grace_seconds": { "type": "integer", "minimum": 0 },
+        "start_local_time": { "$ref": "#/$defs/localTime" },
+        "week_start": { "enum": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] },
+        "period": { "enum": ["quarter", "year", "month"] },
+        "duration_seconds": { "type": "integer", "minimum": 1 },
+        "max_eligible_events": { "type": "integer", "minimum": 1 },
+        "expiry_mode": { "enum": ["restart_on_next_use", "tile_from_anchor", "dormant"] },
+        "anchor_month_day": { "type": "integer", "minimum": 1, "maximum": 31 },
+        "anchor_local_time": { "$ref": "#/$defs/localTime" },
+        "clamping_rule": { "$ref": "#/$defs/clampingRule" },
+        "boundary_source": { "enum": ["cycle_events", "account_context"] },
+        "n": { "type": "integer", "minimum": 1 },
+        "m": { "type": "integer", "minimum": 1 },
+        "count_unit": { "enum": ["service_day", "calendar_week"] },
+        "parent_window_id": { "$ref": "#/$defs/identifier" },
+        "calendar_amount": { "type": "integer", "minimum": 1 },
+        "calendar_unit": { "enum": ["month", "quarter", "year"] }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "service_day" } } }, "then": { "required": ["start_local_time"] } },
+        { "if": { "properties": { "type": { "const": "calendar_week" } } }, "then": { "required": ["week_start"] } },
+        { "if": { "properties": { "type": { "const": "calendar_period" } } }, "then": { "required": ["period"] } },
+        { "if": { "properties": { "type": { "const": "rolling_fixed" } } }, "then": { "required": ["duration_seconds", "max_eligible_events"] } },
+        { "if": { "properties": { "type": { "const": "first_use" } } }, "then": { "required": ["duration_seconds", "expiry_mode"] } },
+        { "if": { "properties": { "type": { "const": "set_date" } } }, "then": { "required": ["anchor_month_day", "anchor_local_time", "period", "clamping_rule"] } },
+        { "if": { "properties": { "type": { "const": "billing_cycle" } } }, "then": { "required": ["boundary_source"] } },
+        { "if": { "properties": { "type": { "const": "n_of_m" } } }, "then": { "required": ["n", "m", "count_unit", "max_eligible_events"] } },
+        { "if": { "properties": { "type": { "const": "nested" } } }, "then": { "required": ["parent_window_id"] } },
+        { "if": { "properties": { "type": { "const": "rolling_calendar" } } }, "then": { "required": ["calendar_amount", "calendar_unit", "clamping_rule", "max_eligible_events"] } }
+      ]
+    },
+    "capThreshold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["fixed", "levels"] },
+        "value": { "type": "integer", "minimum": 0 },
+        "currency": { "$ref": "#/$defs/currency" },
+        "levels": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["selector", "value"],
+            "properties": {
+              "selector": { "$ref": "#/$defs/matcher" },
+              "value": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "fixed" } } }, "then": { "required": ["value"] } },
+        { "if": { "properties": { "kind": { "const": "levels" } } }, "then": { "required": ["levels"] } }
+      ]
+    },
+    "onReach": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["clip", "grant_product", "discount_percent", "tier", "block"] },
+        "product_id": { "$ref": "#/$defs/identifier" },
+        "percent_basis_points": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "tiers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["up_to_inclusive", "percent_basis_points"],
+            "properties": {
+              "up_to_inclusive": { "type": "integer", "minimum": 1 },
+              "percent_basis_points": { "type": "integer", "minimum": 0, "maximum": 10000 }
+            }
+          }
+        },
+        "block_reason_code": { "$ref": "#/$defs/identifier" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "grant_product" } } }, "then": { "required": ["product_id"] } },
+        { "if": { "properties": { "kind": { "const": "discount_percent" } } }, "then": { "required": ["percent_basis_points"] } },
+        { "if": { "properties": { "kind": { "const": "tier" } } }, "then": { "required": ["tiers"] } },
+        { "if": { "properties": { "kind": { "const": "block" } } }, "then": { "required": ["block_reason_code"] } }
+      ]
+    },
+    "capScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["fare_account", "rider_slot", "credential", "group"] },
+        "per_slot_subcaps": { "type": "boolean" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "group" } } }, "then": { "required": ["per_slot_subcaps"] } }
+      ]
+    },
+    "cap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "window_id", "metric", "accrual_basis", "scope", "nested_accumulation", "threshold", "on_reach", "eligibility", "reversal_mode", "precedence", "stacking"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "kind": { "enum": ["cap", "deductible"] },
+        "window_id": { "$ref": "#/$defs/identifier" },
+        "metric": { "enum": ["spend", "journey_count", "boarding_count", "distance", "duration"] },
+        "accrual_basis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["charge_value", "include_penalties", "include_supplements"],
+          "properties": {
+            "charge_value": { "enum": ["paid", "notional"] },
+            "include_penalties": { "type": "boolean" },
+            "include_supplements": { "type": "boolean" }
+          }
+        },
+        "scope": { "$ref": "#/$defs/capScope" },
+        "nested_accumulation": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["inner_cap_id", "basis"],
+            "properties": {
+              "inner_cap_id": { "$ref": "#/$defs/identifier" },
+              "basis": { "enum": ["paid", "notional"] }
+            }
+          }
+        },
+        "threshold": { "$ref": "#/$defs/capThreshold" },
+        "on_reach": { "$ref": "#/$defs/onReach" },
+        "eligibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accrual_scope", "benefit_scope"],
+          "properties": {
+            "accrual_scope": { "$ref": "#/$defs/matcher" },
+            "benefit_scope": { "$ref": "#/$defs/matcher" }
+          }
+        },
+        "reversal_mode": { "enum": ["replay_until_finalized", "revision_after_finalization"] },
+        "precedence": { "type": "integer", "minimum": 0 },
+        "stacking": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["suspends_cap_ids", "continues_accrual_after_reach"],
+          "properties": {
+            "suspends_cap_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/identifier" } },
+            "continues_accrual_after_reach": { "type": "boolean" }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "metric": { "const": "spend" } } },
+          "then": { "properties": { "threshold": { "required": ["currency"] } } }
+        }
+      ]
+    },
+    "journeyRules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["leg_reconstruction", "transfers", "out_of_station_interchanges", "incomplete_journey", "pricing_basis", "stopover"],
+      "properties": {
+        "leg_reconstruction": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "timeout_seconds", "interlining"],
+          "properties": {
+            "mode": { "enum": ["tap_pairing", "single_tap", "mixed"] },
+            "timeout_seconds": { "type": "integer", "minimum": 1 },
+            "interlining": { "type": "boolean" }
+          }
+        },
+        "transfers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "duration_seconds", "anchor", "maximum_transfers", "discount", "allow_return_trip", "route_change_required"],
+            "properties": {
+              "id": { "$ref": "#/$defs/identifier" },
+              "duration_seconds": { "type": "integer", "minimum": 1 },
+              "anchor": { "enum": ["first_validation", "last_boarding"] },
+              "maximum_transfers": { "type": "integer", "minimum": 0 },
+              "discount": { "$ref": "#/$defs/priceAdjustment" },
+              "allow_return_trip": { "type": "boolean" },
+              "route_change_required": { "type": "boolean" }
+            }
+          }
+        },
+        "out_of_station_interchanges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["exit_stop_id", "entry_stop_id", "maximum_seconds"],
+            "properties": {
+              "exit_stop_id": { "$ref": "#/$defs/identifier" },
+              "entry_stop_id": { "$ref": "#/$defs/identifier" },
+              "maximum_seconds": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
+        "incomplete_journey": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "correction_reopens"],
+          "properties": {
+            "action": { "enum": ["maximum_fare", "default_od", "reject"] },
+            "price_schedule_id": { "$ref": "#/$defs/identifier" },
+            "default_destination_stop_id": { "$ref": "#/$defs/identifier" },
+            "correction_reopens": { "type": "boolean" }
+          },
+          "allOf": [
+            { "if": { "properties": { "action": { "enum": ["maximum_fare", "default_od"] } } }, "then": { "required": ["price_schedule_id"] } },
+            { "if": { "properties": { "action": { "const": "default_od" } } }, "then": { "required": ["default_destination_stop_id"] } }
+          ]
+        },
+        "pricing_basis": { "enum": ["boarding", "linked_journey", "direction"] },
+        "stopover": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maximum_dwell_seconds", "on_exceed"],
+          "properties": {
+            "maximum_dwell_seconds": { "type": "integer", "minimum": 0 },
+            "on_exceed": { "const": "split_journey" }
+          }
+        }
+      }
+    },
+    "clearingRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "operator_ids", "allocation", "remainder_recipient_operator_id", "precedence"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "operator_ids": { "$ref": "#/$defs/identifierList" },
+        "allocation": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["operator_id", "weight"],
+            "properties": {
+              "operator_id": { "$ref": "#/$defs/identifier" },
+              "weight": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
+        "remainder_recipient_operator_id": { "$ref": "#/$defs/identifier" },
+        "precedence": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "embeddedTest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "evaluation_time", "events", "expected_total"],
+      "properties": {
+        "name": { "$ref": "#/$defs/identifier" },
+        "evaluation_time": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+        },
+        "events": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "expected_total": { "$ref": "#/$defs/money" }
+      }
+    }
+  }
+}
