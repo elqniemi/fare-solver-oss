@@ -26,6 +26,7 @@ jobs:
       - run: ./scripts/check-kernel-deps.sh
       - run: ./scripts/test-kernel-deps.sh
       - run: ./scripts/check-money-floats.sh
+      - run: ./scripts/check-crate-contracts.sh
       - uses: taiki-e/install-action@cargo-deny
       - run: cargo deny check
 
