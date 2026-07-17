@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-EDGE-TIEBREAK",
+  "case": "adversarial-product-priority",
+  "taxonomy_ids": [
+    "P-01"
+  ],
+  "description": "Equal-cost products resolve by the declared ascending product priority.",
+  "evaluation_at": "2026-03-10T08:00:00Z",
+  "expected_decision_digest": "sha256:bb0ffcc8c969e4bad1c9ae5e0feb7392e725f4d2da46d7e21c675c90d486b5f8"
+}

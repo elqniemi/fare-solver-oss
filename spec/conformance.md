@@ -33,6 +33,7 @@ Symlinks and paths that escape the corpus root are rejected.
   "case": "flat-single",
   "taxonomy_ids": ["P-01"],
   "description": "One validation buys one flat fare.",
+  "submission_order": ["evt_cf_p01_validate"],
   "evaluation_at": "2026-03-10T10:00:00Z",
   "expected_decision_digest": "sha256:..."
 }
@@ -40,6 +41,10 @@ Symlinks and paths that escape the corpus root are rejected.
 
 `taxonomy_ids` is nonempty, duplicate-free, and sorted by ASCII bytes. `evaluation_at` carries an
 explicit UTC offset. The family and case fields must equal their directory names.
+`submission_order` is optional. When absent, the events in `events.json` are submitted once in
+their canonical order. When present, it lists event IDs in ingestion order and may repeat an ID to
+represent a byte-identical idempotent submission. Every ID in `events.json` appears at least once,
+and no other ID is allowed.
 
 ## Inputs and expected bytes
 
@@ -47,6 +52,11 @@ explicit UTC offset. The family and case fields must equal their directory names
 `fare-event.schema.json`, belongs to one account, and is stored in canonical event order from
 `events.md`. Evaluation time and the exact `compiled-ir.bin` bytes complete the pure engine input;
 future boundary fields are added through a new vector format version.
+
+A runner resolves each `submission_order` ID to the exact canonical event object in `events.json`
+and submits those bytes in the declared order. Validation, idempotent deduplication, and canonical
+ordering produce the accepted `events.json` set before fare evaluation. This keeps accepted facts
+unique while making duplicate and late-arrival replay behavior explicit and reproducible.
 
 `expected-decision.json` validates against `decision.schema.json` and satisfies the semantic ledger
 and explanation rules in `ledger.md`. Its expected bytes are the Fare Solver JCS bytes defined by
@@ -77,6 +87,7 @@ A loader processes family and case directories in ascending byte order and rejec
 - missing, extra, unreadable, or malformed files;
 - absent or empty family derivations;
 - directory/manifest identity mismatches or duplicate taxonomy IDs;
+- a submission order that omits an accepted event or names an unknown event;
 - schema-invalid policies, events, or Decisions;
 - event account mismatches or noncanonical event order;
 - a Decision policy/IR digest that does not match the case inputs;
@@ -88,4 +99,3 @@ field, invokes the engine to repair expected output, or accepts a partial corpus
 
 The initial parse-only Rust loader lives in `crates/conformance`; the independent specification
 validator also enforces schemas, digests, and cross-file invariants in CI.
-

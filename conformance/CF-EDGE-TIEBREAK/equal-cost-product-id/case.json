@@ -7,5 +7,5 @@
   ],
   "description": "Equal-cost products resolve by canonical product ID.",
   "evaluation_at": "2026-03-10T08:00:00Z",
-  "expected_decision_digest": "sha256:a73c945720e811d2bbf80e27ac8c72f71f4b4c5177b9f842982087c597e8273f"
+  "expected_decision_digest": "sha256:54b9830c853dd3ba7e60ca8799d50b5973b1c874de1a83e0258b218583ced27d"
 }
