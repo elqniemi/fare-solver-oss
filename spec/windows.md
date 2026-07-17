@@ -20,8 +20,9 @@ certificate violations are typed failures.
 - **W-05 rolling fixed:** for positive duration `D`, membership at `t` is `(t-D, t]`.
 - **W-06 first use:** a positive fixed duration is anchored by an eligible use. After expiry,
   `restart_on_next_use` opens on the next eligible use; `tile_from_anchor` selects the unique
-  back-to-back tile derived from the original anchor; `dormant` remains closed until an explicit
-  activation supplies a new first-use anchor.
+  back-to-back tile derived from the original anchor; after expiry, `dormant` remains closed until
+  an explicit activation supplies a new first-use anchor. The initial eligible use opens every
+  mode.
 - **W-07 set date:** an explicit local epoch recurs by a positive calendar-month period. Each
   recurrence is calculated from the epoch using the declared `clamp_to_last_day` or
   `overflow_to_next` rule; recurrences are not chained from an already-clamped date.

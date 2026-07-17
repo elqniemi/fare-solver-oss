@@ -1,3 +1,5 @@
 governing=inside_grace
 split_at=2026-07-02T00:00:00Z
 finalization_deadline=2026-07-03T00:00:00Z
+obligation_end_at_start=inside
+obligation_end_at_end=outside

@@ -11,7 +11,7 @@ use windows::{
     finalization_deadline, first_use, n_of_m_service_days, nested, rolling_calendar, rolling_fixed,
     service_day, set_date, CalendarContext, CalendarPeriod, CalendarUnit, FirstUseAction,
     FirstUseExpiry, FirstUseState, ObligationDisposition, OccupancyCertificate, StraddleRule,
-    Weekday, Window, WindowExtensions,
+    Weekday, Window, WindowError, WindowExtensions,
 };
 
 fn ok<T, E: Debug>(result: Result<T, E>) -> T {
@@ -186,6 +186,21 @@ fn golden_w06_first_use_expiry_modes() {
     ));
     assert_eq!(dormant.window, None);
     assert_eq!(value(fixture, "dormant_observe"), "none");
+    let dormant_initial = ok(first_use(
+        FirstUseState::default(),
+        at,
+        86_400,
+        FirstUseExpiry::Dormant,
+        FirstUseAction::EligibleUse,
+    ));
+    let Some(initial_window) = dormant_initial.window else {
+        panic!("initial eligible use must open dormant mode");
+    };
+    let Some((start, end)) = value(fixture, "dormant_initial_eligible").split_once('/') else {
+        panic!("invalid initial dormant fixture bounds");
+    };
+    assert_eq!(initial_window.start(), instant(start));
+    assert_eq!(initial_window.end(), instant(end));
 }
 
 #[test]
@@ -317,10 +332,23 @@ fn golden_w12_grace_lateness_and_split() {
         ok(finalization_deadline(base, start)),
         expected_instant(fixture, "finalization_deadline")
     );
+    let end_rule = WindowExtensions::new(0, 0, StraddleRule::ObligationEnd);
+    let end_at_start = ok(Window::new(instant("2026-06-30T23:30:00Z"), base.start()));
+    assert_eq!(
+        ok(classify_obligation(base, end_at_start, end_rule)),
+        ObligationDisposition::Inside
+    );
+    assert_eq!(value(fixture, "obligation_end_at_start"), "inside");
+    let end_at_end = ok(Window::new(instant("2026-07-01T23:30:00Z"), base.end()));
+    assert_eq!(
+        ok(classify_obligation(base, end_at_end, end_rule)),
+        ObligationDisposition::Outside
+    );
+    assert_eq!(value(fixture, "obligation_end_at_end"), "outside");
 }
 
 #[test]
-fn conformance_edge_dst() {
+fn conformance_edge_dst_service_days() {
     let fixture = include_str!("golden/CF-EDGE-DST.txt");
     let context = context("Europe/Helsinki");
     for (prefix, at) in [
@@ -341,6 +369,130 @@ fn conformance_edge_dst() {
             value(fixture, &format!("{prefix}_seconds"))
         );
     }
+}
+
+#[test]
+fn conformance_edge_dst_anchored_windows() {
+    let fixture = include_str!("golden/CF-EDGE-DST.txt");
+    let context = context("Europe/Helsinki");
+    let transition_time = ok(LocalTime::new(3, 30, 0));
+    let epoch = LocalDateTime::new(ok(LocalDate::new(2026, 1, 29)), transition_time);
+    let recurring = ok(set_date(
+        &context,
+        instant("2026-04-01T00:00:00Z"),
+        epoch,
+        1,
+        MonthClamp::ClampToLastDay,
+    ));
+    assert_eq!(
+        recurring.start(),
+        expected_instant(fixture, "w07_nonexistent_start")
+    );
+    let reject_context = ok(CalendarContext::new(
+        ok(TimeZoneDatabase::load("2026a")),
+        "Europe/Helsinki",
+        LocalTimeResolution::REJECT,
+    ));
+    assert_eq!(
+        set_date(
+            &reject_context,
+            instant("2026-04-01T00:00:00Z"),
+            epoch,
+            1,
+            MonthClamp::ClampToLastDay,
+        ),
+        Err(WindowError::Time(timebase::TimeError::NonexistentLocalTime))
+    );
+
+    let count = ok(n_of_m_service_days(
+        &context,
+        instant("2026-03-29T12:00:00Z"),
+        transition_time,
+        1,
+        1,
+        ok(OccupancyCertificate::new(1)),
+        &[],
+    ));
+    assert_eq!(
+        count.window.start(),
+        expected_instant(fixture, "w09_nonexistent_start")
+    );
+    assert_eq!(
+        count.window.end(),
+        expected_instant(fixture, "w09_nonexistent_end")
+    );
+    assert_eq!(
+        n_of_m_service_days(
+            &reject_context,
+            instant("2026-03-29T12:00:00Z"),
+            transition_time,
+            1,
+            1,
+            ok(OccupancyCertificate::new(1)),
+            &[],
+        ),
+        Err(WindowError::Time(timebase::TimeError::NonexistentLocalTime))
+    );
+}
+
+#[test]
+fn conformance_edge_dst_rolling_calendar() {
+    let fixture = include_str!("golden/CF-EDGE-DST.txt");
+    let context = context("Europe/Helsinki");
+    let nonexistent = ok(rolling_calendar(
+        &context,
+        instant("2026-04-29T00:30:00Z"),
+        1,
+        CalendarUnit::Month,
+        MonthClamp::ClampToLastDay,
+        ok(OccupancyCertificate::new(1)),
+        &[],
+    ));
+    assert_eq!(
+        nonexistent.window.lower_exclusive(),
+        expected_instant(fixture, "w11_nonexistent_lower")
+    );
+
+    for (ambiguity, key) in [
+        (AmbiguousTime::Earlier, "w11_ambiguous_earlier_lower"),
+        (AmbiguousTime::Later, "w11_ambiguous_later_lower"),
+    ] {
+        let ambiguous_context = ok(CalendarContext::new(
+            ok(TimeZoneDatabase::load("2026a")),
+            "Europe/Helsinki",
+            LocalTimeResolution::new(ambiguity, NonexistentTime::ShiftForward),
+        ));
+        let evaluation = ok(rolling_calendar(
+            &ambiguous_context,
+            instant("2026-11-25T01:30:00Z"),
+            1,
+            CalendarUnit::Month,
+            MonthClamp::ClampToLastDay,
+            ok(OccupancyCertificate::new(1)),
+            &[],
+        ));
+        assert_eq!(
+            evaluation.window.lower_exclusive(),
+            expected_instant(fixture, key)
+        );
+    }
+    let reject_context = ok(CalendarContext::new(
+        ok(TimeZoneDatabase::load("2026a")),
+        "Europe/Helsinki",
+        LocalTimeResolution::REJECT,
+    ));
+    assert_eq!(
+        rolling_calendar(
+            &reject_context,
+            instant("2026-11-25T01:30:00Z"),
+            1,
+            CalendarUnit::Month,
+            MonthClamp::ClampToLastDay,
+            ok(OccupancyCertificate::new(1)),
+            &[],
+        ),
+        Err(WindowError::Time(timebase::TimeError::AmbiguousLocalTime))
+    );
 }
 
 #[test]
