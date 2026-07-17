@@ -1,0 +1,128 @@
+syntax = "proto3";
+
+package fare_solver.v1;
+
+import "fare_solver/v1/decision.proto";
+import "fare_solver/v1/event.proto";
+
+// Stable engine-boundary error taxonomy. Released numeric values are never reused.
+enum FareErrorCode {
+  // No error code was supplied. C/Wasm boundary calls also use zero for success.
+  FARE_ERROR_CODE_UNSPECIFIED = 0;
+  // A pointer, length, required field, or other call argument is invalid.
+  FARE_ERROR_CODE_INVALID_ARGUMENT = 1;
+  // Input bytes are not a valid SolveRequest protobuf message.
+  FARE_ERROR_CODE_INVALID_PROTOBUF = 2;
+  // The requested C/Wasm ABI major or minor is unsupported.
+  FARE_ERROR_CODE_UNSUPPORTED_ABI_VERSION = 3;
+  // A request, policy, event, decision, or snapshot schema version is unsupported.
+  FARE_ERROR_CODE_UNSUPPORTED_SCHEMA_VERSION = 4;
+  // The compiled policy or its certificate is invalid.
+  FARE_ERROR_CODE_POLICY_INVALID = 5;
+  // Authored-policy or compiled-IR bytes do not match the declared digest.
+  FARE_ERROR_CODE_POLICY_DIGEST_MISMATCH = 6;
+  // A price epoch required by the policy or events was not supplied.
+  FARE_ERROR_CODE_PRICE_EPOCH_MISSING = 7;
+  // A supplied price epoch failed digest, signature, schema, or validity checks.
+  FARE_ERROR_CODE_PRICE_EPOCH_INVALID = 8;
+  // A canonical event failed schema or semantic validation.
+  FARE_ERROR_CODE_EVENT_INVALID = 9;
+  // A previous snapshot failed version, digest, or structural validation.
+  FARE_ERROR_CODE_SNAPSHOT_INVALID = 10;
+  // The policy or request exceeds its certified exact-execution profile.
+  FARE_ERROR_CODE_OUT_OF_PROFILE = 11;
+  // The host-enforced deterministic instruction budget was exhausted.
+  FARE_ERROR_CODE_FUEL_EXHAUSTED = 12;
+  // The certified or host-enforced memory limit was exceeded.
+  FARE_ERROR_CODE_MEMORY_LIMIT_EXCEEDED = 13;
+  // Checked integer or calendar arithmetic overflowed.
+  FARE_ERROR_CODE_ARITHMETIC_OVERFLOW = 14;
+  // An invariant failure prevented a typed result. No panic crosses the boundary.
+  FARE_ERROR_CODE_INTERNAL = 15;
+}
+
+// Compiled policy and the identities needed to verify it before evaluation.
+message CompiledPolicyInput {
+  // Opaque deterministic policy IR bytes.
+  bytes compiled_ir = 1;
+  // Lowercase sha256 digest of the canonical authored policy.
+  string authored_policy_digest = 2;
+  // Lowercase sha256 digest of compiled_ir.
+  string compiled_ir_digest = 3;
+  // Authored policy schema version used by the compiler.
+  string policy_schema_version = 4;
+  // Embedded tzdb version selected by the policy.
+  string tzdb_version = 5;
+}
+
+// Signed, content-addressed price epoch transported as opaque versioned bytes.
+message PriceEpochInput {
+  // Lowercase sha256 digest of signed_epoch.
+  string digest = 1;
+  // Complete signed epoch envelope defined by the price-epoch specification.
+  bytes signed_epoch = 2;
+}
+
+// One structured validation issue attached to an EngineError.
+message ErrorIssue {
+  // Stable machine-readable issue code within the top-level error category.
+  string code = 1;
+  // Human-readable diagnostic that must not contain secrets or raw credentials.
+  string message = 2;
+  // JSON Pointer into the authored input, when applicable.
+  optional string json_pointer = 3;
+  // Canonical event ID associated with the issue, when applicable.
+  optional string event_id = 4;
+  // Policy rule ID associated with the issue, when applicable.
+  optional string rule_id = 5;
+}
+
+// Typed deterministic engine error returned inside SolveResponse.
+message EngineError {
+  // Nonzero stable numeric error category.
+  FareErrorCode code = 1;
+  // Concise diagnostic safe for logs after account-reference redaction.
+  string message = 2;
+  // Canonically ordered details.
+  repeated ErrorIssue issues = 3;
+}
+
+// Complete pure-engine input shared by native, C, Wasm, and Python callers.
+message SolveRequest {
+  // Boundary message schema version. Version 1 uses "1".
+  string schema_version = 1;
+  // Caller-generated opaque correlation identifier, echoed in SolveResponse.
+  string request_id = 2;
+  // ABI major expected by the caller.
+  uint32 abi_major = 3;
+  // Minimum ABI minor required by the caller.
+  uint32 abi_minor = 4;
+  // Verified compiled policy candidate.
+  CompiledPolicyInput policy = 5;
+  // Immutable canonical event history; the engine validates and reorders it.
+  repeated FareEvent events = 6;
+  // Optional opaque engine snapshot from an earlier response.
+  optional bytes previous_snapshot = 7;
+  // Explicit RFC 3339 evaluation instant with a mandatory UTC offset.
+  string evaluation_time = 8;
+  // Required signed price epochs in digest byte order.
+  repeated PriceEpochInput price_epochs = 9;
+  // Exact execution profile requested by the caller and certified by the policy.
+  SolverProfile profile = 10;
+}
+
+// Complete pure-engine output shared by native, C, Wasm, and Python callers.
+message SolveResponse {
+  // Boundary message schema version. Version 1 uses "1".
+  string schema_version = 1;
+  // Correlation identifier copied byte-for-byte from the request when decodable.
+  string request_id = 2;
+
+  // Exactly one deterministic outcome.
+  oneof outcome {
+    // Successful decision, including its next snapshot.
+    Decision decision = 10;
+    // Typed failure with no partial decision.
+    EngineError error = 11;
+  }
+}

@@ -8,14 +8,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     let proto_root = manifest_dir.join("../proto");
     let event_proto = proto_root.join("fare_solver/v1/event.proto");
     let decision_proto = proto_root.join("fare_solver/v1/decision.proto");
+    let engine_proto = proto_root.join("fare_solver/v1/engine.proto");
     let version_proto = proto_root.join("fare_solver/v1/version.proto");
     let protoc = protoc_bin_vendored::protoc_bin_path()?;
 
     std::env::set_var("PROTOC", protoc);
-    prost_build::Config::new()
-        .compile_protos(&[event_proto, decision_proto, version_proto], &[proto_root])?;
+    prost_build::Config::new().compile_protos(
+        &[event_proto, decision_proto, engine_proto, version_proto],
+        &[proto_root],
+    )?;
     println!("cargo:rerun-if-changed=../proto/fare_solver/v1/event.proto");
     println!("cargo:rerun-if-changed=../proto/fare_solver/v1/decision.proto");
+    println!("cargo:rerun-if-changed=../proto/fare_solver/v1/engine.proto");
     println!("cargo:rerun-if-changed=../proto/fare_solver/v1/version.proto");
     Ok(())
 }

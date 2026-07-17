@@ -68,6 +68,16 @@ jobs:
       - run: buf lint
       - run: buf breaking --against spec/buf-breaking-baseline.binpb
 
+  ffi-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python scripts/check-ffi-error-codes.py
+      - run: >-
+          cc -std=c11 -Wall -Wextra -Werror -pedantic
+          -I spec/include -c spec/tests/ffi_header_smoke.c
+          -o /tmp/ffi_header_smoke.o
+
   python-wheel-smoke:
     runs-on: ${{ matrix.os }}
     strategy:
