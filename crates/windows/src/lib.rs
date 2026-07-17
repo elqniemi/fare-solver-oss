@@ -29,6 +29,10 @@ pub enum WindowError {
     InvalidInterval,
     /// Checked integer arithmetic overflowed.
     ArithmeticOverflow,
+    /// W-06 state has an active interval without its required original anchor.
+    MissingAnchor,
+    /// W-06 active anchor precedes its immutable original anchor.
+    InvalidFirstUseState,
     /// The evaluation instant precedes the immutable original anchor.
     BeforeAnchor,
     /// Billing-cycle boundaries were not strictly increasing or did not enclose the instant.
@@ -51,6 +55,10 @@ impl Display for WindowError {
             Self::ZeroValue => formatter.write_str("value must be positive"),
             Self::InvalidInterval => formatter.write_str("interval must have start before end"),
             Self::ArithmeticOverflow => formatter.write_str("window arithmetic overflowed"),
+            Self::MissingAnchor => formatter.write_str("active window requires original anchor"),
+            Self::InvalidFirstUseState => {
+                formatter.write_str("active anchor precedes original anchor")
+            }
             Self::BeforeAnchor => formatter.write_str("instant precedes original anchor"),
             Self::InvalidBillingBoundaries => {
                 formatter.write_str("billing boundaries are invalid or do not enclose instant")
@@ -417,7 +425,7 @@ pub struct FirstUseEvaluation {
 ///
 /// # Errors
 ///
-/// Returns typed zero-duration, ordering, or arithmetic failures.
+/// Returns typed zero-duration, missing-anchor, ordering, or arithmetic failures.
 pub fn first_use(
     mut state: FirstUseState,
     at: Instant,
@@ -426,15 +434,24 @@ pub fn first_use(
     action: FirstUseAction,
 ) -> Result<FirstUseEvaluation, WindowError> {
     let duration = positive_seconds(duration_seconds)?;
-    let opens_initial = match expiry {
-        FirstUseExpiry::RestartOnNextUse | FirstUseExpiry::TileFromAnchor => {
-            matches!(
-                action,
-                FirstUseAction::EligibleUse | FirstUseAction::Activate
-            )
+    if state.original_anchor.is_none() && state.active_anchor.is_some() {
+        return Err(WindowError::MissingAnchor);
+    }
+    if let Some(original_anchor) = state.original_anchor {
+        if at < original_anchor {
+            return Err(WindowError::BeforeAnchor);
         }
-        FirstUseExpiry::Dormant => matches!(action, FirstUseAction::Activate),
-    };
+        if state
+            .active_anchor
+            .is_some_and(|active_anchor| active_anchor < original_anchor)
+        {
+            return Err(WindowError::InvalidFirstUseState);
+        }
+    }
+    let opens_initial = matches!(
+        action,
+        FirstUseAction::EligibleUse | FirstUseAction::Activate
+    );
     if state.original_anchor.is_none() && opens_initial {
         state.original_anchor = Some(at);
         state.active_anchor = Some(at);
@@ -758,9 +775,7 @@ pub fn classify_obligation(
     }
     let governing_inside = match extensions.straddle_rule {
         StraddleRule::ObligationStart | StraddleRule::Split => base.contains(obligation.start()),
-        StraddleRule::ObligationEnd => {
-            base.start() < obligation.end() && obligation.end() <= base.end()
-        }
+        StraddleRule::ObligationEnd => base.contains(obligation.end()),
     };
     if governing_inside && obligation.end() <= base.end() {
         Ok(ObligationDisposition::Inside)
@@ -977,6 +992,11 @@ mod properties {
             ));
             assert_eq!(spring.end(), next.start());
             assert_eq!(ok(spring.duration_seconds()), 82_800);
+            let outside_horizon = Instant::from_unix_seconds(-3_000_000_000, ok(utc()));
+            assert!(matches!(
+                service_day(&context, outside_horizon, LocalTime::MIDNIGHT),
+                Err(WindowError::Time(TimeError::TzdbHorizonExceeded { .. }))
+            ));
         }
     }
 
@@ -1035,6 +1055,13 @@ mod properties {
                     assert!(ok(calendar_period(&context, at, period)).contains(at));
                 }
             }
+            let quarter = ok(calendar_period(
+                &context,
+                instant("2026-05-15T00:00:00Z"),
+                CalendarPeriod::Quarter,
+            ));
+            assert_eq!(quarter.start(), instant("2026-04-01T00:00:00Z"));
+            assert_eq!(quarter.end(), instant("2026-07-01T00:00:00Z"));
         }
     }
 
@@ -1060,6 +1087,11 @@ mod properties {
                     certified: 1,
                     actual: 2,
                 })
+            );
+            let minimum = Instant::from_unix_seconds(i64::MIN, ok(utc()));
+            assert_eq!(
+                rolling_fixed(minimum, 1, ok(OccupancyCertificate::new(1)), &[]),
+                Err(WindowError::ArithmeticOverflow)
             );
         }
     }
@@ -1103,15 +1135,27 @@ mod properties {
             ));
             assert_eq!(dormant.window, None);
             let empty = FirstUseState::default();
-            let dormant_before_activation = ok(first_use(
+            let dormant_initial = ok(first_use(
                 empty,
                 at,
                 86_400,
                 FirstUseExpiry::Dormant,
                 FirstUseAction::EligibleUse,
             ));
-            assert_eq!(dormant_before_activation.state, empty);
-            assert_eq!(dormant_before_activation.window, None);
+            assert_eq!(dormant_initial.window.map(Window::start), Some(at));
+            let expired_dormant = FirstUseState {
+                original_anchor: Some(anchor),
+                active_anchor: None,
+            };
+            let dormant_after_expiry = ok(first_use(
+                expired_dormant,
+                at,
+                86_400,
+                FirstUseExpiry::Dormant,
+                FirstUseAction::EligibleUse,
+            ));
+            assert_eq!(dormant_after_expiry.state, expired_dormant);
+            assert_eq!(dormant_after_expiry.window, None);
             let tile_before_first_use = ok(first_use(
                 empty,
                 at,
@@ -1121,6 +1165,58 @@ mod properties {
             ));
             assert_eq!(tile_before_first_use.state, empty);
             assert_eq!(tile_before_first_use.window, None);
+        }
+
+        #[test]
+        fn malformed_or_backward_state_fails_for_every_mode() {
+            let anchor = instant("2026-07-01T00:00:00Z");
+            let at = instant("2026-07-03T12:00:00Z");
+            assert_eq!(
+                first_use(
+                    FirstUseState {
+                        original_anchor: None,
+                        active_anchor: Some(at),
+                    },
+                    at,
+                    86_400,
+                    FirstUseExpiry::RestartOnNextUse,
+                    FirstUseAction::Observe,
+                ),
+                Err(WindowError::MissingAnchor)
+            );
+            let future = instant("2026-07-04T00:00:00Z");
+            for expiry in [
+                FirstUseExpiry::RestartOnNextUse,
+                FirstUseExpiry::TileFromAnchor,
+                FirstUseExpiry::Dormant,
+            ] {
+                assert_eq!(
+                    first_use(
+                        FirstUseState {
+                            original_anchor: Some(future),
+                            active_anchor: None,
+                        },
+                        at,
+                        86_400,
+                        expiry,
+                        FirstUseAction::Activate,
+                    ),
+                    Err(WindowError::BeforeAnchor)
+                );
+            }
+            assert_eq!(
+                first_use(
+                    FirstUseState {
+                        original_anchor: Some(at),
+                        active_anchor: Some(anchor),
+                    },
+                    at,
+                    86_400,
+                    FirstUseExpiry::RestartOnNextUse,
+                    FirstUseAction::Observe,
+                ),
+                Err(WindowError::InvalidFirstUseState)
+            );
         }
     }
 
@@ -1192,6 +1288,21 @@ mod properties {
                 ));
                 assert_eq!(result.threshold_reached, count >= 3);
             }
+            assert_eq!(
+                n_of_m_service_days(
+                    &context,
+                    at,
+                    LocalTime::MIDNIGHT,
+                    3,
+                    7,
+                    ok(OccupancyCertificate::new(2)),
+                    &events,
+                ),
+                Err(WindowError::OccupancyExceeded {
+                    certified: 2,
+                    actual: 3,
+                })
+            );
         }
     }
 
@@ -1240,6 +1351,35 @@ mod properties {
                 evaluation.window.lower_exclusive(),
                 instant("2026-03-01T12:00:00Z")
             );
+            let leap_day = instant("2028-02-29T12:00:00Z");
+            let year = ok(rolling_calendar(
+                &context,
+                leap_day,
+                1,
+                CalendarUnit::Year,
+                MonthClamp::ClampToLastDay,
+                ok(OccupancyCertificate::new(1)),
+                &[],
+            ));
+            assert_eq!(
+                year.window.lower_exclusive(),
+                instant("2027-02-28T12:00:00Z")
+            );
+            assert_eq!(
+                rolling_calendar(
+                    &context,
+                    at,
+                    1,
+                    CalendarUnit::Month,
+                    MonthClamp::ClampToLastDay,
+                    ok(OccupancyCertificate::new(1)),
+                    &[instant("2026-03-01T12:00:00Z"), at],
+                ),
+                Err(WindowError::OccupancyExceeded {
+                    certified: 1,
+                    actual: 2,
+                })
+            );
         }
     }
 
@@ -1265,6 +1405,17 @@ mod properties {
             assert_eq!(
                 ok(classify_obligation(base, obligation, split_rule)),
                 ObligationDisposition::SplitAt(base.end())
+            );
+            let end_at_start = ok(Window::new(instant("2026-06-30T23:30:00Z"), base.start()));
+            let end_at_end = ok(Window::new(instant("2026-07-01T23:30:00Z"), base.end()));
+            let end_rule = WindowExtensions::new(0, 0, StraddleRule::ObligationEnd);
+            assert_eq!(
+                ok(classify_obligation(base, end_at_start, end_rule)),
+                ObligationDisposition::Inside
+            );
+            assert_eq!(
+                ok(classify_obligation(base, end_at_end, end_rule)),
+                ObligationDisposition::Outside
             );
         }
     }
