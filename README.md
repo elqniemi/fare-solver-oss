@@ -15,7 +15,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ./scripts/check-kernel-deps.sh
+./scripts/check-crate-contracts.sh
 ```
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for review and contribution requirements.
-
