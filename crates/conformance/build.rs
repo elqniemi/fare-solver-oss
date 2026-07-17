@@ -63,6 +63,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             .file_name()
             .and_then(std::ffi::OsStr::to_str)
             .ok_or("family name is not UTF-8")?;
+        if family_name == "agent" {
+            continue;
+        }
         for case in sorted_directories(&family)? {
             let case_name = case
                 .file_name()

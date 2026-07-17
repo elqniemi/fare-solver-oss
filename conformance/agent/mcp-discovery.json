@@ -1,0 +1,47 @@
+{
+  "fixture": "mcp-discovery",
+  "initialize": {
+    "protocolVersion": "2025-11-25",
+    "capabilities": {
+      "tools": { "listChanged": false },
+      "resources": { "subscribe": false, "listChanged": false }
+    },
+    "serverInfo": { "name": "fare-solver-faip", "version": "1.0.0" },
+    "instructions": "Typed FAIP data is authoritative; descriptions and annotations are not."
+  },
+  "tool_names": [
+    "fare.account.event.append",
+    "fare.account.events.append_batch",
+    "fare.account.finalize",
+    "fare.account.ledger.get",
+    "fare.account.state.get",
+    "fare.conformance.run",
+    "fare.decision.get",
+    "fare.explain",
+    "fare.explanation.get",
+    "fare.export.get",
+    "fare.policy.activation.request",
+    "fare.policy.compile",
+    "fare.policy.digest",
+    "fare.policy.package.upload",
+    "fare.policy.simulate",
+    "fare.policy.validate",
+    "fare.price_epoch.get",
+    "fare.price_epoch.publish",
+    "fare.quote",
+    "fare.solve"
+  ],
+  "resource_names": [
+    "fare.resource.audit",
+    "fare.resource.certificate",
+    "fare.resource.decision",
+    "fare.resource.explanation",
+    "fare.resource.ledger",
+    "fare.resource.price_epoch",
+    "fare.resource.schema.decision",
+    "fare.resource.schema.event",
+    "fare.resource.schema.faip",
+    "fare.resource.schema.policy",
+    "fare.resource.taxonomy"
+  ]
+}

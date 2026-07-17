@@ -1,0 +1,28 @@
+{
+  "fixture": "structured-validation",
+  "operation": "fare.decision.get",
+  "arguments": { "resource_ref": "" },
+  "outcome": {
+    "profile_version": "1.0",
+    "protocol": { "name": "mcp", "version": "2025-11-25" },
+    "operation": "fare.decision.get",
+    "invocation_id": "inv_validation_0001",
+    "request_digest": "sha256:d14c604feecf9900c85043ec0604346784d7addf0e9207e29986fecb21e211f0",
+    "result_digest": "sha256:9a4b5f33f5ad571352c8446adbbe4be1683ffa8db73b54de20b982a0634a4c18",
+    "status": "error",
+    "media_type": "application/vnd.fare-solver.error+json;version=1",
+    "error": {
+      "code": "validation_failed",
+      "message": "resource_ref must not be empty",
+      "issues": [
+        {
+          "code": "min_length",
+          "message": "must not be empty",
+          "json_pointer": "/resource_ref"
+        }
+      ],
+      "retryable": false
+    }
+  },
+  "must_execute": false
+}

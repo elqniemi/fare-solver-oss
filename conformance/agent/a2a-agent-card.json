@@ -1,0 +1,368 @@
+{
+  "name": "Fare Solver Agent",
+  "description": "Exact typed fare operations; natural language is non-authoritative.",
+  "supportedInterfaces": [
+    {
+      "url": "https://faip.example.invalid/a2a",
+      "protocolBinding": "HTTP+JSON",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "version": "1.0.0",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extendedAgentCard": false,
+    "extensions": [
+      {
+        "uri": "https://fare-solver.org/faip/extensions/v1",
+        "description": "Required typed Fare Agent Interop Profile 1.0 binding.",
+        "required": true
+      }
+    ]
+  },
+  "securitySchemes": {
+    "oauth2": {
+      "oauth2SecurityScheme": {
+        "description": "Audience-bound OAuth 2.0 access token; tokens are never passed through."
+      }
+    }
+  },
+  "security": [
+    {
+      "oauth2": [
+        "fare:account:finalize",
+        "fare:account:read",
+        "fare:account:write",
+        "fare:conformance:execute",
+        "fare:decision:read",
+        "fare:export:read",
+        "fare:policy:activate",
+        "fare:policy:read",
+        "fare:policy:simulate",
+        "fare:policy:write",
+        "fare:price_epoch:publish",
+        "fare:price_epoch:read",
+        "fare:quote:execute",
+        "fare:solve:execute"
+      ]
+    }
+  ],
+  "defaultInputModes": [
+    "application/vnd.fare-solver.faip+json;version=1"
+  ],
+  "defaultOutputModes": [
+    "application/vnd.fare-solver.account-state+protobuf;version=1",
+    "application/vnd.fare-solver.certificate+json;version=1",
+    "application/vnd.fare-solver.conformance+json;version=1",
+    "application/vnd.fare-solver.decision+json;version=1",
+    "application/vnd.fare-solver.explanation+json;version=1",
+    "application/vnd.fare-solver.export+protobuf;version=1",
+    "application/vnd.fare-solver.ledger+protobuf;version=1",
+    "application/vnd.fare-solver.policy+json;version=1",
+    "application/vnd.fare-solver.price-epoch+protobuf;version=1",
+    "application/vnd.fare-solver.workflow+json;version=1"
+  ],
+  "skills": [
+    {
+      "id": "fare-account-event-append",
+      "name": "fare.account.event.append",
+      "description": "Typed FAIP operation fare.account.event.append.",
+      "tags": [
+        "fare-solver",
+        "account_mutation"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-account-events-append-batch",
+      "name": "fare.account.events.append_batch",
+      "description": "Typed FAIP operation fare.account.events.append_batch.",
+      "tags": [
+        "fare-solver",
+        "account_mutation"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-account-finalize",
+      "name": "fare.account.finalize",
+      "description": "Typed FAIP operation fare.account.finalize.",
+      "tags": [
+        "fare-solver",
+        "account_mutation"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-account-ledger-get",
+      "name": "fare.account.ledger.get",
+      "description": "Typed FAIP operation fare.account.ledger.get.",
+      "tags": [
+        "fare-solver",
+        "read"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.ledger+protobuf;version=1"
+      ]
+    },
+    {
+      "id": "fare-account-state-get",
+      "name": "fare.account.state.get",
+      "description": "Typed FAIP operation fare.account.state.get.",
+      "tags": [
+        "fare-solver",
+        "read"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.account-state+protobuf;version=1"
+      ]
+    },
+    {
+      "id": "fare-conformance-run",
+      "name": "fare.conformance.run",
+      "description": "Typed FAIP operation fare.conformance.run.",
+      "tags": [
+        "fare-solver",
+        "compute"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.conformance+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-decision-get",
+      "name": "fare.decision.get",
+      "description": "Typed FAIP operation fare.decision.get.",
+      "tags": [
+        "fare-solver",
+        "read"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-explain",
+      "name": "fare.explain",
+      "description": "Typed FAIP operation fare.explain.",
+      "tags": [
+        "fare-solver",
+        "compute"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.explanation+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-explanation-get",
+      "name": "fare.explanation.get",
+      "description": "Typed FAIP operation fare.explanation.get.",
+      "tags": [
+        "fare-solver",
+        "read"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.explanation+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-export-get",
+      "name": "fare.export.get",
+      "description": "Typed FAIP operation fare.export.get.",
+      "tags": [
+        "fare-solver",
+        "read"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.export+protobuf;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-activation-request",
+      "name": "fare.policy.activation.request",
+      "description": "Typed FAIP operation fare.policy.activation.request.",
+      "tags": [
+        "fare-solver",
+        "privileged_control"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.workflow+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-compile",
+      "name": "fare.policy.compile",
+      "description": "Typed FAIP operation fare.policy.compile.",
+      "tags": [
+        "fare-solver",
+        "compute"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.certificate+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-digest",
+      "name": "fare.policy.digest",
+      "description": "Typed FAIP operation fare.policy.digest.",
+      "tags": [
+        "fare-solver",
+        "compute"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.policy+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-package-upload",
+      "name": "fare.policy.package.upload",
+      "description": "Typed FAIP operation fare.policy.package.upload.",
+      "tags": [
+        "fare-solver",
+        "privileged_control"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.workflow+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-simulate",
+      "name": "fare.policy.simulate",
+      "description": "Typed FAIP operation fare.policy.simulate.",
+      "tags": [
+        "fare-solver",
+        "compute"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-policy-validate",
+      "name": "fare.policy.validate",
+      "description": "Typed FAIP operation fare.policy.validate.",
+      "tags": [
+        "fare-solver",
+        "compute"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.policy+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-price-epoch-get",
+      "name": "fare.price_epoch.get",
+      "description": "Typed FAIP operation fare.price_epoch.get.",
+      "tags": [
+        "fare-solver",
+        "read"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.price-epoch+protobuf;version=1"
+      ]
+    },
+    {
+      "id": "fare-price-epoch-publish",
+      "name": "fare.price_epoch.publish",
+      "description": "Typed FAIP operation fare.price_epoch.publish.",
+      "tags": [
+        "fare-solver",
+        "privileged_control"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.workflow+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-quote",
+      "name": "fare.quote",
+      "description": "Typed FAIP operation fare.quote.",
+      "tags": [
+        "fare-solver",
+        "compute"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    },
+    {
+      "id": "fare-solve",
+      "name": "fare.solve",
+      "description": "Typed FAIP operation fare.solve.",
+      "tags": [
+        "fare-solver",
+        "compute"
+      ],
+      "inputModes": [
+        "application/vnd.fare-solver.faip+json;version=1"
+      ],
+      "outputModes": [
+        "application/vnd.fare-solver.decision+json;version=1"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "fixture": "a2a-task-artifact",
+  "headers": {
+    "A2A-Version": "1.0",
+    "A2A-Extensions": "https://fare-solver.org/faip/extensions/v1"
+  },
+  "request_part": {
+    "data": {
+      "faipVersion": "1.0",
+      "skillId": "fare-decision-get",
+      "operation": "fare.decision.get",
+      "arguments": { "resource_ref": "decision_CF_P01_flat_single" }
+    },
+    "mediaType": "application/vnd.fare-solver.faip+json;version=1"
+  },
+  "completed_task": {
+    "id": "task_0001",
+    "contextId": "context_0001",
+    "status": { "state": "TASK_STATE_COMPLETED" },
+    "artifacts": [
+      {
+        "artifactId": "artifact_0001",
+        "name": "decision-resource.json",
+        "parts": [
+          {
+            "raw": "eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsIm1lZGlhX3R5cGUiOiJhcHBsaWNhdGlvbi92bmQuZmFyZS1zb2x2ZXIuZGVjaXNpb24ranNvbjt2ZXJzaW9uPTEiLCJyZXNvdXJjZV91cmkiOiJmYXJlOi8vdjEvZGVjaXNpb25zL2RlY2lzaW9uX0NGX1AwMV9mbGF0X3NpbmdsZSJ9",
+            "filename": "decision-resource.json",
+            "mediaType": "application/vnd.fare-solver.decision+json;version=1"
+          }
+        ],
+        "metadata": {
+          "https://fare-solver.org/faip/extensions/v1": {
+            "profileVersion": "1.0",
+            "operation": "fare.decision.get",
+            "requestDigest": "sha256:c956df95b98997e9f6a7766445221551d4053018153cc2864a6cdb63669914df",
+            "resultDigest": "sha256:97aafdb6133a59884cf7499ad1266c8156d78d1b4facb0f8469d2a0085a2e2dc"
+          }
+        },
+        "extensions": ["https://fare-solver.org/faip/extensions/v1"]
+      }
+    ]
+  }
+}

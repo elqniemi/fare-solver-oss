@@ -1,0 +1,10 @@
+{
+  "fixture": "duplicate-mutation",
+  "operation": "fare.account.event.append",
+  "credential_tenant_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "idempotency_key": "idem_duplicate_0001",
+  "recorded_request_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "replayed_request_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "expected_error": "idempotency_conflict",
+  "expected_additional_appends": 0
+}

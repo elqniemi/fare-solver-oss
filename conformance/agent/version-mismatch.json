@@ -1,0 +1,29 @@
+{
+  "fixture": "version-mismatch",
+  "cases": [
+    {
+      "protocol": "mcp",
+      "offered": "2025-03-26",
+      "required": "2025-11-25",
+      "transport_status": 400,
+      "expected_error": "unsupported_protocol_version",
+      "must_execute": false
+    },
+    {
+      "protocol": "a2a",
+      "offered": "0.3",
+      "required": "1.0",
+      "transport_status": 400,
+      "expected_error": "unsupported_protocol_version",
+      "must_execute": false
+    },
+    {
+      "protocol": "faip",
+      "offered": "2.0",
+      "required": "1.0",
+      "transport_status": 400,
+      "expected_error": "unsupported_profile_version",
+      "must_execute": false
+    }
+  ]
+}

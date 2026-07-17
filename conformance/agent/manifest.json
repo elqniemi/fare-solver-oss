@@ -1,0 +1,17 @@
+{
+  "schema_version": "1",
+  "profile_version": "1.0",
+  "fixtures": [
+    "a2a-agent-card.json",
+    "a2a-task-artifact.json",
+    "audit-record.json",
+    "byte-preserving-decision.json",
+    "duplicate-mutation.json",
+    "hostile-metadata.json",
+    "mcp-discovery.json",
+    "mcp-resource-read.json",
+    "mcp-tool-call.json",
+    "structured-validation.json",
+    "version-mismatch.json"
+  ]
+}
