@@ -18,3 +18,22 @@ engine output is used.
 5. The explanation root links that one ledger entry to the same rule and event. Policy, IR, and
    expected Decision digests are computed from the exact case files under `canonical-json.md`.
 
+## `flat-two-boardings`
+
+Taxonomy: P-01. Canonical event order is the order in `events.json`.
+
+1. Arithmetic: each independent boarding costs `300`; `300 + 300 = 600` EUR minor units.
+2. Product: `SINGLE` is the only eligible product for each obligation.
+3. Ledger and settlement: two `300` debits produce a `collect 600 EUR` instruction.
+4. Period totals: no accumulator is created.
+5. Objective check: each obligation has one legal covering plan, so no tie exists.
+
+## `adversarial-zero-price`
+
+Taxonomy: P-01. Canonical event order is the order in `events.json`.
+
+1. Arithmetic: the declared flat price is exactly `0`; `0 + 0 = 0` EUR minor units.
+2. Product: `FREE_SINGLE` covers the boarding without inferring a missing fare.
+3. Ledger and settlement: one zero-unit debit records coverage and settlement action is `none`.
+4. Period totals: no accumulator is created.
+5. Adversarial check: zero is the valid lower price boundary, not an absent-price fallback.

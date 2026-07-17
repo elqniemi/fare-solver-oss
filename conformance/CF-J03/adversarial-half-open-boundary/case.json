@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-J03",
+  "case": "adversarial-half-open-boundary",
+  "taxonomy_ids": [
+    "J-03"
+  ],
+  "description": "A boarding exactly at transfer expiry is outside the half-open window.",
+  "evaluation_at": "2026-03-10T09:30:00Z",
+  "expected_decision_digest": "sha256:4fab9ad8f15aeee0df4fea203bce2c6bce92c3cc56e4f55e1239f571b5693c9b"
+}

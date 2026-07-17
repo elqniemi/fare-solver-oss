@@ -29,6 +29,17 @@ FAMILY_PATTERN = re.compile(r"^CF-[A-Z0-9-]+$")
 CASE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 TAXONOMY_PATTERN = re.compile(r"^(?:P|W|C|J|G)-[0-9]{2}$")
 DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+M1_FAMILIES = (
+    "CF-C05",
+    "CF-EDGE-DST",
+    "CF-EDGE-REPLAY",
+    "CF-EDGE-TIEBREAK",
+    "CF-J03",
+    "CF-P01",
+    "CF-P02",
+    "CF-SYS-HSL",
+    "CF-W01",
+)
 
 
 def decision_semantic_errors(decision: dict[str, Any]) -> list[str]:
@@ -104,6 +115,78 @@ def schema_errors(
             validator.iter_errors(value), key=lambda error: list(error.absolute_path)
         )
     ]
+
+
+def event_order_key(event: dict[str, Any]) -> tuple[datetime, str, int, str]:
+    """Return deterministic keys that do not depend on compiled policy priority.
+
+    M1 fixtures never place different event types at the same occurrence instant. The
+    policy-priority position is therefore irrelevant and every remaining normative key is
+    independently checkable.
+    """
+    return (
+        datetime.fromisoformat(event["occurred_at"]),
+        event["source"]["source_id"],
+        event["source"]["source_sequence"],
+        event["event_id"],
+    )
+
+
+def event_order_errors(events: list[dict[str, Any]]) -> list[str]:
+    """Check accepted-event uniqueness and canonical ordering."""
+    errors: list[str] = []
+    event_ids = [event["event_id"] for event in events]
+    if len(event_ids) != len(set(event_ids)):
+        errors.append("accepted events must have unique event IDs")
+    source_positions = [
+        (
+            event["account_ref"],
+            event["source"]["source_id"],
+            event["source"]["source_sequence"],
+        )
+        for event in events
+    ]
+    if len(source_positions) != len(set(source_positions)):
+        errors.append("accepted events must have unique account/source/sequence positions")
+
+    by_instant: dict[datetime, set[str]] = {}
+    for event in events:
+        by_instant.setdefault(datetime.fromisoformat(event["occurred_at"]), set()).add(
+            event["event_type"]
+        )
+    if any(len(types) > 1 for types in by_instant.values()):
+        errors.append(
+            "fixtures with simultaneous different event types require compiled policy priority"
+        )
+    elif events != sorted(events, key=event_order_key):
+        errors.append("events must be in canonical occurrence/source/sequence/ID order")
+    return errors
+
+
+def prove_event_order_guards() -> None:
+    """Prove the validator rejects ordering and accepted-identity mutations."""
+    first = {
+        "event_id": "evt_a",
+        "account_ref": "acct_test",
+        "event_type": "validate",
+        "occurred_at": "2026-01-01T08:00:00Z",
+        "source": {"source_id": "source_test", "source_sequence": 1},
+    }
+    second = {
+        "event_id": "evt_b",
+        "account_ref": "acct_test",
+        "event_type": "validate",
+        "occurred_at": "2026-01-01T09:00:00Z",
+        "source": {"source_id": "source_test", "source_sequence": 2},
+    }
+    if event_order_errors([first, second]):
+        raise AssertionError("event ordering guard rejected its ordered control")
+    if "events must be in canonical occurrence/source/sequence/ID order" not in event_order_errors(
+        [second, first]
+    ):
+        raise AssertionError("event ordering guard accepted a reversed fixture")
+    if "accepted events must have unique event IDs" not in event_order_errors([first, first]):
+        raise AssertionError("event identity guard accepted a duplicate")
 
 
 def validate_case(
@@ -187,6 +270,8 @@ def validate_case(
     if errors:
         return errors
 
+    errors.extend(f"{label}: {error}" for error in event_order_errors(events))
+
     accounts = {event["account_ref"] for event in events}
     if len(accounts) > 1:
         errors.append(f"{label}: all events must belong to one account")
@@ -215,11 +300,13 @@ def validate_case(
 
 
 def main() -> None:
+    prove_event_order_guards()
     policy_validator = schema_validator("policy.schema.json")
     event_validator = schema_validator("fare-event.schema.json")
     decision_validator = schema_validator("decision.schema.json")
     errors: list[str] = []
     case_count = 0
+    cases_by_family: dict[str, list[str]] = {}
     family_directories = sorted(path for path in CORPUS.iterdir() if path.is_dir())
     for family_directory in family_directories:
         if not FAMILY_PATTERN.fullmatch(family_directory.name):
@@ -232,6 +319,7 @@ def main() -> None:
         case_directories = sorted(
             path for path in family_directory.iterdir() if path.is_dir()
         )
+        cases_by_family[family_directory.name] = [path.name for path in case_directories]
         if not case_directories:
             errors.append(f"{family_directory.name}: no cases")
         for case_directory in case_directories:
@@ -250,6 +338,12 @@ def main() -> None:
                     decision_validator,
                 )
             )
+    for family in M1_FAMILIES:
+        cases = cases_by_family.get(family, [])
+        if len(cases) < 3:
+            errors.append(f"{family}: expected at least 3 M1 cases, found {len(cases)}")
+        if not any(case.startswith("adversarial-") for case in cases):
+            errors.append(f"{family}: expected an adversarial-* M1 case")
     if case_count < 2:
         errors.append(f"expected at least two conformance cases, found {case_count}")
     if errors:

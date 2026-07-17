@@ -1,0 +1,14 @@
+{
+  "format_version": "1",
+  "family": "CF-SYS-HSL",
+  "case": "adversarial-cap-grant",
+  "taxonomy_ids": [
+    "C-05",
+    "J-03",
+    "P-02",
+    "W-01"
+  ],
+  "description": "Separated HSL-like AB journeys reach 800 and grant day coverage.",
+  "evaluation_at": "2026-06-10T14:00:00+03:00",
+  "expected_decision_digest": "sha256:fdb7d5c335cf98309bffd5cd835ceb3d4d4a394a75b196eefcc73559b367881a"
+}

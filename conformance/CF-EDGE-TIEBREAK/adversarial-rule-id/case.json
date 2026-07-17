@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-EDGE-TIEBREAK",
+  "case": "adversarial-rule-id",
+  "taxonomy_ids": [
+    "P-01"
+  ],
+  "description": "Equal price, steps, and product resolve by canonical rule ID.",
+  "evaluation_at": "2026-03-10T08:00:00Z",
+  "expected_decision_digest": "sha256:2358ab9504b5a1ba7262cb72d75070ac7b4aff2605586abedee2b7da9a4237a2"
+}

@@ -1,0 +1,102 @@
+[
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_sys_hsl_adversarial_cap_grant_1",
+    "account_ref": "acct_cf_sys_hsl_adversarial_cap_grant",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-06-10T08:00:00+03:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 1
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-1",
+      "zone_refs": [
+        "A",
+        "B"
+      ]
+    }
+  },
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_sys_hsl_adversarial_cap_grant_2",
+    "account_ref": "acct_cf_sys_hsl_adversarial_cap_grant",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-06-10T10:00:00+03:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 2
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-2",
+      "zone_refs": [
+        "A",
+        "B"
+      ]
+    }
+  },
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_sys_hsl_adversarial_cap_grant_3",
+    "account_ref": "acct_cf_sys_hsl_adversarial_cap_grant",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-06-10T12:00:00+03:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 3
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-3",
+      "zone_refs": [
+        "A",
+        "B"
+      ]
+    }
+  },
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_sys_hsl_adversarial_cap_grant_4",
+    "account_ref": "acct_cf_sys_hsl_adversarial_cap_grant",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-06-10T14:00:00+03:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 4
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-4",
+      "zone_refs": [
+        "A",
+        "B"
+      ]
+    }
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-W01",
+  "case": "before-service-anchor",
+  "taxonomy_ids": [
+    "W-01"
+  ],
+  "description": "04:29 local belongs to the service day that began the prior date.",
+  "evaluation_at": "2026-06-10T04:29:00+03:00",
+  "expected_decision_digest": "sha256:bd2be4db110bad7ef64ac07083fe57c17b6e3fbe1aeddc42f1b8619b81c4c5e6"
+}

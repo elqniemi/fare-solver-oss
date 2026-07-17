@@ -1,0 +1,85 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_w01_before_service_anchor",
+  "account_version": 1,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {
+      "entry_id": "entry_cf_w01_before_service_anchor_1",
+      "type": "debit",
+      "effective_at": "2026-06-10T04:29:00+03:00",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_w01_before_service_anchor_1"
+      ],
+      "details": {
+        "obligation_ref": "obligation_1",
+        "product_ref": "SINGLE"
+      }
+    }
+  ],
+  "period_totals": [
+    {
+      "period_ref": "service-day:2026-06-09",
+      "total": {
+        "minor_units": 300,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "settlement_instruction": {
+    "action": "collect",
+    "amount": {
+      "minor_units": 300,
+      "currency": "EUR"
+    }
+  },
+  "entitlements": [],
+  "plan": [
+    {
+      "obligation_ref": "obligation_1",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_w01_before_service_anchor_1"
+      ]
+    }
+  ],
+  "explanation": {
+    "root_node_id": "node_cf_w01_before_service_anchor_root",
+    "nodes": [
+      {
+        "node_id": "node_cf_w01_before_service_anchor_root",
+        "code": "HAND_DERIVED_M1_OUTCOME",
+        "child_node_ids": [],
+        "rule_ids": [
+          "rule_authored"
+        ],
+        "event_ids": [
+          "evt_cf_w01_before_service_anchor_1"
+        ],
+        "ledger_entry_ids": [
+          "entry_cf_w01_before_service_anchor_1"
+        ]
+      }
+    ]
+  },
+  "authored_policy_digest": "sha256:1dc34ff886f637d74f0b245d5b5126ec4939aa878ea9b54e13cbe7bff258c8c0",
+  "compiled_ir_digest": "sha256:e4903bfcc9d167279f7d595105688229afc83446e04ddc3d7d989dbdaf8afbcd",
+  "policy_schema_version": "1.0",
+  "tzdb_version": "2026a",
+  "solver_version": "0.1.0",
+  "solver_profile": "real-time",
+  "engine_artifact": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests": [],
+  "snapshot": "AA=="
+}

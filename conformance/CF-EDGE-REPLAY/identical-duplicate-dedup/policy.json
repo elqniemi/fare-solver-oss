@@ -1,0 +1,71 @@
+{
+  "schema_version": "1.0",
+  "policy_id": "cf-edge-replay-identical-duplicate-dedup",
+  "currency": "EUR",
+  "timezone": "Europe/Amsterdam",
+  "tzdb_version": "2026a",
+  "price_schedules": [
+    {
+      "id": "base-price",
+      "base": {
+        "kind": "flat",
+        "price": {
+          "amount_minor": 300,
+          "currency": "EUR"
+        }
+      },
+      "composition_precedence": [
+        "base",
+        "service",
+        "dynamic",
+        "rider_media_group",
+        "promotion"
+      ]
+    }
+  ],
+  "products": [
+    {
+      "id": "SINGLE",
+      "kind": "single",
+      "price_schedule_id": "base-price",
+      "charging_basis": "boarding",
+      "priority": 10,
+      "eligibility": {
+        "mode_ids": [
+          "bus"
+        ]
+      }
+    }
+  ],
+  "windows": [],
+  "caps": [],
+  "journey_rules": {
+    "leg_reconstruction": {
+      "mode": "single_tap",
+      "timeout_seconds": 7200,
+      "interlining": false
+    },
+    "transfers": [],
+    "out_of_station_interchanges": [],
+    "incomplete_journey": {
+      "action": "reject",
+      "correction_reopens": true
+    },
+    "pricing_basis": "boarding",
+    "stopover": {
+      "maximum_dwell_seconds": 0,
+      "on_exceed": "split_journey"
+    }
+  },
+  "embedded_tests": [
+    {
+      "name": "authored-case",
+      "evaluation_time": "2026-03-10T08:00:00Z",
+      "events": [],
+      "expected_total": {
+        "amount_minor": 300,
+        "currency": "EUR"
+      }
+    }
+  ]
+}

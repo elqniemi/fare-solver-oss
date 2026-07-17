@@ -1,0 +1,23 @@
+[
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_edge_dst_fall_back_25h_1",
+    "account_ref": "acct_cf_edge_dst_fall_back_25h",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-10-25T04:00:00+02:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 1
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-1"
+    }
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "format_version": "1",
+  "family": "CF-SYS-HSL",
+  "case": "ab-single",
+  "taxonomy_ids": [
+    "C-05",
+    "J-03",
+    "P-02",
+    "W-01"
+  ],
+  "description": "One HSL-like AB validation costs 320.",
+  "evaluation_at": "2026-06-10T08:00:00+03:00",
+  "expected_decision_digest": "sha256:7b835254b3044430c7fc244ce14761e713107fb09b288b34798abed97d633ff6"
+}

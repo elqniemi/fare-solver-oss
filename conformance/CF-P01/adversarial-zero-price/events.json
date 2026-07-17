@@ -1,0 +1,23 @@
+[
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_p01_adversarial_zero_price_1",
+    "account_ref": "acct_cf_p01_adversarial_zero_price",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-03-10T08:00:00Z",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 1
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-1"
+    }
+  }
+]

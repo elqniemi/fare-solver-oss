@@ -1,0 +1,191 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_c05_grant_at_threshold",
+  "account_version": 3,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {
+      "entry_id": "entry_cf_c05_grant_at_threshold_1",
+      "type": "debit",
+      "effective_at": "2026-06-10T08:00:00+03:00",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_c05_grant_at_threshold_1"
+      ],
+      "details": {
+        "obligation_ref": "obligation_1",
+        "product_ref": "SINGLE"
+      }
+    },
+    {
+      "entry_id": "entry_cf_c05_grant_at_threshold_2",
+      "type": "debit",
+      "effective_at": "2026-06-10T10:00:00+03:00",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_c05_grant_at_threshold_2"
+      ],
+      "details": {
+        "obligation_ref": "obligation_2",
+        "product_ref": "SINGLE"
+      }
+    },
+    {
+      "entry_id": "entry_cf_c05_grant_at_threshold_3",
+      "type": "debit",
+      "effective_at": "2026-06-10T12:00:00+03:00",
+      "amount": {
+        "minor_units": 200,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_c05_grant_at_threshold_3"
+      ],
+      "details": {
+        "obligation_ref": "obligation_3",
+        "product_ref": "SINGLE"
+      }
+    },
+    {
+      "entry_id": "entry_cf_c05_grant_at_threshold_cap_reached",
+      "type": "cap_reached",
+      "effective_at": "2026-06-10T12:00:00+03:00",
+      "rule_ids": [
+        "rule_daily_cap"
+      ],
+      "event_ids": [
+        "evt_cf_c05_grant_at_threshold_3"
+      ],
+      "accumulator_ref": "daily-cap",
+      "details": {
+        "accumulated_minor": 800,
+        "threshold_minor": 800
+      }
+    },
+    {
+      "entry_id": "entry_cf_c05_grant_at_threshold_grant",
+      "type": "entitlement_grant",
+      "effective_at": "2026-06-10T12:00:00+03:00",
+      "rule_ids": [
+        "rule_daily_cap_grant"
+      ],
+      "event_ids": [
+        "evt_cf_c05_grant_at_threshold_3"
+      ],
+      "product_ref": "DAY_COVERAGE",
+      "details": {
+        "entitlement_ref": "entitlement_cf_c05_grant_at_threshold",
+        "valid_from": "2026-06-10T12:00:00+03:00",
+        "valid_until": "2026-06-11T04:30:00+03:00"
+      }
+    }
+  ],
+  "period_totals": [
+    {
+      "period_ref": "daily-cap:2026-06-10",
+      "total": {
+        "minor_units": 800,
+        "currency": "EUR"
+      }
+    }
+  ],
+  "settlement_instruction": {
+    "action": "collect",
+    "amount": {
+      "minor_units": 800,
+      "currency": "EUR"
+    }
+  },
+  "entitlements": [
+    {
+      "entitlement_ref": "entitlement_cf_c05_grant_at_threshold",
+      "product_ref": "DAY_COVERAGE",
+      "valid_from": "2026-06-10T12:00:00+03:00",
+      "valid_until": "2026-06-11T04:30:00+03:00"
+    }
+  ],
+  "plan": [
+    {
+      "obligation_ref": "obligation_1",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_c05_grant_at_threshold_1"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_2",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_c05_grant_at_threshold_2"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_3",
+      "action": "purchase:SINGLE:clipped",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_c05_grant_at_threshold_3"
+      ]
+    }
+  ],
+  "explanation": {
+    "root_node_id": "node_cf_c05_grant_at_threshold_root",
+    "nodes": [
+      {
+        "node_id": "node_cf_c05_grant_at_threshold_root",
+        "code": "HAND_DERIVED_M1_OUTCOME",
+        "child_node_ids": [],
+        "rule_ids": [
+          "rule_authored",
+          "rule_daily_cap",
+          "rule_daily_cap_grant"
+        ],
+        "event_ids": [
+          "evt_cf_c05_grant_at_threshold_1",
+          "evt_cf_c05_grant_at_threshold_2",
+          "evt_cf_c05_grant_at_threshold_3"
+        ],
+        "ledger_entry_ids": [
+          "entry_cf_c05_grant_at_threshold_1",
+          "entry_cf_c05_grant_at_threshold_2",
+          "entry_cf_c05_grant_at_threshold_3",
+          "entry_cf_c05_grant_at_threshold_cap_reached",
+          "entry_cf_c05_grant_at_threshold_grant"
+        ]
+      }
+    ]
+  },
+  "authored_policy_digest": "sha256:13ddb2059bb4acccee152857d5dcc56d334180e1dc8efcc16153840b1c1216ad",
+  "compiled_ir_digest": "sha256:ca819a57603dd8fd1c3edd4a0f96fb6a68f7be4731a08236c7d57959d3405503",
+  "policy_schema_version": "1.0",
+  "tzdb_version": "2026a",
+  "solver_version": "0.1.0",
+  "solver_profile": "real-time",
+  "engine_artifact": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests": [],
+  "snapshot": "AA=="
+}

@@ -1,0 +1,108 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_p01_flat_two_boardings",
+  "account_version": 2,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {
+      "entry_id": "entry_cf_p01_flat_two_boardings_1",
+      "type": "debit",
+      "effective_at": "2026-03-10T08:00:00Z",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_p01_flat_two_boardings_1"
+      ],
+      "details": {
+        "obligation_ref": "obligation_1",
+        "product_ref": "SINGLE"
+      }
+    },
+    {
+      "entry_id": "entry_cf_p01_flat_two_boardings_2",
+      "type": "debit",
+      "effective_at": "2026-03-10T09:00:00Z",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_p01_flat_two_boardings_2"
+      ],
+      "details": {
+        "obligation_ref": "obligation_2",
+        "product_ref": "SINGLE"
+      }
+    }
+  ],
+  "period_totals": [],
+  "settlement_instruction": {
+    "action": "collect",
+    "amount": {
+      "minor_units": 600,
+      "currency": "EUR"
+    }
+  },
+  "entitlements": [],
+  "plan": [
+    {
+      "obligation_ref": "obligation_1",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_p01_flat_two_boardings_1"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_2",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_p01_flat_two_boardings_2"
+      ]
+    }
+  ],
+  "explanation": {
+    "root_node_id": "node_cf_p01_flat_two_boardings_root",
+    "nodes": [
+      {
+        "node_id": "node_cf_p01_flat_two_boardings_root",
+        "code": "HAND_DERIVED_M1_OUTCOME",
+        "child_node_ids": [],
+        "rule_ids": [
+          "rule_authored"
+        ],
+        "event_ids": [
+          "evt_cf_p01_flat_two_boardings_1",
+          "evt_cf_p01_flat_two_boardings_2"
+        ],
+        "ledger_entry_ids": [
+          "entry_cf_p01_flat_two_boardings_1",
+          "entry_cf_p01_flat_two_boardings_2"
+        ]
+      }
+    ]
+  },
+  "authored_policy_digest": "sha256:4acc4d262afc541d99ce708f06df59e103adfc180921c438308023f0c8723ebd",
+  "compiled_ir_digest": "sha256:b3ee46aefd93efe92f4d783866020f0a1cd4da568e9a8bf70a6dc682d1ca8ea4",
+  "policy_schema_version": "1.0",
+  "tzdb_version": "2026a",
+  "solver_version": "0.1.0",
+  "solver_profile": "real-time",
+  "engine_artifact": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests": [],
+  "snapshot": "AA=="
+}

@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-EDGE-DST",
+  "case": "spring-forward-23h",
+  "taxonomy_ids": [
+    "W-01"
+  ],
+  "description": "The Helsinki spring-forward service day spans 23 elapsed hours.",
+  "evaluation_at": "2026-03-29T04:00:00+03:00",
+  "expected_decision_digest": "sha256:b240c9852996a43bad932c67db2551cc91db146b10e3f06231d9186d8abdd3dd"
+}

@@ -1,0 +1,11 @@
+{
+  "format_version": "1",
+  "family": "CF-P02",
+  "case": "abc-three-zone",
+  "taxonomy_ids": [
+    "P-02"
+  ],
+  "description": "Zones A, B, and C select the 440-unit ABC fare.",
+  "evaluation_at": "2026-06-10T08:00:00+03:00",
+  "expected_decision_digest": "sha256:a44ea107dbb6dd25ac7340c2ea3ce89245eb32c97458020609d6651d61fb37ef"
+}

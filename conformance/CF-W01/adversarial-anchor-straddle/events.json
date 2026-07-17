@@ -1,0 +1,44 @@
+[
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_w01_adversarial_anchor_straddle_1",
+    "account_ref": "acct_cf_w01_adversarial_anchor_straddle",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-06-10T04:29:00+03:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 1
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-1"
+    }
+  },
+  {
+    "schema_version": "1",
+    "event_id": "evt_cf_w01_adversarial_anchor_straddle_2",
+    "account_ref": "acct_cf_w01_adversarial_anchor_straddle",
+    "credential_ref": "credential-test",
+    "event_type": "validate",
+    "occurred_at": "2026-06-10T04:31:00+03:00",
+    "source": {
+      "source_id": "validator-test",
+      "source_sequence": 2
+    },
+    "event_data": {
+      "kind": "validate",
+      "validator_ref": "validator-test"
+    },
+    "service": {
+      "operator_ref": "operator-test",
+      "mode": "bus",
+      "route_ref": "route-2"
+    }
+  }
+]

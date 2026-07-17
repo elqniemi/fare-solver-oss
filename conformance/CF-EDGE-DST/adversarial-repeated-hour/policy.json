@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "policy_id": "cf-edge-dst-adversarial-repeated-hour",
+  "currency": "EUR",
+  "timezone": "Europe/Helsinki",
+  "tzdb_version": "2026a",
+  "price_schedules": [
+    {
+      "id": "base-price",
+      "base": {
+        "kind": "flat",
+        "price": {
+          "amount_minor": 300,
+          "currency": "EUR"
+        }
+      },
+      "composition_precedence": [
+        "base",
+        "service",
+        "dynamic",
+        "rider_media_group",
+        "promotion"
+      ]
+    }
+  ],
+  "products": [
+    {
+      "id": "SINGLE",
+      "kind": "single",
+      "price_schedule_id": "base-price",
+      "charging_basis": "boarding",
+      "priority": 10,
+      "eligibility": {
+        "mode_ids": [
+          "bus"
+        ]
+      }
+    }
+  ],
+  "windows": [
+    {
+      "id": "service-day",
+      "type": "service_day",
+      "start_local_time": "04:30",
+      "straddle_rule": "obligation_start",
+      "finalization_lateness_seconds": 86400,
+      "grace_seconds": 0
+    }
+  ],
+  "caps": [],
+  "journey_rules": {
+    "leg_reconstruction": {
+      "mode": "single_tap",
+      "timeout_seconds": 7200,
+      "interlining": false
+    },
+    "transfers": [],
+    "out_of_station_interchanges": [],
+    "incomplete_journey": {
+      "action": "reject",
+      "correction_reopens": true
+    },
+    "pricing_basis": "boarding",
+    "stopover": {
+      "maximum_dwell_seconds": 0,
+      "on_exceed": "split_journey"
+    }
+  },
+  "embedded_tests": [
+    {
+      "name": "authored-case",
+      "evaluation_time": "2026-10-25T03:30:00+02:00",
+      "events": [],
+      "expected_total": {
+        "amount_minor": 600,
+        "currency": "EUR"
+      }
+    }
+  ]
+}

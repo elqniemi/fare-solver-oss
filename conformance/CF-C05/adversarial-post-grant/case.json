@@ -1,0 +1,12 @@
+{
+  "format_version": "1",
+  "family": "CF-C05",
+  "case": "adversarial-post-grant",
+  "taxonomy_ids": [
+    "C-05",
+    "W-01"
+  ],
+  "description": "A fourth eligible boarding after grant is covered without further charge.",
+  "evaluation_at": "2026-06-10T14:00:00+03:00",
+  "expected_decision_digest": "sha256:84b790e62421d68a53cdea6cbe4093daa18004ba3aae53416937e52d4a4992f6"
+}
