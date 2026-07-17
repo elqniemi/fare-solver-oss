@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 fare-solver-engine = { version = "0.1.0", path = "../../crates/engine" }
+money = { version = "0.1.0", path = "../../crates/money" }
 pyo3 = { version = "0.29.0", features = ["abi3-py310", "extension-module"] }
 
 [lints.rust]
