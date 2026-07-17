@@ -1,0 +1,4 @@
+restart_on_next_use=2026-07-03T12:00:00Z/2026-07-04T12:00:00Z
+tile_from_anchor=2026-07-03T00:00:00Z/2026-07-04T00:00:00Z
+dormant_observe=none
+dormant_activate=2026-07-03T12:00:00Z/2026-07-04T12:00:00Z

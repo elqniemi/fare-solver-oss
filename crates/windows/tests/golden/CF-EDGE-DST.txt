@@ -1,0 +1,6 @@
+spring_start=2026-03-28T22:00:00Z
+spring_end=2026-03-29T21:00:00Z
+spring_seconds=82800
+fall_start=2026-10-24T21:00:00Z
+fall_end=2026-10-25T22:00:00Z
+fall_seconds=90000

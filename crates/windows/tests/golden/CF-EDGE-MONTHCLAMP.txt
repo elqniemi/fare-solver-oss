@@ -1,0 +1,4 @@
+clamp_2026=2026-02-28
+overflow_2026=2026-03-03
+clamp_leap=2028-02-29
+overflow_leap=2028-03-02
