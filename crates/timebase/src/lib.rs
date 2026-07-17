@@ -420,6 +420,8 @@ pub enum TimeError {
     UnknownTzdbVersion(String),
     /// The selected timezone is unavailable in the embedded dataset.
     UnknownTimeZone(String),
+    /// Committed timezone bytes failed their internal integrity checks.
+    InvalidEmbeddedTzdb,
     /// The requested instant lies outside the exact embedded data horizon for a timezone.
     TzdbHorizonExceeded {
         /// Requested timezone name.
@@ -458,6 +460,9 @@ impl Display for TimeError {
                 write!(formatter, "unknown tzdb version: {version}")
             }
             Self::UnknownTimeZone(zone) => write!(formatter, "unknown embedded timezone: {zone}"),
+            Self::InvalidEmbeddedTzdb => {
+                formatter.write_str("embedded timezone database is invalid")
+            }
             Self::TzdbHorizonExceeded {
                 zone,
                 requested,
@@ -482,105 +487,180 @@ struct Transition {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ZoneData {
-    name: &'static str,
+struct ZoneData<'a> {
+    name: &'a str,
     initial_offset: i32,
-    transitions: &'static [Transition],
-    valid_from_utc: Option<i64>,
-    valid_until_utc: Option<i64>,
+    transitions: &'a [u8],
+    transition_count: u32,
+    valid_from_utc: i64,
+    valid_until_utc: i64,
 }
 
-const HELSINKI_VALID_FROM_UTC: i64 = 1_704_067_200;
-const HELSINKI_VALID_UNTIL_UTC: i64 = 1_830_297_600;
+impl<'a> ZoneData<'a> {
+    fn transitions(self) -> Result<TransitionIter<'a>, TimeError> {
+        let expected_length = usize::try_from(self.transition_count)
+            .map_err(|_| TimeError::InvalidEmbeddedTzdb)?
+            .checked_mul(12)
+            .ok_or(TimeError::InvalidEmbeddedTzdb)?;
+        if self.transitions.len() != expected_length {
+            return Err(TimeError::InvalidEmbeddedTzdb);
+        }
+        Ok(TransitionIter {
+            chunks: self.transitions.chunks_exact(12),
+        })
+    }
+}
 
-const HELSINKI_TRANSITIONS: &[Transition] = &[
-    Transition {
-        at_utc: 1_711_846_800,
-        offset_after: 10_800,
-    },
-    Transition {
-        at_utc: 1_729_990_800,
-        offset_after: 7_200,
-    },
-    Transition {
-        at_utc: 1_743_296_400,
-        offset_after: 10_800,
-    },
-    Transition {
-        at_utc: 1_761_440_400,
-        offset_after: 7_200,
-    },
-    Transition {
-        at_utc: 1_774_746_000,
-        offset_after: 10_800,
-    },
-    Transition {
-        at_utc: 1_792_890_000,
-        offset_after: 7_200,
-    },
-    Transition {
-        at_utc: 1_806_195_600,
-        offset_after: 10_800,
-    },
-    Transition {
-        at_utc: 1_824_944_400,
-        offset_after: 7_200,
-    },
-];
+struct TransitionIter<'a> {
+    chunks: std::slice::ChunksExact<'a, u8>,
+}
 
-const VERSIONED_2024_TRANSITIONS: &[Transition] = &[];
-const VERSIONED_2026_TRANSITIONS: &[Transition] = &[Transition {
-    at_utc: 946_684_800,
-    offset_after: 7_200,
-}];
+impl Iterator for TransitionIter<'_> {
+    type Item = Transition;
 
-const ZONES_2024A: &[ZoneData] = &[
-    ZoneData {
-        name: "Etc/UTC",
-        initial_offset: 0,
-        transitions: &[],
-        valid_from_utc: None,
-        valid_until_utc: None,
-    },
-    ZoneData {
-        name: "Europe/Helsinki",
-        initial_offset: 7_200,
-        transitions: HELSINKI_TRANSITIONS,
-        valid_from_utc: Some(HELSINKI_VALID_FROM_UTC),
-        valid_until_utc: Some(HELSINKI_VALID_UNTIL_UTC),
-    },
-    ZoneData {
-        name: "Test/Versioned",
-        initial_offset: 3_600,
-        transitions: VERSIONED_2024_TRANSITIONS,
-        valid_from_utc: None,
-        valid_until_utc: None,
-    },
-];
+    fn next(&mut self) -> Option<Self::Item> {
+        let bytes = self.chunks.next()?;
+        // `chunks_exact(12)` proves every indexed byte exists.
+        let at_utc = i64::from_be_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]);
+        let offset_after = i32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+        Some(Transition {
+            at_utc,
+            offset_after,
+        })
+    }
 
-const ZONES_2026A: &[ZoneData] = &[
-    ZoneData {
-        name: "Etc/UTC",
-        initial_offset: 0,
-        transitions: &[],
-        valid_from_utc: None,
-        valid_until_utc: None,
-    },
-    ZoneData {
-        name: "Europe/Helsinki",
-        initial_offset: 7_200,
-        transitions: HELSINKI_TRANSITIONS,
-        valid_from_utc: Some(HELSINKI_VALID_FROM_UTC),
-        valid_until_utc: Some(HELSINKI_VALID_UNTIL_UTC),
-    },
-    ZoneData {
-        name: "Test/Versioned",
-        initial_offset: 3_600,
-        transitions: VERSIONED_2026_TRANSITIONS,
-        valid_from_utc: None,
-        valid_until_utc: None,
-    },
-];
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.chunks.size_hint()
+    }
+}
+
+impl ExactSizeIterator for TransitionIter<'_> {}
+
+struct PackCursor<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+impl<'a> PackCursor<'a> {
+    const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, position: 0 }
+    }
+
+    fn take(&mut self, length: usize) -> Result<&'a [u8], TimeError> {
+        let end = self
+            .position
+            .checked_add(length)
+            .ok_or(TimeError::InvalidEmbeddedTzdb)?;
+        let result = self
+            .bytes
+            .get(self.position..end)
+            .ok_or(TimeError::InvalidEmbeddedTzdb)?;
+        self.position = end;
+        Ok(result)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, TimeError> {
+        self.take(1)?
+            .first()
+            .copied()
+            .ok_or(TimeError::InvalidEmbeddedTzdb)
+    }
+
+    fn read_u16(&mut self) -> Result<u16, TimeError> {
+        Ok(u16::from_be_bytes(
+            self.take(2)?
+                .try_into()
+                .map_err(|_| TimeError::InvalidEmbeddedTzdb)?,
+        ))
+    }
+
+    fn read_u32(&mut self) -> Result<u32, TimeError> {
+        Ok(u32::from_be_bytes(
+            self.take(4)?
+                .try_into()
+                .map_err(|_| TimeError::InvalidEmbeddedTzdb)?,
+        ))
+    }
+
+    fn read_i32(&mut self) -> Result<i32, TimeError> {
+        Ok(i32::from_be_bytes(
+            self.take(4)?
+                .try_into()
+                .map_err(|_| TimeError::InvalidEmbeddedTzdb)?,
+        ))
+    }
+
+    fn read_i64(&mut self) -> Result<i64, TimeError> {
+        Ok(i64::from_be_bytes(
+            self.take(8)?
+                .try_into()
+                .map_err(|_| TimeError::InvalidEmbeddedTzdb)?,
+        ))
+    }
+
+    fn read_string(&mut self) -> Result<&'a str, TimeError> {
+        let length = usize::from(self.read_u16()?);
+        std::str::from_utf8(self.take(length)?).map_err(|_| TimeError::InvalidEmbeddedTzdb)
+    }
+}
+
+fn lookup_zone(
+    pack: &'static [u8],
+    requested_zone: &str,
+    alias_depth: u8,
+) -> Result<ZoneData<'static>, TimeError> {
+    if alias_depth > 16 {
+        return Err(TimeError::InvalidEmbeddedTzdb);
+    }
+    let mut cursor = PackCursor::new(pack);
+    if cursor.take(PACK_MAGIC.len())? != PACK_MAGIC {
+        return Err(TimeError::InvalidEmbeddedTzdb);
+    }
+    let entry_count = cursor.read_u32()?;
+    for _ in 0..entry_count {
+        let name = cursor.read_string()?;
+        match cursor.read_u8()? {
+            0 => {
+                let initial_offset = cursor.read_i32()?;
+                let valid_from_utc = cursor.read_i64()?;
+                let valid_until_utc = cursor.read_i64()?;
+                let transition_count = cursor.read_u32()?;
+                let transition_length = usize::try_from(transition_count)
+                    .map_err(|_| TimeError::InvalidEmbeddedTzdb)?
+                    .checked_mul(12)
+                    .ok_or(TimeError::InvalidEmbeddedTzdb)?;
+                let transitions = cursor.take(transition_length)?;
+                if name == requested_zone {
+                    if valid_from_utc >= valid_until_utc {
+                        return Err(TimeError::InvalidEmbeddedTzdb);
+                    }
+                    return Ok(ZoneData {
+                        name,
+                        initial_offset,
+                        transitions,
+                        transition_count,
+                        valid_from_utc,
+                        valid_until_utc,
+                    });
+                }
+            }
+            1 => {
+                let target = cursor.read_string()?;
+                if name == requested_zone {
+                    return lookup_zone(pack, target, alias_depth + 1);
+                }
+            }
+            _ => return Err(TimeError::InvalidEmbeddedTzdb),
+        }
+    }
+    Err(TimeError::UnknownTimeZone(requested_zone.to_owned()))
+}
+
+const PACK_MAGIC: &[u8; 8] = b"FSTZDB1\0";
+const TZDATA_2024A: &[u8] = include_bytes!("../tzdb/tzdata2024a.bin");
+const TZDATA_2026A: &[u8] = include_bytes!("../tzdb/tzdata2026a.bin");
 
 /// A selected immutable subset of an embedded timezone database release.
 ///
@@ -589,7 +669,7 @@ const ZONES_2026A: &[ZoneData] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TimeZoneDatabase {
     version: &'static str,
-    zones: &'static [ZoneData],
+    pack: &'static [u8],
 }
 
 impl TimeZoneDatabase {
@@ -602,11 +682,11 @@ impl TimeZoneDatabase {
         match version {
             "2024a" => Ok(Self {
                 version: "2024a",
-                zones: ZONES_2024A,
+                pack: TZDATA_2024A,
             }),
             "2026a" => Ok(Self {
                 version: "2026a",
-                zones: ZONES_2026A,
+                pack: TZDATA_2026A,
             }),
             _ => Err(TimeError::UnknownTzdbVersion(version.to_owned())),
         }
@@ -634,7 +714,7 @@ impl TimeZoneDatabase {
         let data = self.zone(zone)?;
         ensure_in_horizon(data, instant.unix_seconds())?;
         let mut offset = data.initial_offset;
-        for transition in data.transitions {
+        for transition in data.transitions()? {
             if instant.unix_seconds() < transition.at_utc {
                 break;
             }
@@ -675,7 +755,7 @@ impl TimeZoneDatabase {
     ) -> Result<Instant, TimeError> {
         let data = self.zone(zone)?;
         let local_seconds = date_time_to_epoch(local)?;
-        let offsets = possible_offsets(data);
+        let offsets = possible_offsets(data)?;
         let mut matches = Vec::new();
         for offset_seconds in offsets {
             let unix_seconds = local_seconds
@@ -704,11 +784,8 @@ impl TimeZoneDatabase {
         }
     }
 
-    fn zone(self, zone: &str) -> Result<&'static ZoneData, TimeError> {
-        self.zones
-            .iter()
-            .find(|candidate| candidate.name == zone)
-            .ok_or_else(|| TimeError::UnknownTimeZone(zone.to_owned()))
+    fn zone(self, zone: &str) -> Result<ZoneData<'static>, TimeError> {
+        lookup_zone(self.pack, zone, 0)
     }
 }
 
@@ -860,30 +937,26 @@ pub fn add_years(
     add_months(date, months, clamping)
 }
 
-fn possible_offsets(zone: &ZoneData) -> Vec<i32> {
+fn possible_offsets(zone: ZoneData<'_>) -> Result<Vec<i32>, TimeError> {
     let mut offsets = vec![zone.initial_offset];
-    for transition in zone.transitions {
+    for transition in zone.transitions()? {
         if !offsets.contains(&transition.offset_after) {
             offsets.push(transition.offset_after);
         }
     }
     offsets.sort_unstable();
-    offsets
+    Ok(offsets)
 }
 
-fn ensure_in_horizon(zone: &ZoneData, unix_seconds: i64) -> Result<(), TimeError> {
-    let before_start = zone
-        .valid_from_utc
-        .is_some_and(|valid_from| unix_seconds < valid_from);
-    let at_or_after_end = zone
-        .valid_until_utc
-        .is_some_and(|valid_until| unix_seconds >= valid_until);
+fn ensure_in_horizon(zone: ZoneData<'_>, unix_seconds: i64) -> Result<(), TimeError> {
+    let before_start = unix_seconds < zone.valid_from_utc;
+    let at_or_after_end = unix_seconds >= zone.valid_until_utc;
     if before_start || at_or_after_end {
         Err(TimeError::TzdbHorizonExceeded {
             zone: zone.name.to_owned(),
             requested: unix_seconds,
-            valid_from: zone.valid_from_utc,
-            valid_until: zone.valid_until_utc,
+            valid_from: Some(zone.valid_from_utc),
+            valid_until: Some(zone.valid_until_utc),
         })
     } else {
         Ok(())
@@ -891,7 +964,7 @@ fn ensure_in_horizon(zone: &ZoneData, unix_seconds: i64) -> Result<(), TimeError
 }
 
 fn resolve_nonexistent(
-    zone: &ZoneData,
+    zone: ZoneData<'_>,
     local_seconds: i64,
     nanosecond: u32,
     resolution: LocalTimeResolution,
@@ -901,7 +974,7 @@ fn resolve_nonexistent(
     }
 
     let mut offset_before = zone.initial_offset;
-    for transition in zone.transitions {
+    for transition in zone.transitions()? {
         let offset_after = transition.offset_after;
         if offset_after > offset_before {
             let gap_start = transition
@@ -1253,14 +1326,17 @@ mod tests {
 
     #[test]
     fn selected_tzdb_version_changes_historical_boundary() -> Result<(), TimeError> {
-        let local = LocalDateTime::new(LocalDate::new(2001, 1, 1)?, LocalTime::MIDNIGHT);
+        // Paraguay adopted permanent UTC-03 after tzdata 2024a was published. In 2024a the
+        // compiled rules still move Asuncion back to UTC-04 on 2025-03-23; 2026a records the
+        // enacted rule and remains at UTC-03.
+        let local = LocalDateTime::new(LocalDate::new(2025, 3, 24)?, LocalTime::MIDNIGHT);
         let old = TimeZoneDatabase::load("2024a")?.local_to_instant(
-            "Test/Versioned",
+            "America/Asuncion",
             local,
             LocalTimeResolution::REJECT,
         )?;
         let revised = TimeZoneDatabase::load("2026a")?.local_to_instant(
-            "Test/Versioned",
+            "America/Asuncion",
             local,
             LocalTimeResolution::REJECT,
         )?;
@@ -1380,14 +1456,49 @@ mod tests {
     #[test]
     fn bounded_zone_fails_outside_exact_embedded_horizon() -> Result<(), TimeError> {
         let tzdb = TimeZoneDatabase::load("2026a")?;
-        let outside = Instant::parse_rfc3339("2028-07-01T00:00:00Z")?;
+        let supported = Instant::parse_rfc3339("2028-07-01T00:00:00Z")?;
+        assert_eq!(
+            tzdb.offset_at("Europe/Helsinki", supported)?,
+            UtcOffset::from_seconds(10_800)?
+        );
+
+        let outside = Instant::parse_rfc3339("2101-01-01T00:00:00Z")?;
         assert!(matches!(
             tzdb.offset_at("Europe/Helsinki", outside),
             Err(TimeError::TzdbHorizonExceeded { .. })
         ));
+        assert!(matches!(
+            tzdb.offset_at("Etc/UTC", outside),
+            Err(TimeError::TzdbHorizonExceeded { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn embedded_release_contains_world_policy_zones_and_links() -> Result<(), TimeError> {
+        let tzdb = TimeZoneDatabase::load("2026a")?;
+        let instant = Instant::parse_rfc3339("2026-07-17T12:00:00Z")?;
+        for zone in [
+            "Africa/Johannesburg",
+            "America/New_York",
+            "Asia/Singapore",
+            "Australia/Sydney",
+            "Europe/Amsterdam",
+            "Europe/Berlin",
+            "Europe/Helsinki",
+            "Europe/London",
+            "Pacific/Auckland",
+            "US/Eastern",
+        ] {
+            tzdb.offset_at(zone, instant)?;
+        }
         assert_eq!(
-            tzdb.offset_at("Etc/UTC", outside)?,
-            UtcOffset::from_seconds(0)?
+            tzdb.offset_at("US/Eastern", instant)?,
+            tzdb.offset_at("America/New_York", instant)?
+        );
+        assert_eq!(
+            tzdb.offset_at("Mars/Olympus_Mons", instant),
+            Err(TimeError::UnknownTimeZone("Mars/Olympus_Mons".to_owned()))
         );
         Ok(())
     }
