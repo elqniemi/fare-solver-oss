@@ -121,3 +121,21 @@ storage). No pandas/numpy dependency; `Decision.to_dict()` output is designed to
 - Import-to-first-solve ≤ 5 lines (the quickstart above); no configuration objects, no builders.
 - Wheel builds are reproducible and signed alongside the Rust release artifacts (DEVX tasks).
 - Semantic versioning in lockstep with the engine: `fare-solver` X.Y.Z wraps engine X.Y.Z.
+
+## Executable M1 smoke example
+
+The following example is executed with Python's doctest runner from the repository root:
+
+```python
+>>> from pathlib import Path
+>>> import json
+>>> import fare_solver as fs
+>>> case = Path("conformance/CF-P01/flat-single")
+>>> policy = fs.Policy.from_json_path(case / "policy.json")
+>>> events = [fs.Event.from_dict(value) for value in json.loads((case / "events.json").read_text())]
+>>> decision = fs.solve(policy, events, at="2026-03-10T10:00:00Z")
+>>> decision.total == fs.Money(300, "EUR")
+True
+>>> decision.explanation.summary_code
+'FLAT_FARE_SELECTED'
+```

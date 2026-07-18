@@ -285,7 +285,9 @@ version = "0.1.0"
 dependencies = [
  "fare-solver-engine",
  "money",
+ "policy-core",
  "pyo3",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,15 +1,30 @@
 # fare-solver for Python
 
-Python bindings for the exact, deterministic fare-solver engine.
-
-The package is named `fare-solver` and imported as `fare_solver`. It contains no fare logic: the
-extension marshals Python values to the same Rust engine used by the native and Wasm interfaces.
-The PY-01 scaffold exposes only the linked engine version:
+Python bindings for the exact, deterministic Fare Solver engine. The package contains no fare
+logic: it marshals typed values to the same Rust engine used by native, C, Wasm, and managed hosts.
 
 ```python
+from pathlib import Path
+import json
 import fare_solver as fs
 
-assert fs.engine_version() == "0.1.0"
+case = Path("conformance/CF-P01/flat-single")
+policy = fs.Policy.from_json_path(case / "policy.json")
+events = [fs.Event.from_dict(value) for value in json.loads((case / "events.json").read_text())]
+decision = fs.solve(policy, events, at="2026-03-10T10:00:00Z")
+
+assert decision.total == fs.Money(300, "EUR")
+assert decision.explanation.summary_code == "FLAT_FARE_SELECTED"
 ```
 
-The complete normative API is documented in `docs/PYTHON-API.md` in the source repository.
+Money accepts integer minor units only, timestamps require an explicit UTC offset, all core values
+are immutable, and policy failures include machine-readable issues with JSON Pointers. Compiled IR
+round-trips with `Policy.save_ir()` and `Policy.from_ir_path()`.
+
+Run the installed engine against the complete contract corpus with:
+
+```python
+assert fs.conformance.run("conformance") == 28
+```
+
+The normative API and error taxonomy are documented in `docs/PYTHON-API.md`.

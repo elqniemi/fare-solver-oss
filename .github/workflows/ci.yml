@@ -161,7 +161,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.83.0
-      - run: python -m pip install maturin==1.13.3 pytest
+      - run: python -m pip install maturin==1.13.3 pytest mypy
       - run: maturin build --locked --manifest-path bindings/python/Cargo.toml --out wheelhouse
       - shell: bash
         run: python scripts/check-python-wheel.py wheelhouse/*.whl
@@ -169,4 +169,14 @@ jobs:
         run: python -m pip install wheelhouse/*.whl
       - run: python -m pip check
       - run: python -m pytest bindings/python/tests
+      - run: mypy --strict examples/python-quickstart.py
+      - run: python -m doctest docs/PYTHON-API.md
+      - run: python examples/python-quickstart.py
+      - if: runner.os == 'Linux' && matrix.python == '3.13'
+        run: python -m pip install nbconvert ipykernel pandas
+      - if: runner.os == 'Linux' && matrix.python == '3.13'
+        run: >-
+          jupyter nbconvert --to notebook --execute examples/python-quickstart.ipynb
+          --output "${{ runner.temp }}/python-quickstart.executed.ipynb"
+          --ExecutePreprocessor.cwd="${{ github.workspace }}"
       - run: python scripts/smoke-python-install.py
