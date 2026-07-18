@@ -28,10 +28,10 @@ Exit: repo builds green in CI; fare v1 and FAIP v1 contracts in `spec/` merged; 
   lint/breaking, kernel-dependency-direction lint (G-01), maturin build smoke job;
   `CONTRIBUTING.md` with branch protection + review rules.
 - DoD:
-  - [ ] CI green on `cargo build/clippy/test --workspace`, `cargo deny check`, `buf lint`.
-  - [ ] Dependency-direction lint fails when a kernel crate imports `transit-*` (proved by a
+  - [x] CI green on `cargo build/clippy/test --workspace`, `cargo deny check`, `buf lint`.
+  - [x] Dependency-direction lint fails when a kernel crate imports `transit-*` (proved by a
         temporary red commit in the PR).
-  - [ ] `maturin build` produces an installable (stub) wheel in CI.
+  - [x] `maturin build` produces an installable (stub) wheel in CI.
 
 ### SPEC-01 — Canonical fare-event schema v1
 - Deps: REPO-01
@@ -41,9 +41,9 @@ Exit: repo builds green in CI; fare v1 and FAIP v1 contracts in `spec/` merged; 
   (P-04/P-05), quoted-price attachment (P-10/P-11); ordering + quarantine rules in
   `spec/events.md`.
 - DoD:
-  - [ ] `buf lint` + breaking baseline pass; Rust codegen compiles.
-  - [ ] ≥ 12 example events (one per J-01 type) validate in CI.
-  - [ ] Ordering + quarantine rule table in `spec/events.md` with one example each.
+  - [x] `buf lint` + breaking baseline pass; Rust codegen compiles.
+  - [x] ≥ 12 example events (one per J-01 type) validate in CI.
+  - [x] Ordering + quarantine rule table in `spec/events.md` with one example each.
 
 ### SPEC-02 — Policy package schema v1 (full taxonomy)
 - Deps: REPO-01
@@ -55,11 +55,11 @@ Exit: repo builds green in CI; fare v1 and FAIP v1 contracts in `spec/` merged; 
   pass validity reusing window objects; carnets/stored value; price-schedule indirection; group
   products; embedded tests. **No defaults on money-relevant fields.**
 - DoD:
-  - [ ] Coverage table `spec/policy-coverage.md` maps every taxonomy ID → JSON pointer; CI fails
+  - [x] Coverage table `spec/policy-coverage.md` maps every taxonomy ID → JSON pointer; CI fails
         on unmapped IDs.
-  - [ ] ≥ 10 archetype example policies (HSL, TfL, Opal, OMNY, SG-distance, D-Ticket, OD-matrix,
+  - [x] ≥ 10 archetype example policies (HSL, TfL, Opal, OMNY, SG-distance, D-Ticket, OD-matrix,
         first-use day ticket, billing-cycle, N-of-M) validate in CI.
-  - [ ] Negative fixtures: negative price, defaulted accrual basis, undeclared cap precedence,
+  - [x] Negative fixtures: negative price, defaulted accrual basis, undeclared cap precedence,
         missing clamping rule — each rejected.
 
 ### SPEC-03 — Decision, ledger, explanation schema v1
@@ -70,22 +70,22 @@ Exit: repo builds green in CI; fare v1 and FAIP v1 contracts in `spec/` merged; 
   manual_adjustment, clearing_allocation, period_finalization, period_revision, tier_discount,
   deductible_progress; explanation graph; finality states; semantics per type in
   `spec/ledger.md`.
-- DoD: [ ] codegen compiles; [ ] example decision validates; [ ] every ledger type has constant +
+- DoD: [x] codegen compiles; [x] example decision validates; [x] every ledger type has constant +
   example + one-sentence semantics.
 
 ### SPEC-04 — Engine boundary contract (FFI/Wasm)
 - Deps: SPEC-01, SPEC-02, SPEC-03
 - Do: `SolveRequest`/`SolveResponse` protos; C header `fare_solver.h`; Wasm export contract;
   stable numeric error taxonomy; versioning rules in `spec/ffi.md`.
-- DoD: [ ] header compiles `-std=c11 -Wall -Werror`; [ ] error codes enumerated and frozen;
-  [ ] `spec/ffi.md` merged.
+- DoD: [x] header compiles `-std=c11 -Wall -Werror`; [x] error codes enumerated and frozen;
+  [x] `spec/ffi.md` merged.
 
 ### SPEC-05 — Conformance format + canonical JSON
 - Deps: SPEC-01, SPEC-02, SPEC-03
 - Do: `spec/conformance.md` (vector layout `conformance/<family>/<case>/`, expected decision
   bytes, per-family `DERIVATION.md` requirement); `spec/canonical-json.md` (RFC 8785 profile,
   policy/epoch digest computation).
-- DoD: [ ] two hand-written vectors parseable by a stub loader; [ ] digest fixtures reproduced by
+- DoD: [x] two hand-written vectors parseable by a stub loader; [x] digest fixtures reproduced by
   an independent script (python/jq) in CI, not only by engine code.
 
 ### AGENT-01 — Fare Agent Interop Profile v1 contracts
@@ -99,15 +99,15 @@ Exit: repo builds green in CI; fare v1 and FAIP v1 contracts in `spec/` merged; 
   fields. Natural-language content is non-authoritative and agent metadata never enters
   `SolveRequest`.
 - DoD:
-  - [ ] Every tool and skill maps to one existing domain operation and declares input schema,
+  - [x] Every tool and skill maps to one existing domain operation and declares input schema,
         output schema, operation class, required scope, side-effect semantics, idempotency policy,
         and canonical error codes; CI fails on an incomplete catalog row.
-  - [ ] `conformance/agent/` contains hand-authored fixtures for discovery, tool/resource calls,
+  - [x] `conformance/agent/` contains hand-authored fixtures for discovery, tool/resource calls,
         A2A task/artifact mapping, version mismatch, structured validation feedback, duplicate
         mutation conflict, hostile free-text/metadata, and byte-preserving decision output.
-  - [ ] JSON Schema and protobuf references resolve without copied fare definitions; RFC 8785
+  - [x] JSON Schema and protobuf references resolve without copied fare definitions; RFC 8785
         digest fixtures are reproducible by an independent script.
-  - [ ] Security profile states that tool annotations/A2A metadata are untrusted, tenant identity
+  - [x] Security profile states that tool annotations/A2A metadata are untrusted, tenant identity
         comes only from credentials, tokens are audience-bound and never passed through, and
         privileged operations cannot bypass established human/two-person approval workflows.
 
@@ -115,33 +115,33 @@ Exit: repo builds green in CI; fare v1 and FAIP v1 contracts in `spec/` merged; 
 - Deps: REPO-01
 - Do: all crates from ARCHITECTURE §3.5 with documented stub APIs; workspace lints
   (`forbid(unsafe_code)` except `ffi`); `deny.toml`; MSRV pin.
-- DoD: [ ] builds + clippy green; [ ] each `lib.rs` states purity contract and taxonomy IDs.
+- DoD: [x] builds + clippy green; [x] each `lib.rs` states purity contract and taxonomy IDs.
 
 ### ENG-02 — `money` crate
 - Deps: ENG-01
-- DoD: [ ] checked integer arithmetic only, rounding modes incl. per-currency points;
-  [ ] property tests (sum associativity, rounding idempotence, overflow always errors);
-  [ ] no `f32/f64` (grep-enforced in CI); [ ] 100% branch coverage on rounding.
+- DoD: [x] checked integer arithmetic only, rounding modes incl. per-currency points;
+  [x] property tests (sum associativity, rounding idempotence, overflow always errors);
+  [x] no `f32/f64` (grep-enforced in CI); [x] 100% branch coverage on rounding.
 
 ### ENG-03 — `timebase` crate
 - Deps: ENG-01
 - Do: mandatory-offset instants; embedded multi-version tzdb; service-day calendar (W-01);
   calendar arithmetic with explicit clamping; holiday calendars.
-- DoD: [ ] golden tests for 23h/25h service days, month-end clamp, leap day; [ ] offset-less
-  parse is a typed error; [ ] test proves tzdb version selection changes a historical boundary.
+- DoD: [x] golden tests for 23h/25h service days, month-end clamp, leap day; [x] offset-less
+  parse is a typed error; [x] test proves tzdb version selection changes a historical boundary.
 
 ### ENG-04 — `windows` crate (W-01…W-12)
 - Deps: ENG-03
-- DoD: [ ] one property module + one golden file per W-ID (12 each) incl. `CF-EDGE-DST`,
-  `CF-EDGE-MONTHCLAMP` fixtures; [ ] W-06 expiry modes (`restart_on_next_use | tile_from_anchor
-  | dormant`) covered; [ ] rolling-occupancy bound API (certificate input) tested; [ ] fuzz
+- DoD: [x] one property module + one golden file per W-ID (12 each) incl. `CF-EDGE-DST`,
+  `CF-EDGE-MONTHCLAMP` fixtures; [x] W-06 expiry modes (`restart_on_next_use | tile_from_anchor
+  | dormant`) covered; [x] rolling-occupancy bound API (certificate input) tested; [x] fuzz
   target 10 min in CI cron, no panics.
 
 ### DEVX-01 — Conformance byte-equality gate
 - Deps: SPEC-05
 - Do: CI job: build native + wasm, run all vectors, diff byte equality. (The cloud repo extends
   this to the wazero path against the pinned corpus — see root PLAN gates.)
-- DoD: [ ] runs on stub vectors; [ ] proved to fail on a deliberately divergent build.
+- DoD: [x] runs on stub vectors; [x] proved to fail on a deliberately divergent build.
 
 ---
 
@@ -156,36 +156,36 @@ the same canonical decision bytes; quickstart notebook and agent example run.
 
 ### ENG-05 — Policy model + compiler MVP
 - Deps: SPEC-02, ENG-02, ENG-03, ENG-04
-- DoD: [ ] `fare policy compile` emits IR + digest + real certificate for the M1 subset;
-  [ ] out-of-subset constructs fail with machine-readable unsupported-feature errors (test);
-  [ ] formatting-invariant digests (canonical JSON test).
+- DoD: [x] `fare policy compile` emits IR + digest + real certificate for the M1 subset;
+  [x] out-of-subset constructs fail with machine-readable unsupported-feature errors (test);
+  [x] formatting-invariant digests (canonical JSON test).
 
 ### ENG-06 — Journey reconstruction MVP
 - Deps: SPEC-01, ENG-03
-- DoD: [ ] golden tests: pairing, single-tap, timeout closure, out-of-order replay identical;
-  [ ] property: legs invariant under event arrival permutation.
+- DoD: [x] golden tests: pairing, single-tap, timeout closure, out-of-order replay identical;
+  [x] property: legs invariant under event arrival permutation.
 
 ### ENG-07 — Solver kernel MVP
 - Deps: ENG-05, ENG-06
-- DoD: [ ] `CF-SYS-HSL` + `CF-EDGE-TIEBREAK` pass; [ ] brute-force exactness oracle property test
-  (≤ 8 obligations); [ ] ledger prefix-monotonicity property; [ ] determinism under
-  iteration-order shuffling; [ ] fuel exhaustion → typed error, never a partial plan.
+- DoD: [x] `CF-SYS-HSL` + `CF-EDGE-TIEBREAK` pass; [x] brute-force exactness oracle property test
+  (≤ 8 obligations); [x] ledger prefix-monotonicity property; [x] determinism under
+  iteration-order shuffling; [x] fuel exhaustion → typed error, never a partial plan.
 
 ### ENG-08 — Explanation engine MVP
 - Deps: ENG-07
-- DoD: [ ] every ledger entry in CF-SYS-HSL walks to ≥ 1 rule + ≥ 1 event; [ ] explanation bytes
+- DoD: [x] every ledger entry in CF-SYS-HSL walks to ≥ 1 rule + ≥ 1 event; [x] explanation bytes
   included in conformance equality.
 
 ### ENG-09 — FFI + Wasm builds
 - Deps: SPEC-04, ENG-07
-- DoD: [ ] C smoke test in CI matches CLI output; [ ] wasm byte-identical to native on all
-  vectors (DEVX-01); [ ] every `unsafe` block documented in `crates/ffi/UNSAFE.md`.
+- DoD: [x] C smoke test in CI matches CLI output; [x] wasm byte-identical to native on all
+  vectors (DEVX-01); [x] every `unsafe` block documented in `crates/ffi/UNSAFE.md`.
 
 ### ENG-10 — CLI
 - Deps: ENG-05, ENG-07, ENG-08
-- DoD: [ ] `fare policy compile|digest`, `fare solve`, `fare explain`,
-  `fare conformance run` work via proto or JSON stdin/stdout; [ ] demo script in `examples/`
-  runs in CI; [ ] `--help` complete.
+- DoD: [x] `fare policy compile|digest`, `fare solve`, `fare explain`,
+  `fare conformance run` work via proto or JSON stdin/stdout; [x] demo script in `examples/`
+  runs in CI; [x] `--help` complete.
 
 ### AGENT-02 — Local MCP server vertical slice
 - Deps: AGENT-01, ENG-10, CONF-01
@@ -194,23 +194,23 @@ the same canonical decision bytes; quickstart notebook and agent example run.
   `fare.explain` tools plus versioned schema/taxonomy resources. Return the canonical typed domain
   payload in `structuredContent`; any text content is a concise non-authoritative rendering.
 - DoD:
-  - [ ] MCP initialization, capability negotiation, tool/resource discovery, pagination, calls,
+  - [x] MCP initialization, capability negotiation, tool/resource discovery, pagination, calls,
         cancellation, and typed error paths pass `conformance/agent/` through two independent MCP
         clients.
-  - [ ] `CF-SYS-HSL` invoked through MCP produces authoritative decision bytes identical to CLI,
+  - [x] `CF-SYS-HSL` invoked through MCP produces authoritative decision bytes identical to CLI,
         native, Wasm, and Python; request/session IDs and ambient time cannot affect the result.
-  - [ ] Unknown fields, float money, offset-less time, missing explicit evaluation time, prompt-
+  - [x] Unknown fields, float money, offset-less time, missing explicit evaluation time, prompt-
         injection-shaped strings in data fields, and unsupported protocol versions fail with
         stable machine-readable errors and no partial result.
-  - [ ] Purity lint proves `engine` and kernel crates do not import `mcp-server`; the adapter has
+  - [x] Purity lint proves `engine` and kernel crates do not import `mcp-server`; the adapter has
         no model SDK, network transport, hidden policy defaults, sampling, or autonomous loop.
 
 ### PY-01 — Python bindings scaffold
 - Deps: SPEC-04, ENG-01 (parallel with ENG-05…08)
 - Do: `bindings/python` PyO3 crate + maturin; abi3 ≥ 3.10; wheel matrix (manylinux x86_64/aarch64,
   macOS universal2 or x86_64+arm64, Windows x86_64); `py.typed` + stub skeleton; CI wheel builds.
-- DoD: [ ] `pip install` of CI-built wheel + `import fare_solver` + `fs.engine_version()` works
-  on all matrix targets; [ ] sdist builds from a clean checkout.
+- DoD: [x] `pip install` of CI-built wheel + `import fare_solver` + `fs.engine_version()` works
+  on all matrix targets; [x] sdist builds from a clean checkout.
 
 ### PY-02 — Core Python API
 - Deps: PY-01, ENG-09 (engine crate API), docs/PYTHON-API.md
@@ -219,25 +219,25 @@ the same canonical decision bytes; quickstart notebook and agent example run.
   `price_epochs=`, `Decision` (total, ledger, entitlements, plan, explanation, snapshot,
   to_dict), typed exceptions with `.code` and `.issues[*].json_pointer`.
 - DoD:
-  - [ ] Python conformance runner executes the **full corpus** and asserts decision equality —
+  - [x] Python conformance runner executes the **full corpus** and asserts decision equality —
         wired into DEVX-01 as a third path.
-  - [ ] Naive datetime → immediate typed error (test); float money is unrepresentable (API takes
+  - [x] Naive datetime → immediate typed error (test); float money is unrepresentable (API takes
         int minor units only).
-  - [ ] Every example in `docs/PYTHON-API.md` runs as a doctest in CI.
-  - [ ] `simulate()` releases the GIL; parallel speedup demonstrated in a benchmark test.
+  - [x] Every example in `docs/PYTHON-API.md` runs as a doctest in CI.
+  - [x] `simulate()` releases the GIL; parallel speedup demonstrated in a benchmark test.
 
 ### PY-03 — Typing, docs, examples
 - Deps: PY-02
-- DoD: [ ] `mypy --strict` passes on stubs + examples; [ ] quickstart README section +
+- DoD: [x] `mypy --strict` passes on stubs + examples; [x] quickstart README section +
   example notebook (policy authoring with PolicyError feedback loop, cap exploration, pandas
-  handoff) executed in CI; [ ] API reference generated and published with the repo docs.
+  handoff) executed in CI; [x] API reference generated and published with the repo docs.
 
 ### CONF-01 — M1 conformance families
 - Deps: SPEC-05 (authorable immediately)
 - Do: `CF-P01`, minimal `CF-P02`, `CF-J03`, `CF-W01`, `CF-C05(grant)`, `CF-SYS-HSL`,
   `CF-EDGE-TIEBREAK`, `CF-EDGE-REPLAY`, `CF-EDGE-DST(W-01)`. Expected values hand-derived per
   family `DERIVATION.md` — never generated from the engine.
-- DoD: [ ] ≥ 3 cases per family incl. one adversarial; [ ] derivations reviewed; [ ] pass on
+- DoD: [x] ≥ 3 cases per family incl. one adversarial; [x] derivations reviewed; [x] pass on
   native + wasm + Python.
 
 ---
