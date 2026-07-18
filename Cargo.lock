@@ -251,6 +251,10 @@ name = "fare-solver-ffi"
 version = "0.1.0"
 dependencies = [
  "fare-solver-engine",
+ "fare-solver-proto-smoke",
+ "policy-core",
+ "prost",
+ "sha2",
 ]
 
 [[package]]
