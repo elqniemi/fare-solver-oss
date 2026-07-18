@@ -9,5 +9,5 @@
   ],
   "description": "Equal total cost resolves to the plan with fewer charge-producing actions.",
   "evaluation_at": "2026-03-10T09:00:00Z",
-  "expected_decision_digest": "sha256:b4adedb8c052ab1b5c591f1a5f1376594d1b8c6bcfaa8d5d3feab759ee02f537"
+  "expected_decision_digest": "sha256:c7c400ad9b9100b3411e034f92ef20455ed2b4fc8500ef986c07327a26738cb4"
 }

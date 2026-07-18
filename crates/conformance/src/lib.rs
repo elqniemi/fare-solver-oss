@@ -19,32 +19,35 @@ const CASE_FILES: [&str; 5] = [
     "policy.json",
 ];
 
-/// Canonical expected bytes exposed by the temporary fixture-backed evaluator.
+/// One complete trusted input embedded for the no-filesystem Wasm conformance host.
 #[derive(Debug, PartialEq, Eq)]
-pub struct StubCase {
+pub struct EmbeddedCase {
     /// Stable `<family>/<case>` identity.
     pub identity: &'static str,
-    /// Fare Solver JCS bytes of the hand-authored expected Decision.
-    pub expected_decision: &'static [u8],
+    /// Canonical authored policy JSON.
+    pub policy_json: &'static [u8],
+    /// Independently fixed compiled IR input.
+    pub compiled_ir: &'static [u8],
+    /// Canonical submitted-event array, including declared duplicates.
+    pub events_json: &'static [u8],
+    /// Explicit evaluation instant.
+    pub evaluation_time: &'static str,
 }
 
-mod generated_stub_vectors {
-    use super::StubCase;
+mod generated_vectors {
+    use super::EmbeddedCase;
 
-    include!(concat!(env!("OUT_DIR"), "/stub_vectors.rs"));
+    include!(concat!(env!("OUT_DIR"), "/embedded_vectors.rs"));
 
-    pub(super) fn cases() -> &'static [StubCase] {
+    pub(super) fn cases() -> &'static [EmbeddedCase] {
         CASES
     }
 }
 
-/// Return all fixture-backed stub outputs in deterministic corpus order.
-///
-/// This is a DEVX-01 transport adapter, not fare evaluation. ENG-07 replaces this evaluator with
-/// the engine while retaining the corpus, canonical byte comparison, and native/Wasm hosts.
+/// Return embedded conformance inputs in deterministic corpus order.
 #[must_use]
-pub fn fixture_backed_stub_cases() -> &'static [StubCase] {
-    generated_stub_vectors::cases()
+pub fn embedded_cases() -> &'static [EmbeddedCase] {
+    generated_vectors::cases()
 }
 
 /// Closed v1 metadata from a conformance case's `case.json`.
@@ -361,14 +364,14 @@ pub fn engine_version() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{fixture_backed_stub_cases, load_corpus, resolve_submitted_events};
+    use super::{embedded_cases, load_corpus, resolve_submitted_events};
     use serde_json::json;
     use std::collections::BTreeSet;
     use std::error::Error;
     use std::path::Path;
 
     #[test]
-    fn stub_loader_parses_hand_authored_vectors() -> Result<(), Box<dyn Error>> {
+    fn loader_and_embedded_inputs_match_hand_authored_vectors() -> Result<(), Box<dyn Error>> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
         let cases = load_corpus(&root)?;
         let identities = cases
@@ -383,11 +386,11 @@ mod tests {
             identities.iter().collect::<BTreeSet<_>>().len()
         );
         assert!(cases.iter().all(|case| !case.compiled_ir.is_empty()));
-        let stub_identities = fixture_backed_stub_cases()
+        let embedded_identities = embedded_cases()
             .iter()
             .map(|case| case.identity)
             .collect::<Vec<_>>();
-        assert_eq!(stub_identities, identities);
+        assert_eq!(embedded_identities, identities);
         let duplicate = cases
             .iter()
             .find(|case| case.manifest.case_name == "identical-duplicate-dedup")

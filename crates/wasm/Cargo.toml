@@ -10,13 +10,19 @@ repository.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-conformance-stub = ["dep:fare-solver-conformance", "dep:wasm-bindgen"]
-conformance-divergent-stub = ["conformance-stub"]
+conformance = ["dep:fare-solver-conformance"]
+conformance-divergent = ["conformance"]
 
 [dependencies]
-fare-solver-conformance = { version = "0.1.0", path = "../conformance", optional = true }
-fare-solver-engine = { version = "0.1.0", path = "../engine" }
-wasm-bindgen = { version = "=0.2.100", optional = true }
+fare-solver-conformance = { version = "0.1.0", path = "../conformance", optional = true, default-features = false }
+fare-solver-engine = { version = "0.1.0", path = "../engine", default-features = false, features = ["conformance"] }
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+expect_used = "deny"
+unwrap_used = "deny"

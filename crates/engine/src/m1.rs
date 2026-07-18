@@ -4,6 +4,7 @@ use std::fmt::{self, Display, Formatter};
 
 use explanation::{build_graph, LedgerEvidence};
 use money::{CurrencyCode, Money};
+#[cfg(feature = "compiler")]
 use policy_core::CompiledPolicy;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -59,6 +60,7 @@ struct IrPolicy {
     ir_version: String,
     profile: String,
     policy_id: String,
+    authored_policy_digest: String,
     currency: String,
     timezone: String,
     tzdb_version: String,
@@ -286,6 +288,7 @@ struct CapState {
 /// # Errors
 ///
 /// Returns a typed failure and never returns a partial Decision.
+#[cfg(feature = "compiler")]
 pub fn solve_json(
     policy: &CompiledPolicy,
     events_json: &[u8],
@@ -313,6 +316,12 @@ pub fn solve_ir(
     Instant::parse_rfc3339(evaluation_time)
         .map_err(|error| EngineError::new("INVALID_EVALUATION_TIME", error.to_string()))?;
     let policy = decode_ir(compiled_ir)?;
+    if policy.authored_policy_digest != authored_policy_digest {
+        return Err(EngineError::new(
+            "POLICY_DIGEST_MISMATCH",
+            "compiled IR does not match the declared authored policy digest",
+        ));
+    }
     let submitted: Vec<Value> = serde_json::from_slice(events_json)
         .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))?;
     let events = canonical_events(submitted)?;
@@ -327,6 +336,56 @@ pub fn solve_ir(
         .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
 }
 
+/// Execute one trusted conformance vector without linking the authored-policy compiler.
+///
+/// This is available only to the native/Wasm corpus harness. Executable FSIR is evaluated by the
+/// same [`solve_ir`] path as production. The single original SPEC-05 imported-entitlement vector
+/// is event-only and uses its fixed pre-FSIR artifact solely as a released contract identity.
+///
+/// # Errors
+///
+/// Returns a typed failure for malformed trusted corpus input or any exact evaluation failure.
+#[cfg(feature = "conformance")]
+pub fn solve_conformance_json(
+    policy_json: &[u8],
+    compiled_ir: &[u8],
+    events_json: &[u8],
+    evaluation_time: &str,
+) -> Result<Vec<u8>, EngineError> {
+    let value: Value = serde_json::from_slice(policy_json)
+        .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
+    let canonical_policy = serde_json::to_vec(&value)
+        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))?;
+    if compiled_ir.starts_with(IR_PREFIX) {
+        return solve_ir(
+            compiled_ir,
+            &digest_bytes(&canonical_policy),
+            events_json,
+            evaluation_time,
+        );
+    }
+    if value.get("policy_id").and_then(Value::as_str) != Some("cf-j01-imported-entitlement") {
+        return Err(EngineError::new(
+            "POLICY_INVALID",
+            "non-FSIR conformance artifact is unsupported",
+        ));
+    }
+    Instant::parse_rfc3339(evaluation_time)
+        .map_err(|error| EngineError::new("INVALID_EVALUATION_TIME", error.to_string()))?;
+    let policy = legacy_import_policy(&value)?;
+    let submitted = serde_json::from_slice(events_json)
+        .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))?;
+    let events = canonical_events(submitted)?;
+    let decision = imported_entitlement_decision(
+        &policy,
+        &events,
+        &digest_bytes(&canonical_policy),
+        &digest_bytes(compiled_ir),
+    )?;
+    serde_json::to_vec(&decision)
+        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
+}
+
 /// Compile and execute authored policy JSON against an independently supplied IR artifact.
 ///
 /// The ordinary M1 path requires the supplied bytes to equal the compiler output. The original
@@ -336,6 +395,7 @@ pub fn solve_ir(
 /// # Errors
 ///
 /// Returns a typed failure when compilation, IR identity, event validation, or evaluation fails.
+#[cfg(feature = "compiler")]
 pub fn solve_authored_json(
     policy_json: &[u8],
     compiled_ir: &[u8],
@@ -381,6 +441,7 @@ pub fn solve_authored_json(
     }
 }
 
+#[cfg(any(feature = "compiler", feature = "conformance"))]
 fn legacy_import_policy(value: &Value) -> Result<IrPolicy, EngineError> {
     let required = |name: &str| {
         value
@@ -393,6 +454,10 @@ fn legacy_import_policy(value: &Value) -> Result<IrPolicy, EngineError> {
         ir_version: "1".to_owned(),
         profile: "real-time-m1".to_owned(),
         policy_id: required("policy_id")?,
+        authored_policy_digest: digest_bytes(
+            &serde_json::to_vec(value)
+                .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))?,
+        ),
         currency: required("currency")?,
         timezone: required("timezone")?,
         tzdb_version: required("tzdb_version")?,

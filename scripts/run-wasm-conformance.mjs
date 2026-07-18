@@ -81,4 +81,4 @@ for (let index = 0; index < caseCount; index += 1) {
   fs.writeFileSync(path.join(outputDirectory, filename), output);
 }
 
-console.log(`Wasm fixture-backed stub emitted ${caseCount} cases`);
+console.log(`Wasm engine evaluated ${caseCount} cases`);

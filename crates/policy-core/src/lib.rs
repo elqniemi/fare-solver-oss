@@ -150,9 +150,9 @@ struct ErrorEnvelope<'a> {
 }
 
 /// Solver resource bounds derived from one compiled policy.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ResourceCertificate {
-    profile: &'static str,
+    profile: String,
     price_schedule_count: u32,
     product_count: u32,
     zone_price_entry_count: u32,
@@ -168,8 +168,8 @@ pub struct ResourceCertificate {
 impl ResourceCertificate {
     /// Certified solver profile.
     #[must_use]
-    pub const fn profile(&self) -> &'static str {
-        self.profile
+    pub fn profile(&self) -> &str {
+        &self.profile
     }
 
     /// Exact number of compiled price schedules.
@@ -243,6 +243,63 @@ pub struct CompiledPolicy {
 }
 
 impl CompiledPolicy {
+    /// Load and validate a self-identifying deterministic FSIR artifact.
+    ///
+    /// # Errors
+    ///
+    /// Returns a machine-readable policy error when the prefix, authored digest, or embedded
+    /// resource certificate is absent or malformed.
+    pub fn from_ir(ir: &[u8]) -> Result<Self, CompileError> {
+        let body = ir.strip_prefix(IR_PREFIX).ok_or_else(|| {
+            CompileError::one(invalid(
+                "INVALID_COMPILED_IR",
+                "",
+                "compiled IR prefix is invalid",
+                None,
+            ))
+        })?;
+        let value: Value = serde_json::from_slice(body).map_err(|error| {
+            CompileError::one(invalid("INVALID_COMPILED_IR", "", error.to_string(), None))
+        })?;
+        let authored_policy_digest = value
+            .get("authored_policy_digest")
+            .and_then(Value::as_str)
+            .filter(|digest| valid_digest(digest))
+            .ok_or_else(|| {
+                CompileError::one(invalid(
+                    "INVALID_COMPILED_IR",
+                    "/authored_policy_digest",
+                    "compiled IR authored policy digest is invalid",
+                    None,
+                ))
+            })?
+            .to_owned();
+        let certificate: ResourceCertificate = serde_json::from_value(
+            value.get("resource_certificate").cloned().ok_or_else(|| {
+                CompileError::one(invalid(
+                    "INVALID_COMPILED_IR",
+                    "/resource_certificate",
+                    "compiled IR resource certificate is absent",
+                    None,
+                ))
+            })?,
+        )
+        .map_err(|error| {
+            CompileError::one(invalid(
+                "INVALID_COMPILED_IR",
+                "/resource_certificate",
+                error.to_string(),
+                None,
+            ))
+        })?;
+        Ok(Self {
+            ir: ir.to_vec(),
+            authored_policy_digest,
+            compiled_ir_digest: digest_bytes(ir),
+            certificate,
+        })
+    }
+
     /// Exact deterministic compiled IR bytes.
     #[must_use]
     pub fn ir(&self) -> &[u8] {
@@ -337,6 +394,10 @@ pub fn compile(source: &[u8], format: SourceFormat) -> Result<CompiledPolicy, Co
             None,
         )));
     };
+    object.insert(
+        "authored_policy_digest".to_owned(),
+        Value::String(authored_policy_digest.clone()),
+    );
     object.insert(
         "resource_certificate".to_owned(),
         serde_json::to_value(&certificate).map_err(|error| {
@@ -1794,7 +1855,7 @@ fn derive_certificate(policy: &NormalizedPolicy) -> Result<ResourceCertificate, 
         .and_then(|value| value.checked_add(grant_action_count))
         .ok_or_else(resource_overflow)?;
     Ok(ResourceCertificate {
-        profile: "real-time-m1",
+        profile: "real-time-m1".to_owned(),
         price_schedule_count,
         product_count,
         zone_price_entry_count,
@@ -2151,4 +2212,12 @@ fn digest_bytes(bytes: &[u8]) -> String {
         let _ = write!(result, "{byte:02x}");
     }
     result
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 71
+        && value.starts_with("sha256:")
+        && value[7..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }

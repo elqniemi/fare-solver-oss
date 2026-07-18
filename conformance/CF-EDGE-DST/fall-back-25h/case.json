@@ -7,5 +7,5 @@
   ],
   "description": "The Helsinki fall-back service day spans 25 elapsed hours.",
   "evaluation_at": "2026-10-25T04:00:00+02:00",
-  "expected_decision_digest": "sha256:c51c259f4c4caa31d2b9a05374711898c9a4b081d4917ab2defd45bc69e14a63"
+  "expected_decision_digest": "sha256:f0aad26846c24ecf98d730a70e68e816a02deff97998f590119ad1b5a07b4f17"
 }

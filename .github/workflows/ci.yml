@@ -126,7 +126,7 @@ jobs:
           --release --locked -- target/conformance/native
       - run: >-
           cargo build -p fare-solver-wasm --target wasm32-unknown-unknown
-          --release --locked --features conformance-stub
+          --release --locked --features conformance
       - run: >-
           node scripts/run-wasm-conformance.mjs
           target/wasm32-unknown-unknown/release/fare_solver_wasm.wasm
@@ -136,7 +136,7 @@ jobs:
           conformance target/conformance/native target/conformance/wasm
       - run: >-
           cargo build -p fare-solver-wasm --target wasm32-unknown-unknown
-          --release --locked --features conformance-divergent-stub
+          --release --locked --features conformance-divergent
       - run: >-
           node scripts/run-wasm-conformance.mjs
           target/wasm32-unknown-unknown/release/fare_solver_wasm.wasm

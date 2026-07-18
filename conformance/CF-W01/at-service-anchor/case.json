@@ -7,5 +7,5 @@
   ],
   "description": "04:30 local begins a new service day.",
   "evaluation_at": "2026-06-10T04:30:00+03:00",
-  "expected_decision_digest": "sha256:1fc0b95a750a9eb35457e4783f01908066d1bad4a3bc462050e7eacaa4ff0fca"
+  "expected_decision_digest": "sha256:c122addaa3eb7196fbb7edbe53ff14a8964e32896c19e336289dbb2b413370fb"
 }

@@ -103,7 +103,7 @@
     ]
   },
   "authored_policy_digest": "sha256:a33c7add987ce45ee1bf29f0a7809c0ebc2d6accc751fc58793cc9fbefe058d1",
-  "compiled_ir_digest": "sha256:560d44063a4253265d2d0bba1a31c86861cec675ca2624a5ce20e3c9e72920eb",
+  "compiled_ir_digest": "sha256:e7e761005e068b49eca65e031f48b41868ece59a198d63698641df78f58270f3",
   "policy_schema_version": "1.0",
   "tzdb_version": "2026a",
   "solver_version": "0.1.0",

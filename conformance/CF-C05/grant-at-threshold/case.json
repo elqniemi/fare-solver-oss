@@ -8,5 +8,5 @@
   ],
   "description": "The third fare is clipped to 200 and grants day coverage at 800.",
   "evaluation_at": "2026-06-10T12:00:00+03:00",
-  "expected_decision_digest": "sha256:12c48202a3c79e77190c0d60bd2c2b922985def5613a5c2d7b6474c89ac57e12"
+  "expected_decision_digest": "sha256:592fc8f78aae6c446cffcef67aae88f970f2d648ad58cb085131869e2cf64eae"
 }

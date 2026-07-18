@@ -10,5 +10,5 @@
   ],
   "description": "One HSL-like AB validation costs 320.",
   "evaluation_at": "2026-06-10T08:00:00+03:00",
-  "expected_decision_digest": "sha256:b9582afaffc417d4b0de93531298d5abef258632906c9cc6a568153964e7ef3d"
+  "expected_decision_digest": "sha256:d20453badef9110b65f78beccc1580470d749dea20977ff8d86ee8f485ed20de"
 }

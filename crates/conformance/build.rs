@@ -1,11 +1,10 @@
-//! Embed canonical hand-authored Decision bytes for the temporary DEVX-01 transport stub.
+//! Embed conformance inputs for the no-filesystem Wasm runner.
 
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 fn sorted_directories(path: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let mut directories = fs::read_dir(path)?
@@ -16,39 +15,31 @@ fn sorted_directories(path: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     Ok(directories)
 }
 
-fn validate_jcs_subset(value: &Value) -> Result<(), Box<dyn Error>> {
-    match value {
-        Value::Null | Value::Bool(_) | Value::String(_) => Ok(()),
-        Value::Number(number) => {
-            let in_range = number.as_i64().map_or_else(
-                || {
-                    number
-                        .as_u64()
-                        .is_some_and(|value| value <= MAX_SAFE_INTEGER)
-                },
-                |value| value.unsigned_abs() <= MAX_SAFE_INTEGER,
-            );
-            if in_range && !number.is_f64() {
-                Ok(())
-            } else {
-                Err("expected Decision contains a float or unsafe-range integer".into())
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                validate_jcs_subset(item)?;
-            }
-            Ok(())
-        }
-        Value::Object(properties) => {
-            for (key, item) in properties {
-                if !key.is_ascii() {
-                    return Err("stub build accepts only ASCII Decision property names".into());
-                }
-                validate_jcs_subset(item)?;
-            }
-            Ok(())
-        }
+fn submitted_events(case: &Path, manifest: &Value) -> Result<Vec<Value>, Box<dyn Error>> {
+    let events: Vec<Value> = serde_json::from_slice(&fs::read(case.join("events.json"))?)?;
+    let by_id = events
+        .iter()
+        .map(|event| {
+            let id = event
+                .get("event_id")
+                .and_then(Value::as_str)
+                .ok_or("event_id is absent")?;
+            Ok((id, event))
+        })
+        .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?;
+    let order = manifest.get("submission_order").and_then(Value::as_array);
+    match order {
+        Some(order) => order
+            .iter()
+            .map(|id| {
+                let id = id.as_str().ok_or("submission event ID is not text")?;
+                by_id
+                    .get(id)
+                    .map(|event| (*event).clone())
+                    .ok_or_else(|| format!("submission event is unknown: {id}").into())
+            })
+            .collect(),
+        None => Ok(events),
     }
 }
 
@@ -57,7 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let corpus = manifest_directory.join("../../conformance");
     println!("cargo:rerun-if-changed={}", corpus.display());
 
-    let mut generated = String::from("pub(super) const CASES: &[StubCase] = &[\n");
+    let mut generated = String::from("pub(super) const CASES: &[EmbeddedCase] = &[\n");
     for family in sorted_directories(&corpus)? {
         let family_name = family
             .file_name()
@@ -71,19 +62,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .file_name()
                 .and_then(std::ffi::OsStr::to_str)
                 .ok_or("case name is not UTF-8")?;
-            let expected_path = case.join("expected-decision.json");
-            let expected: Value = serde_json::from_slice(&fs::read(&expected_path)?)?;
-            validate_jcs_subset(&expected)?;
-            let canonical = serde_json::to_vec(&expected)?;
+            let manifest: Value = serde_json::from_slice(&fs::read(case.join("case.json"))?)?;
+            let evaluation_time = manifest
+                .get("evaluation_at")
+                .and_then(Value::as_str)
+                .ok_or("evaluation_at is absent")?;
+            let policy: Value = serde_json::from_slice(&fs::read(case.join("policy.json"))?)?;
+            let policy_json = serde_json::to_vec(&policy)?;
+            let events_json = serde_json::to_vec(&submitted_events(&case, &manifest)?)?;
+            let compiled_ir = fs::read(case.join("compiled-ir.bin"))?;
             let identity = format!("{family_name}/{case_name}");
             generated.push_str(&format!(
-                "    StubCase {{ identity: {identity:?}, expected_decision: &{canonical:?} }},\n"
+                "    EmbeddedCase {{ identity: {identity:?}, policy_json: &{policy_json:?}, compiled_ir: &{compiled_ir:?}, events_json: &{events_json:?}, evaluation_time: {evaluation_time:?} }},\n"
             ));
         }
     }
     generated.push_str("];\n");
 
-    let output = PathBuf::from(std::env::var("OUT_DIR")?).join("stub_vectors.rs");
+    let output = PathBuf::from(std::env::var("OUT_DIR")?).join("embedded_vectors.rs");
     fs::write(output, generated)?;
     Ok(())
 }

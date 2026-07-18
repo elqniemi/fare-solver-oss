@@ -1,8 +1,7 @@
-//! Native host for the temporary fixture-backed conformance evaluator.
+//! Native host for exact conformance evaluation through the public engine API.
 
 #![forbid(unsafe_code)]
 
-use fare_solver_conformance::fixture_backed_stub_cases;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
@@ -37,15 +36,19 @@ fn output_directory() -> Result<PathBuf, Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let directory = output_directory()?;
     require_empty_directory(&directory)?;
-    for case in fixture_backed_stub_cases() {
-        fs::write(
-            directory.join(output_name(case.identity)),
-            case.expected_decision,
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cases = fare_solver_conformance::load_corpus(&repository.join("conformance"))?;
+    for case in &cases {
+        let identity = format!("{}/{}", case.manifest.family, case.manifest.case_name);
+        let events_json = serde_json::to_vec(&case.submitted_events)?;
+        let decision = fare_solver_engine::solve_authored_json(
+            &serde_json::to_vec(&case.policy)?,
+            &case.compiled_ir,
+            &events_json,
+            &case.manifest.evaluation_at,
         )?;
+        fs::write(directory.join(output_name(&identity)), decision)?;
     }
-    println!(
-        "native fixture-backed stub emitted {} cases",
-        fixture_backed_stub_cases().len()
-    );
+    println!("native engine evaluated {} cases", cases.len());
     Ok(())
 }

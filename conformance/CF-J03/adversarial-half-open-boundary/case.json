@@ -7,5 +7,5 @@
   ],
   "description": "A boarding exactly at transfer expiry is outside the half-open window.",
   "evaluation_at": "2026-03-10T09:30:00Z",
-  "expected_decision_digest": "sha256:834a6df786a3e09aeff023a8c51b986fbc203fa3c10a6721ee2abb784e4967b3"
+  "expected_decision_digest": "sha256:cceabfe659dd03a1bf0b722e44810d219f0924ce6059e265ef279949c7cde47d"
 }

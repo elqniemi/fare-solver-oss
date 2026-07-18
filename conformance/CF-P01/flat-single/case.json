@@ -7,5 +7,5 @@
   ],
   "description": "One validation buys one flat fare for 300 EUR minor units.",
   "evaluation_at": "2026-03-10T10:00:00Z",
-  "expected_decision_digest": "sha256:8172162411764f7db1cdc9b086dc6359180533f8f89a7618b43a584c2102e86f"
+  "expected_decision_digest": "sha256:2eceb701cffda4b56801eaab0fae97dfcc0e37accc62dfd88cb0a2be97e22817"
 }

@@ -8,5 +8,5 @@
   ],
   "description": "A later reversal replays the account to a zero net charge.",
   "evaluation_at": "2026-03-10T09:00:00Z",
-  "expected_decision_digest": "sha256:89c2731accd82b994a2f4befa8b22b23ca9ebb61f56876a0688718d2981079a3"
+  "expected_decision_digest": "sha256:273f119a11070700186fd79f83c4a632b22410a4dfc789fc36c15055aed37eac"
 }

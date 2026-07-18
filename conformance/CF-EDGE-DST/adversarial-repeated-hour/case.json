@@ -7,5 +7,5 @@
   ],
   "description": "Two explicit offsets distinguish both occurrences of the repeated local hour.",
   "evaluation_at": "2026-10-25T03:30:00+02:00",
-  "expected_decision_digest": "sha256:a5378b6b6f59001936137a98c692a7f61621d1e918f6f82e7f03453f64759aa7"
+  "expected_decision_digest": "sha256:e099caaa07101abccb556dd3f7af3b1ff954a973cd3b196293bbe7f8f7bc71d4"
 }

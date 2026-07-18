@@ -530,14 +530,9 @@ fn solve_contract(
     events_json: &[u8],
     evaluation_time: &str,
 ) -> PyResult<PyDecision> {
-    fare_solver_engine::solve_authored_json(
-        policy_json,
-        compiled_ir,
-        events_json,
-        evaluation_time,
-    )
-    .map_err(|error| Python::attach(|py| event_error(py, &error.to_string())))
-    .and_then(PyDecision::from_bytes)
+    fare_solver_engine::solve_authored_json(policy_json, compiled_ir, events_json, evaluation_time)
+        .map_err(|error| Python::attach(|py| event_error(py, &error.to_string())))
+        .and_then(PyDecision::from_bytes)
 }
 
 fn event_error(py: Python<'_>, message: &str) -> PyErr {

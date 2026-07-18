@@ -7,5 +7,5 @@
   ],
   "description": "Zones A, B, and C select the 440-unit ABC fare.",
   "evaluation_at": "2026-06-10T08:00:00+03:00",
-  "expected_decision_digest": "sha256:3ea63373b71253a68f5fbf6a1780c237ef0a30f45860e1a8ab4a3e89fe4d3ca7"
+  "expected_decision_digest": "sha256:989c5e028bd338a8661499f2b29c9d60d3dd1a41ce6935d54796547ebc83f480"
 }

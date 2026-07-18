@@ -12,5 +12,5 @@
     "evt_cf_edge_replay_late_event_canonical_order_1"
   ],
   "evaluation_at": "2026-03-10T09:00:00Z",
-  "expected_decision_digest": "sha256:f825885739b16a19bf76b5d1dae1fe22a156927b19ce54e041babc1d8e92e58e"
+  "expected_decision_digest": "sha256:adf80adcde7ca80cb81209e335525c4175b5038d0a28eb7d8dcf494a9e700fcb"
 }

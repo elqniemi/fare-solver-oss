@@ -1,4 +1,4 @@
 source=spec/fixtures/canonical-json/authored-policy.json
 authored_policy_digest=sha256:d913d5f6275a38329f5f5e77be7526ef69f547d2dfeeafa366cdb40743eb7a5a
-compiled_ir_digest=sha256:39475af22997dec379750696f884f175510c0189a4547d532f996cf333d775a1
-ir_bytes=744
+compiled_ir_digest=sha256:9f4c213d80609fa52c146b12d91b3f20599573592db9cb44cfb82d733525d22a
+ir_bytes=843
