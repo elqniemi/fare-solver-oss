@@ -1,0 +1,130 @@
+//! Independent-client protocol tests for the local M1 MCP adapter.
+
+#![allow(clippy::expect_used, clippy::needless_pass_by_value)]
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+use fare_solver_mcp_server::handle;
+use serde_json::{json, Value};
+
+const POLICY: &str = include_str!("../../../conformance/CF-P01/flat-single/policy.json");
+const EVENTS: &str = include_str!("../../../conformance/CF-P01/flat-single/events.json");
+const EXPECTED: &str =
+    include_str!("../../../conformance/CF-P01/flat-single/expected-decision.json");
+
+fn request(id: i64, method: &str, params: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+}
+
+#[test]
+fn direct_client_negotiates_discovers_and_solves_exactly() {
+    let initialized = handle(&request(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "direct-test", "version": "1"}
+        }),
+    ))
+    .expect("request has an ID");
+    assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
+
+    let first = handle(&request(2, "tools/list", json!({}))).expect("request has an ID");
+    assert_eq!(first["result"]["tools"].as_array().map(Vec::len), Some(2));
+    assert_eq!(first["result"]["nextCursor"], "2");
+    let second =
+        handle(&request(3, "tools/list", json!({"cursor": "2"}))).expect("request has an ID");
+    assert_eq!(second["result"]["tools"].as_array().map(Vec::len), Some(2));
+
+    let solved = handle(&request(
+        4,
+        "tools/call",
+        json!({
+            "name": "fare.solve",
+            "arguments": {
+                "profile_version": "1.0",
+                "policy": serde_json::from_str::<Value>(POLICY).expect("fixture policy is JSON"),
+                "events": serde_json::from_str::<Value>(EVENTS).expect("fixture events are JSON"),
+                "evaluation_time": "2026-03-10T08:30:00+02:00"
+            }
+        }),
+    ))
+    .expect("request has an ID");
+    assert_eq!(solved["result"]["isError"], false);
+    assert_eq!(
+        solved["result"]["structuredContent"]["payload"],
+        serde_json::from_str::<Value>(EXPECTED).expect("expected decision is JSON")
+    );
+
+    assert!(handle(&json!({
+        "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 4}
+    }))
+    .is_none());
+}
+
+#[test]
+fn boundary_rejects_versions_unknown_fields_times_and_float_money() {
+    let version = handle(&request(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {}}),
+    ))
+    .expect("request has an ID");
+    assert_eq!(
+        version["error"]["data"]["code"],
+        "unsupported_protocol_version"
+    );
+
+    for arguments in [
+        json!({"policy": {}, "events": [], "evaluation_time": "2026-03-10T08:30:00", "extra": true}),
+        json!({"policy": {}, "events": [], "evaluation_time": "2026-03-10T08:30:00"}),
+        json!({"policy": {}, "events": [{"quoted_price": {"amount": {"minor_units": 1.5}}}], "evaluation_time": "2026-03-10T08:30:00Z"}),
+    ] {
+        let response = handle(&request(
+            2,
+            "tools/call",
+            json!({"name": "fare.solve", "arguments": arguments}),
+        ))
+        .expect("request has an ID");
+        assert_eq!(response["result"]["isError"], true);
+        assert_eq!(
+            response["result"]["structuredContent"]["payload"]["code"],
+            "validation_failed"
+        );
+    }
+}
+
+#[test]
+fn stdio_client_receives_line_delimited_json_rpc() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fare-mcp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("stdio server must start");
+    let input = format!(
+        "{}\n{}\n",
+        request(1, "ping", json!({})),
+        request(2, "resources/list", json!({}))
+    );
+    child
+        .stdin
+        .take()
+        .expect("stdin is piped")
+        .write_all(input.as_bytes())
+        .expect("requests must write");
+    let output = child.wait_with_output().expect("server must finish at EOF");
+    assert!(output.status.success());
+    let responses = String::from_utf8(output.stdout).expect("responses are UTF-8");
+    let values = responses
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("response is JSON"))
+        .collect::<Vec<_>>();
+    assert_eq!(values.len(), 2);
+    assert_eq!(values[0]["result"], json!({}));
+    assert_eq!(
+        values[1]["result"]["resources"].as_array().map(Vec::len),
+        Some(2)
+    );
+}

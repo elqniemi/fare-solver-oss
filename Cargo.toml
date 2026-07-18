@@ -9,6 +9,7 @@ members = [
     "crates/explanation",
     "crates/ffi",
     "crates/money",
+    "crates/mcp-server",
     "crates/policy-core",
     "crates/solver",
     "crates/timebase",

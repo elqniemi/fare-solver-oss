@@ -254,6 +254,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fare-solver-mcp-server"
+version = "0.1.0"
+dependencies = [
+ "fare-solver-engine",
+ "policy-core",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "fare-solver-proto-smoke"
 version = "0.1.0"
 dependencies = [

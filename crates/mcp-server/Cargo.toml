@@ -1,0 +1,23 @@
+[package]
+name = "fare-solver-mcp-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "fare-mcp"
+path = "src/main.rs"
+
+[dependencies]
+fare-solver-engine = { version = "0.1.0", path = "../engine" }
+policy-core = { version = "0.1.0", path = "../policy-core" }
+serde_json = "1.0"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3.15"
+
+[lints]
+workspace = true
