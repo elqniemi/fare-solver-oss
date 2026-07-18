@@ -211,6 +211,7 @@ dependencies = [
 name = "fare-solver-cli"
 version = "0.1.0"
 dependencies = [
+ "fare-solver-conformance",
  "fare-solver-engine",
  "policy-core",
  "serde_json",

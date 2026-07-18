@@ -11,8 +11,10 @@ name = "fare"
 path = "src/main.rs"
 
 [dependencies]
+fare-solver-conformance = { version = "0.1.0", path = "../conformance" }
 fare-solver-engine = { version = "0.1.0", path = "../engine" }
 policy-core = { version = "0.1.0", path = "../policy-core" }
+serde_json = "1.0"
 
 [dev-dependencies]
 serde_json = "1.0"
