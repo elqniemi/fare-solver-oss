@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fare-solver testbed</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <span class="title">FARE-SOLVER TESTBED</span><span class="cursor">&#9608;</span>
+  <span id="engine" class="right dim">engine: &mdash;</span>
+</header>
+
+<section class="row controls">
+  <label for="case-select">CASE</label>
+  <select id="case-select"><option value="">&mdash; scratch &mdash;</option></select>
+  <button id="load-btn" type="button">LOAD</button>
+  <span id="case-desc" class="dim ellipsis"></span>
+</section>
+
+<main>
+  <div class="pane">
+    <div class="pane-label">&#9612; POLICY.JSON</div>
+    <textarea id="policy" spellcheck="false" wrap="off"></textarea>
+  </div>
+  <div class="pane">
+    <div class="pane-label">&#9612; EVENTS.JSON</div>
+    <textarea id="events" spellcheck="false" wrap="off"></textarea>
+  </div>
+</main>
+
+<section class="row controls">
+  <label for="at">AT</label>
+  <input id="at" spellcheck="false" placeholder="2026-06-10T09:00:00+03:00">
+  <button id="solve-btn" type="button" class="primary">SOLVE</button>
+  <button id="explain-btn" type="button">EXPLAIN</button>
+  <button id="digest-btn" type="button">DIGEST</button>
+  <span class="spacer"></span>
+  <button id="conformance-btn" type="button">CONFORMANCE</button>
+</section>
+
+<section class="output">
+  <div class="pane-label">
+    &#9612; OUTPUT
+    <span id="run-info" class="dim"></span>
+    <span id="verdict" class="right"></span>
+  </div>
+  <pre id="out">ready. load a conformance case or paste policy + events, then SOLVE (ctrl+enter).</pre>
+</section>
+
+<footer>
+  <span id="status">idle</span>
+  <span id="bin" class="right dim"></span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

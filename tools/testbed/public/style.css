@@ -1,0 +1,144 @@
+:root {
+  --bg: #0a0e0a;
+  --panel: #0d130e;
+  --fg: #33ff66;
+  --dim: #1e8f44;
+  --border: #1a5c30;
+  --amber: #ffb000;
+  --red: #ff5544;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { height: 100%; }
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.45 "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  text-shadow: 0 0 6px rgba(51, 255, 102, 0.25);
+}
+
+/* faint scanlines */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0 2px,
+    rgba(0, 0, 0, 0.12) 2px 3px
+  );
+}
+
+header, footer {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+}
+
+footer { color: var(--dim); text-shadow: none; }
+
+.title { font-weight: bold; letter-spacing: 2px; }
+
+.right { margin-left: auto; }
+.dim { color: var(--dim); text-shadow: none; }
+.spacer { flex: 1; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.cursor { animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+label { color: var(--dim); letter-spacing: 1px; }
+
+select, input, textarea, button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  outline: none;
+}
+
+select, input { padding: 3px 6px; }
+select:focus, input:focus, textarea:focus { border-color: var(--fg); }
+
+input#at { width: 30ch; }
+select { max-width: 44ch; }
+
+button {
+  padding: 3px 12px;
+  letter-spacing: 1px;
+  cursor: pointer;
+  text-shadow: inherit;
+}
+button:hover, button:focus { background: var(--border); }
+button:active, button.primary { background: var(--dim); color: var(--bg); text-shadow: none; }
+button.primary:hover { background: var(--fg); }
+button:disabled { opacity: 0.4; cursor: default; }
+
+main {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+
+.pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pane-label {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  color: var(--dim);
+  letter-spacing: 1px;
+  padding: 2px 0;
+  text-shadow: none;
+}
+
+textarea {
+  flex: 1;
+  resize: none;
+  padding: 6px 8px;
+  white-space: pre;
+}
+
+.output {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+pre {
+  flex: 1;
+  overflow: auto;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  padding: 6px 8px;
+}
+
+.err { color: var(--red); }
+.warn { color: var(--amber); }
+.ok { color: var(--fg); }
+#verdict.err, #verdict.ok { font-weight: bold; }
+
+pre .diff-del { color: var(--red); }
+pre .diff-add { color: var(--amber); }
