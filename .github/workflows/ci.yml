@@ -128,6 +128,9 @@ jobs:
           cargo build -p fare-solver-wasm --target wasm32-unknown-unknown
           --release --locked --features conformance
       - run: >-
+          node scripts/smoke-wasm-abi.mjs
+          target/wasm32-unknown-unknown/release/fare_solver_wasm.wasm
+      - run: >-
           node scripts/run-wasm-conformance.mjs
           target/wasm32-unknown-unknown/release/fare_solver_wasm.wasm
           target/conformance/wasm
