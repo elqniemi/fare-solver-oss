@@ -27,4 +27,5 @@ Run the installed engine against the complete contract corpus with:
 assert fs.conformance.run("conformance") == 28
 ```
 
-The normative API and error taxonomy are documented in `docs/PYTHON-API.md`.
+The normative API and error taxonomy are documented in `docs/PYTHON-API.md`; the public signatures
+are published in the generated `docs/PYTHON-REFERENCE.md`.

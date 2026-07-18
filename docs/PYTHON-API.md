@@ -138,4 +138,5 @@ The following example is executed with Python's doctest runner from the reposito
 True
 >>> decision.explanation.summary_code
 'FLAT_FARE_SELECTED'
+
 ```
