@@ -46,6 +46,8 @@ header, footer {
 
 footer { color: var(--dim); text-shadow: none; }
 
+header > *, footer > * { white-space: nowrap; }
+
 .title { font-weight: bold; letter-spacing: 2px; }
 
 .right { margin-left: auto; }
@@ -63,7 +65,7 @@ footer { color: var(--dim); text-shadow: none; }
   gap: 8px;
 }
 
-label { color: var(--dim); letter-spacing: 1px; }
+label { color: var(--dim); letter-spacing: 1px; white-space: nowrap; }
 
 select, input, textarea, button {
   font: inherit;
@@ -112,6 +114,15 @@ main {
   letter-spacing: 1px;
   padding: 2px 0;
   text-shadow: none;
+}
+
+.pane-label[hidden] { display: none; }
+.pane-title, #run-info { white-space: nowrap; }
+
+#verdict {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 textarea {

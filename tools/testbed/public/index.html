@@ -23,14 +23,14 @@
 <main>
   <div class="pane">
     <div class="pane-label">
-      &#9612; POLICY.JSON
+      <span class="pane-title">&#9612; POLICY.JSON</span>
       <span class="hint ellipsis">the operator's fare rules &mdash; prices, caps, transfer windows</span>
     </div>
     <textarea id="policy" spellcheck="false" wrap="off" title="The operator's fare rules: prices, products, caps, windows, transfer rules."></textarea>
   </div>
   <div class="pane">
     <div class="pane-label">
-      &#9612; EVENTS.JSON
+      <span class="pane-title">&#9612; EVENTS.JSON</span>
       <span class="hint ellipsis">the rider's journey &mdash; taps and validations, in order</span>
     </div>
     <textarea id="events" spellcheck="false" wrap="off" title="The rider's journey: the taps and validations recorded for one fare account, oldest first."></textarea>
@@ -38,31 +38,35 @@
 </main>
 
 <section class="row controls">
-  <label for="at" title="Evaluate the fare as of this moment. Everything the engine decides is relative to this instant.">2 &middot; AT</label>
-  <input id="at" spellcheck="false" placeholder="2026-06-10T09:00:00+03:00" title="Evaluate the fare as of this moment (RFC 3339 timestamp with a time-zone offset).">
-  <span class="hint ellipsis">evaluate the fare as of this moment</span>
-  <button id="solve-btn" type="button" class="primary" title="Compute the fare decision: what the rider is charged, which caps applied, what to settle.">SOLVE</button>
-  <button id="explain-btn" type="button" title="The same decision plus the step-by-step reasoning that produced it.">EXPLAIN</button>
-  <button id="digest-btn" type="button" title="Fingerprint (hash) of the policy: identical rules always fingerprint to the same value.">DIGEST</button>
+  <label for="at" title="Evaluate the fare as of this moment. Used by SOLVE and EXPLAIN only; DIGEST and CONFORMANCE ignore it.">2 &middot; AT</label>
+  <input id="at" spellcheck="false" placeholder="2026-06-10T09:00:00+03:00" title="Evaluate the fare as of this moment (RFC 3339 timestamp with a time-zone offset). Used by SOLVE and EXPLAIN only.">
+  <span class="hint ellipsis">evaluate the fare as of this moment &mdash; SOLVE and EXPLAIN only</span>
+  <button id="solve-btn" type="button" class="primary" title="Compute the fare decision from the policy, the events and AT: what the rider is charged, which caps applied, what to settle.">SOLVE</button>
+  <button id="explain-btn" type="button" title="Show the reasoning graph behind that decision: which rules and events produced it. No amounts, no decision.">EXPLAIN</button>
+  <button id="digest-btn" type="button" title="Fingerprint (hash) of the policy alone: identical rules always fingerprint to the same value. Ignores the events and AT.">DIGEST</button>
   <span class="spacer"></span>
-  <button id="conformance-btn" type="button" title="Re-run every saved scenario in the corpus and check the engine still produces the recorded decisions.">CONFORMANCE</button>
+  <button id="conformance-btn" type="button" title="Re-run every saved scenario with its own policy, journey and timestamp, and check the engine still produces the recorded decisions. Ignores the editors and AT.">CONFORMANCE</button>
 </section>
 
 <div class="row">
-  <span class="hint ellipsis">3 &middot; SOLVE the fare decision &middot; EXPLAIN adds step-by-step reasoning &middot; DIGEST fingerprints the policy &middot; CONFORMANCE re-runs every saved scenario</span>
+  <span class="hint ellipsis">3 &middot; SOLVE the fare decision &middot; EXPLAIN the reasoning behind it &middot; DIGEST fingerprints the policy alone &middot; CONFORMANCE re-runs every saved scenario</span>
 </div>
 
 <section class="output">
   <div class="pane-label">
-    &#9612; OUTPUT
+    <span class="pane-title">&#9612; OUTPUT</span>
     <span class="hint ellipsis">plain-language summary first, exact engine output below</span>
     <span id="run-info" class="dim"></span>
     <span id="verdict" class="right"></span>
   </div>
+  <div id="summary-label" class="pane-label" hidden>
+    <span class="pane-title">&#9612; SUMMARY</span>
+    <span class="hint ellipsis">what the engine answered, in plain language</span>
+  </div>
   <div id="summary" class="summary" hidden></div>
   <div id="raw-label" class="pane-label" hidden>
-    &#9612; RAW
-    <span class="hint">the exact JSON the engine printed</span>
+    <span class="pane-title">&#9612; RAW</span>
+    <span class="hint ellipsis">the exact JSON the engine printed</span>
   </div>
   <pre id="out">ready. pick a CASE and press LOAD, or paste your own policy + events, then SOLVE (ctrl+enter).</pre>
 </section>
