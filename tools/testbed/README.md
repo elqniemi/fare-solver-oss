@@ -32,19 +32,28 @@ Requires Node 18+. The server binds to loopback only.
 - **EVENTS.JSON** — the rider's journey: the taps and validations recorded for
   one fare account.
 - **2 · AT** — evaluate the fare as of this moment (RFC 3339, with offset).
-- **3 · SOLVE** the fare decision, **EXPLAIN** the decision plus its
-  step-by-step reasoning, **DIGEST** the fingerprint of the policy,
-  **CONFORMANCE** a re-run of every saved scenario.
+  SOLVE and EXPLAIN use it; DIGEST and CONFORMANCE ignore it.
+- **3 · SOLVE** the fare decision, **EXPLAIN** the reasoning graph behind that
+  decision (which rules and events produced it — no amounts), **DIGEST** the
+  fingerprint of the policy alone, **CONFORMANCE** a re-run of every saved
+  scenario with its own policy, journey and timestamp.
 - **OUTPUT** — a plain-language SUMMARY, then the RAW JSON the engine printed.
   Every button carries the same explanation as a hover tooltip.
 
 ## Usage notes
 
 - The summary is derived in `app.js` from the decision JSON: charges and their
-  products, totals per currency (formatted from integer minor units, never
-  floats), cap progress, entitlement grants, the settlement instruction, and
-  coverage/finality in words. If the output cannot be parsed, or a field is
-  missing, that part of the summary is dropped and the raw JSON stands alone.
+  products, totals per currency, credits against what the rider owes, cap
+  progress, entitlement grants, the settlement instruction, and
+  coverage/finality in words. A failed run is summarized from the engine's
+  error payload instead.
+- Amounts are integer minor units and are only rendered as major units for
+  currencies whose exponent the testbed knows (EUR, USD, GBP); anything else
+  prints as `<n> minor units <CUR>`, because the engine fixes no exponent — the
+  policy package decides one. The arithmetic is integer throughout.
+- The summary is a convenience and never replaces the engine's own output: if
+  it cannot be built, or a field is missing, that part is dropped and the raw
+  JSON stands alone.
 - After LOAD, SOLVE reports MATCH or MISMATCH against the case's
   `expected-decision.json` (key order ignored). On mismatch the raw pane lists
   the differing lines: `-` lines are the expected decision, `+` lines are what

@@ -9,6 +9,7 @@ const els = {
   at: $("at"),
   out: $("out"),
   summary: $("summary"),
+  summaryLabel: $("summary-label"),
   rawLabel: $("raw-label"),
   runInfo: $("run-info"),
   verdict: $("verdict"),
@@ -23,6 +24,10 @@ let loadedCase = null;
 
 const CASE_HINT = "pick a saved scenario, then LOAD to fill both editors";
 const MAX_LISTED_CHARGES = 8;
+
+// The engine fixes no currency exponent — the policy package decides one. Only
+// currencies whose exponent is known here may be printed as major units.
+const EXPONENT_2_CURRENCIES = new Set(["EUR", "USD", "GBP"]);
 
 const COVERAGE_TEXT = {
   covered: "covered — the fares in this decision pay for the whole journey",
@@ -39,6 +44,12 @@ const FINALITY_TEXT = {
 const SETTLEMENT_TEXT = {
   collect: (amount) => `collect ${amount} from the rider`,
   refund: (amount) => `refund ${amount} to the rider`,
+};
+
+const FAILURE_TEXT = {
+  policy_compile_failed: "the policy did not compile",
+  INVALID_EVALUATION_TIME: "the AT timestamp was rejected",
+  INVALID_ARGUMENT: "the engine rejected the policy or the events",
 };
 
 function setStatus(text, cls) {
@@ -112,8 +123,10 @@ function renderOutput(parts) {
 
 function renderSummary(parts) {
   fillLines(els.summary, parts);
-  els.summary.hidden = parts.length === 0;
-  els.rawLabel.hidden = parts.length === 0;
+  const empty = parts.length === 0;
+  els.summary.hidden = empty;
+  els.summaryLabel.hidden = empty;
+  els.rawLabel.hidden = empty;
 }
 
 const line = (text, cls) => ({ text: `${text}\n`, cls });
@@ -121,45 +134,59 @@ const line = (text, cls) => ({ text: `${text}\n`, cls });
 const plural = (count, singular, many) =>
   `${count} ${count === 1 ? singular : (many ?? `${singular}s`)}`;
 
-// Money is exact integer minor units: format it by integer division and
-// zero-padding, never by dividing into a float.
-function formatMinorUnits(minorUnits, currency) {
-  if (!Number.isInteger(minorUnits)) return null;
+const size = (value) => (Array.isArray(value) ? value.length : 0);
+
+// Amounts are exact integers; the decision schema also allows integer-valued
+// strings for detail fields, so both are accepted and nothing else.
+function toMinorUnits(value) {
+  if (Number.isInteger(value)) return value;
+  if (typeof value === "string" && /^-?\d{1,15}$/.test(value)) return Number(value);
+  return null;
+}
+
+function formatUnits(value, currency) {
+  const minorUnits = toMinorUnits(value);
+  if (minorUnits === null) return null;
+  const sign = minorUnits < 0 ? "-" : "";
   const units = Math.abs(minorUnits);
-  const major = `${Math.trunc(units / 100)}.${String(units % 100).padStart(2, "0")}`;
-  return `${minorUnits < 0 ? "-" : ""}${major}${currency ? ` ${currency}` : ""}`;
+  if (!EXPONENT_2_CURRENCIES.has(currency)) return `${sign}${units} minor units`;
+  return `${sign}${Math.trunc(units / 100)}.${String(units % 100).padStart(2, "0")}`;
 }
 
 function formatMoney(amount) {
   if (!amount || typeof amount.currency !== "string") return null;
-  return formatMinorUnits(amount.minor_units, amount.currency);
+  const units = formatUnits(amount.minor_units, amount.currency);
+  return units === null ? null : `${units} ${amount.currency}`;
 }
 
 function formatInstant(value) {
-  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(String(value ?? ""));
-  return match ? `${match[1]} ${match[2]}` : String(value ?? "?");
+  const text = String(value ?? "?");
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.exec(text);
+  if (!match) return text;
+  return `${match[1]} ${match[2]} ${match[3] === "Z" ? "UTC" : match[3]}`;
 }
 
 function totalsByCurrency(entries) {
   const totals = new Map();
   for (const entry of entries) {
-    const amount = entry.amount;
-    if (!amount || !Number.isInteger(amount.minor_units)) continue;
-    if (typeof amount.currency !== "string") continue;
-    totals.set(amount.currency, (totals.get(amount.currency) ?? 0) + amount.minor_units);
+    const currency = entry.amount?.currency;
+    const minorUnits = toMinorUnits(entry.amount?.minor_units);
+    if (typeof currency !== "string" || minorUnits === null) continue;
+    totals.set(currency, (totals.get(currency) ?? 0) + minorUnits);
   }
   return [...totals]
-    .map(([currency, minorUnits]) => formatMinorUnits(minorUnits, currency))
+    .map(([currency, minorUnits]) => formatMoney({ minor_units: minorUnits, currency }))
+    .filter((text) => text !== null)
     .join(" + ");
 }
 
-function summarizeCaps(decision, currency) {
+function summarizeCaps(entries, currency) {
   const lines = [];
-  for (const entry of decision.ledger_delta) {
-    if (entry?.type !== "cap_progress" && entry?.type !== "cap_reached") continue;
+  for (const entry of entries) {
+    if (entry.type !== "cap_progress" && entry.type !== "cap_reached") continue;
     const name = entry.accumulator_ref ?? "cap";
-    const accumulated = formatMinorUnits(entry.details?.accumulated_minor, null);
-    const threshold = formatMinorUnits(entry.details?.threshold_minor, currency);
+    const accumulated = formatUnits(entry.details?.accumulated_minor, currency);
+    const threshold = formatMoney({ minor_units: entry.details?.threshold_minor, currency });
     if (accumulated === null || threshold === null) continue;
     lines.push(
       entry.type === "cap_reached"
@@ -175,20 +202,23 @@ function summarizeDecision(text) {
   if (!decision || typeof decision !== "object") return [];
   if (!Array.isArray(decision.ledger_delta)) return [];
 
-  const charges = decision.ledger_delta.filter((entry) => entry?.type === "debit");
-  const refunds = decision.ledger_delta.filter((entry) => entry?.type === "credit");
-  const currency = charges.find((entry) => entry.amount?.currency)?.amount.currency ?? null;
-  const chargeTotal = totalsByCurrency(charges);
+  const entries = decision.ledger_delta.filter((entry) => entry && typeof entry === "object");
+  const charges = entries.filter((entry) => entry.type === "debit");
+  const credits = entries.filter((entry) => entry.type === "credit");
+  const others = entries.filter(
+    (entry) => entry.amount && entry.type !== "debit" && entry.type !== "credit",
+  );
+  const currency = entries.find((entry) => entry.amount?.currency)?.amount.currency ?? null;
   const lines = [];
 
-  lines.push(
-    line(
-      charges.length === 0
-        ? "no charge — this journey costs the rider nothing"
-        : `${plural(charges.length, "charge")}${chargeTotal ? `, ${chargeTotal} in total` : ""}`,
-      "ok",
-    ),
-  );
+  if (charges.length > 0) {
+    const total = totalsByCurrency(charges);
+    lines.push(
+      line(`${plural(charges.length, "charge")}${total ? `, ${total} charged in total` : ""}`, "ok"),
+    );
+  } else if (decision.coverage_status === "covered") {
+    lines.push(line("no charge — this journey costs the rider nothing", "ok"));
+  }
   for (const charge of charges.slice(0, MAX_LISTED_CHARGES)) {
     const product = charge.details?.product_ref ?? charge.product_ref ?? "fare";
     const amount = formatMoney(charge.amount) ?? "?";
@@ -197,17 +227,31 @@ function summarizeDecision(text) {
   if (charges.length > MAX_LISTED_CHARGES) {
     lines.push(line(`  … and ${charges.length - MAX_LISTED_CHARGES} more`, "dim"));
   }
-  if (refunds.length > 0) {
-    lines.push(line(`${plural(refunds.length, "refund")}, ${totalsByCurrency(refunds)} given back`));
+  if (credits.length > 0) {
+    const total = totalsByCurrency(credits);
+    lines.push(
+      line(`${plural(credits.length, "credit")}${total ? `, ${total}` : ""} off what the rider owes`),
+    );
+  }
+  if (others.length > 0) {
+    const kinds = [...new Set(others.map((entry) => entry.type))].join(", ");
+    const total = totalsByCurrency(others);
+    lines.push(
+      line(
+        `${plural(others.length, "further money entry", "further money entries")} (${kinds})${total ? `, ${total}` : ""}`,
+        "dim",
+      ),
+    );
   }
 
-  lines.push(...summarizeCaps(decision, currency));
+  lines.push(...summarizeCaps(entries, currency));
 
-  for (const entitlement of decision.entitlements ?? []) {
+  const entitlements = Array.isArray(decision.entitlements) ? decision.entitlements : [];
+  for (const entitlement of entitlements) {
     if (!entitlement?.product_ref) continue;
     lines.push(
       line(
-        `grants ${entitlement.product_ref}: travel covered until ${formatInstant(entitlement.valid_until)}`,
+        `grants ${entitlement.product_ref}: travel covered up to, not including ${formatInstant(entitlement.valid_until)}`,
       ),
     );
   }
@@ -234,13 +278,16 @@ function summarizeExplanation(text) {
   if (!explanation || !Array.isArray(explanation.nodes)) return [];
   const root = explanation.nodes.find((node) => node?.node_id === explanation.root_node_id);
   const lines = [
-    line(`${plural(explanation.nodes.length, "reasoning step")} — each step names the rules and events behind it`, "ok"),
+    line(
+      `${plural(explanation.nodes.length, "reasoning step")} — no amounts here, only which rules and events produced the decision`,
+      "ok",
+    ),
   ];
   if (root) {
-    const rules = plural((root.rule_ids ?? []).length, "rule");
-    const events = plural((root.event_ids ?? []).length, "event");
-    const entries = plural((root.ledger_entry_ids ?? []).length, "ledger entry", "ledger entries");
-    lines.push(line(`top step ${root.code ?? "?"}: ${rules}, ${events}, ${entries}`, "dim"));
+    const rules = plural(size(root.rule_ids), "rule");
+    const events = plural(size(root.event_ids), "event");
+    const entries = plural(size(root.ledger_entry_ids), "ledger entry", "ledger entries");
+    lines.push(line(`top step cites ${rules}, ${events}, ${entries}`, "dim"));
   }
   return lines;
 }
@@ -286,11 +333,32 @@ function summarizeConformance(result) {
   ];
 }
 
+function summarizeFailure(result) {
+  const payload = parseJson(result.stderr) ?? parseJson(result.stdout);
+  if (!payload || typeof payload !== "object") return [];
+  const subject = FAILURE_TEXT[payload.error] ?? `the run failed (${payload.error ?? "unknown error"})`;
+  const issues = Array.isArray(payload.issues) ? payload.issues : [];
+  const first = issues.find((issue) => typeof issue?.message === "string")?.message;
+  if (issues.length > 0) {
+    return [line(`${subject} — ${plural(issues.length, "issue")}${first ? `; first: ${first}` : ""}`, "err")];
+  }
+  return [line(typeof payload.message === "string" ? `${subject} — ${payload.message}` : subject, "err")];
+}
+
 const SUMMARIZERS = {
   solve: summarizeDecision,
   explain: summarizeExplanation,
   digest: summarizeDigest,
 };
+
+// A summary is a convenience: never let it hide the engine's own output.
+function safeSummary(build) {
+  try {
+    return build() ?? [];
+  } catch {
+    return [];
+  }
+}
 
 function lineDiff(expected, actual) {
   const a = expected.split("\n");
@@ -341,11 +409,18 @@ async function refreshCases() {
   }
 }
 
+function clearVerdict() {
+  els.verdict.textContent = "";
+  els.verdict.className = "right";
+  els.verdict.title = "";
+}
+
 async function loadSelectedCase() {
   const value = els.caseSelect.value;
   if (!value) {
     loadedCase = null;
     els.caseDesc.textContent = CASE_HINT;
+    clearVerdict();
     return;
   }
   const [family, name] = value.split("/");
@@ -355,8 +430,7 @@ async function loadSelectedCase() {
   els.at.value = data.evaluationAt;
   els.caseDesc.textContent = data.description;
   loadedCase = data;
-  els.verdict.textContent = "";
-  els.verdict.title = "";
+  clearVerdict();
   setStatus(`loaded ${family}/${name} — press SOLVE`);
 }
 
@@ -390,9 +464,7 @@ function compareWithCase(stdout, summary, parts) {
 async function run(command) {
   setBusy(true);
   setStatus(`running ${command}…`);
-  els.verdict.textContent = "";
-  els.verdict.className = "right";
-  els.verdict.title = "";
+  clearVerdict();
   try {
     const result = await api("/api/run", {
       method: "POST",
@@ -411,7 +483,9 @@ async function run(command) {
     if (result.stdout) parts.push({ text: prettyJson(result.stdout) + "\n" });
 
     const summary =
-      result.exitCode === 0 && result.stdout ? (SUMMARIZERS[command]?.(result.stdout) ?? []) : [];
+      result.exitCode === 0
+        ? safeSummary(() => (result.stdout ? SUMMARIZERS[command]?.(result.stdout) : []))
+        : safeSummary(() => summarizeFailure(result));
     if (command === "solve" && result.exitCode === 0 && loadedCase) {
       compareWithCase(result.stdout, summary, parts);
     }
@@ -430,12 +504,11 @@ async function run(command) {
 async function runConformance() {
   setBusy(true);
   setStatus("running conformance corpus…");
-  els.verdict.textContent = "";
-  els.verdict.title = "";
+  clearVerdict();
   try {
     const result = await api("/api/conformance", { method: "POST" });
     els.runInfo.textContent = `conformance · ${describeRun(result)}`;
-    renderSummary(summarizeConformance(result));
+    renderSummary(safeSummary(() => summarizeConformance(result)));
     renderOutput([
       ...(result.stderr ? [{ text: result.stderr, cls: "err" }] : []),
       { text: result.stdout || "(no output)\n", cls: result.exitCode === 0 ? "ok" : "" },
@@ -454,6 +527,10 @@ $("load-btn").addEventListener("click", loadSelectedCase);
 els.caseSelect.addEventListener("change", () => {
   const option = els.caseSelect.selectedOptions[0];
   els.caseDesc.textContent = option?.dataset.description || CASE_HINT;
+  if (!els.caseSelect.value) {
+    loadedCase = null;
+    clearVerdict();
+  }
 });
 $("solve-btn").addEventListener("click", () => run("solve"));
 $("explain-btn").addEventListener("click", () => run("explain"));
