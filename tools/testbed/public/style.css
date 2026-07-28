@@ -50,6 +50,7 @@ footer { color: var(--dim); text-shadow: none; }
 
 .right { margin-left: auto; }
 .dim { color: var(--dim); text-shadow: none; }
+.hint { color: var(--dim); font-size: 12px; letter-spacing: 0; text-shadow: none; }
 .spacer { flex: 1; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -133,6 +134,15 @@ pre {
   border: 1px solid var(--border);
   background: var(--panel);
   padding: 6px 8px;
+}
+
+.summary {
+  max-height: 45%;
+  overflow: auto;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  padding: 6px 8px;
+  white-space: pre-wrap;
 }
 
 .err { color: var(--red); }

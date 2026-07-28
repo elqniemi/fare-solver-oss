@@ -9,44 +9,62 @@
 <body>
 <header>
   <span class="title">FARE-SOLVER TESTBED</span><span class="cursor">&#9608;</span>
+  <span class="hint ellipsis">exercises the fare engine &mdash; feed it an operator's fare rules and a rider's journey, it returns the fare decision</span>
   <span id="engine" class="right dim">engine: &mdash;</span>
 </header>
 
 <section class="row controls">
-  <label for="case-select">CASE</label>
-  <select id="case-select"><option value="">&mdash; scratch &mdash;</option></select>
-  <button id="load-btn" type="button">LOAD</button>
+  <label for="case-select" title="Saved scenarios from the conformance corpus: a policy, a rider journey, and the fare decision the engine is expected to produce.">1 &middot; CASE</label>
+  <select id="case-select" title="Saved scenarios from the conformance corpus: a policy, a rider journey, and the fare decision the engine is expected to produce."><option value="">&mdash; scratch &mdash;</option></select>
+  <button id="load-btn" type="button" title="Fill both editors and the AT field from the selected scenario.">LOAD</button>
   <span id="case-desc" class="dim ellipsis"></span>
 </section>
 
 <main>
   <div class="pane">
-    <div class="pane-label">&#9612; POLICY.JSON</div>
-    <textarea id="policy" spellcheck="false" wrap="off"></textarea>
+    <div class="pane-label">
+      &#9612; POLICY.JSON
+      <span class="hint ellipsis">the operator's fare rules &mdash; prices, caps, transfer windows</span>
+    </div>
+    <textarea id="policy" spellcheck="false" wrap="off" title="The operator's fare rules: prices, products, caps, windows, transfer rules."></textarea>
   </div>
   <div class="pane">
-    <div class="pane-label">&#9612; EVENTS.JSON</div>
-    <textarea id="events" spellcheck="false" wrap="off"></textarea>
+    <div class="pane-label">
+      &#9612; EVENTS.JSON
+      <span class="hint ellipsis">the rider's journey &mdash; taps and validations, in order</span>
+    </div>
+    <textarea id="events" spellcheck="false" wrap="off" title="The rider's journey: the taps and validations recorded for one fare account, oldest first."></textarea>
   </div>
 </main>
 
 <section class="row controls">
-  <label for="at">AT</label>
-  <input id="at" spellcheck="false" placeholder="2026-06-10T09:00:00+03:00">
-  <button id="solve-btn" type="button" class="primary">SOLVE</button>
-  <button id="explain-btn" type="button">EXPLAIN</button>
-  <button id="digest-btn" type="button">DIGEST</button>
+  <label for="at" title="Evaluate the fare as of this moment. Everything the engine decides is relative to this instant.">2 &middot; AT</label>
+  <input id="at" spellcheck="false" placeholder="2026-06-10T09:00:00+03:00" title="Evaluate the fare as of this moment (RFC 3339 timestamp with a time-zone offset).">
+  <span class="hint ellipsis">evaluate the fare as of this moment</span>
+  <button id="solve-btn" type="button" class="primary" title="Compute the fare decision: what the rider is charged, which caps applied, what to settle.">SOLVE</button>
+  <button id="explain-btn" type="button" title="The same decision plus the step-by-step reasoning that produced it.">EXPLAIN</button>
+  <button id="digest-btn" type="button" title="Fingerprint (hash) of the policy: identical rules always fingerprint to the same value.">DIGEST</button>
   <span class="spacer"></span>
-  <button id="conformance-btn" type="button">CONFORMANCE</button>
+  <button id="conformance-btn" type="button" title="Re-run every saved scenario in the corpus and check the engine still produces the recorded decisions.">CONFORMANCE</button>
 </section>
+
+<div class="row">
+  <span class="hint ellipsis">3 &middot; SOLVE the fare decision &middot; EXPLAIN adds step-by-step reasoning &middot; DIGEST fingerprints the policy &middot; CONFORMANCE re-runs every saved scenario</span>
+</div>
 
 <section class="output">
   <div class="pane-label">
     &#9612; OUTPUT
+    <span class="hint ellipsis">plain-language summary first, exact engine output below</span>
     <span id="run-info" class="dim"></span>
     <span id="verdict" class="right"></span>
   </div>
-  <pre id="out">ready. load a conformance case or paste policy + events, then SOLVE (ctrl+enter).</pre>
+  <div id="summary" class="summary" hidden></div>
+  <div id="raw-label" class="pane-label" hidden>
+    &#9612; RAW
+    <span class="hint">the exact JSON the engine printed</span>
+  </div>
+  <pre id="out">ready. pick a CASE and press LOAD, or paste your own policy + events, then SOLVE (ctrl+enter).</pre>
 </section>
 
 <footer>
