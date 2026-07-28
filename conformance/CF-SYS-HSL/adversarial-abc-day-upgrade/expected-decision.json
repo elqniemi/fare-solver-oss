@@ -1,0 +1,157 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_sys_hsl_adversarial_abc_day_upgrade",
+  "account_version": 6,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {
+      "entry_id": "entry_cf_sys_hsl_adversarial_abc_day_upgrade_1",
+      "type": "debit",
+      "effective_at": "2026-06-10T07:00:00+03:00",
+      "amount": {
+        "minor_units": 1250,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_sys_hsl_adversarial_abc_day_upgrade_1"
+      ],
+      "details": {
+        "obligation_ref": "obligation_1",
+        "product_ref": "ABC_DAY"
+      }
+    },
+    {
+      "entry_id": "entry_cf_sys_hsl_adversarial_abc_day_upgrade_grant",
+      "type": "entitlement_grant",
+      "effective_at": "2026-06-10T07:00:00+03:00",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_sys_hsl_adversarial_abc_day_upgrade_1"
+      ],
+      "product_ref": "ABC_DAY",
+      "details": {
+        "entitlement_ref": "entitlement_cf_sys_hsl_adversarial_abc_day_upgrade",
+        "valid_from": "2026-06-10T07:00:00+03:00",
+        "valid_until": "2026-06-11T04:30:00+03:00"
+      }
+    }
+  ],
+  "period_totals": [],
+  "settlement_instruction": {
+    "action": "collect",
+    "amount": {
+      "minor_units": 1250,
+      "currency": "EUR"
+    }
+  },
+  "entitlements": [
+    {
+      "entitlement_ref": "entitlement_cf_sys_hsl_adversarial_abc_day_upgrade",
+      "product_ref": "ABC_DAY",
+      "valid_from": "2026-06-10T07:00:00+03:00",
+      "valid_until": "2026-06-11T04:30:00+03:00"
+    }
+  ],
+  "plan": [
+    {
+      "obligation_ref": "obligation_1",
+      "action": "purchase:ABC_DAY",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_sys_hsl_adversarial_abc_day_upgrade_1"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_2",
+      "action": "use:ABC_DAY",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_sys_hsl_adversarial_abc_day_upgrade_2"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_3",
+      "action": "use:ABC_DAY",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_sys_hsl_adversarial_abc_day_upgrade_3"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_4",
+      "action": "use:ABC_DAY",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_sys_hsl_adversarial_abc_day_upgrade_4"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_5",
+      "action": "use:ABC_DAY",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_sys_hsl_adversarial_abc_day_upgrade_5"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_6",
+      "action": "use:ABC_DAY",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_sys_hsl_adversarial_abc_day_upgrade_6"
+      ]
+    }
+  ],
+  "explanation": {
+    "root_node_id": "node_cf_sys_hsl_adversarial_abc_day_upgrade_root",
+    "nodes": [
+      {
+        "node_id": "node_cf_sys_hsl_adversarial_abc_day_upgrade_root",
+        "code": "HAND_DERIVED_M1_OUTCOME",
+        "child_node_ids": [],
+        "rule_ids": [
+          "rule_authored"
+        ],
+        "event_ids": [
+          "evt_cf_sys_hsl_adversarial_abc_day_upgrade_1",
+          "evt_cf_sys_hsl_adversarial_abc_day_upgrade_2",
+          "evt_cf_sys_hsl_adversarial_abc_day_upgrade_3",
+          "evt_cf_sys_hsl_adversarial_abc_day_upgrade_4",
+          "evt_cf_sys_hsl_adversarial_abc_day_upgrade_5",
+          "evt_cf_sys_hsl_adversarial_abc_day_upgrade_6"
+        ],
+        "ledger_entry_ids": [
+          "entry_cf_sys_hsl_adversarial_abc_day_upgrade_1",
+          "entry_cf_sys_hsl_adversarial_abc_day_upgrade_grant"
+        ]
+      }
+    ]
+  },
+  "authored_policy_digest": "sha256:1c0830e91193b79b678247213c8963b20206f57c74fe1ccb6a9f13476af04ec2",
+  "compiled_ir_digest": "sha256:538418972bccc9d061d35da8abec240125a46677c5b0474d9f7ac48cb982bc59",
+  "policy_schema_version": "1.0",
+  "tzdb_version": "2026a",
+  "solver_version": "0.1.0",
+  "solver_profile": "real-time",
+  "engine_artifact": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests": [],
+  "snapshot": "AA=="
+}

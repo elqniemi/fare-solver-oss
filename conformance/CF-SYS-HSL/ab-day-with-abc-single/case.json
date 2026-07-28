@@ -1,0 +1,14 @@
+{
+  "format_version": "1",
+  "family": "CF-SYS-HSL",
+  "case": "ab-day-with-abc-single",
+  "taxonomy_ids": [
+    "J-03",
+    "P-02",
+    "P-17",
+    "W-01"
+  ],
+  "description": "An AB day ticket covers three AB journeys and the single ABC journey is bought separately.",
+  "evaluation_at": "2026-06-10T15:00:00+03:00",
+  "expected_decision_digest": "sha256:49620b17fd230568f003a317e98f5e89ef522fe48ed330aa36efd0555376c77a"
+}

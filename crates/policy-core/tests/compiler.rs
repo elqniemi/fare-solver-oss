@@ -69,7 +69,7 @@ fn compiles_every_authored_m1_conformance_policy() {
             compiled += 1;
         }
     }
-    assert_eq!(compiled, 21);
+    assert_eq!(compiled, 23);
 }
 
 #[test]

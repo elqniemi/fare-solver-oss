@@ -103,7 +103,7 @@ def test_solve_returns_engine_decision_without_python_fare_logic() -> None:
 
 
 def test_python_path_reproduces_complete_corpus() -> None:
-    assert fs.conformance.run(ROOT / "conformance") == 28
+    assert fs.conformance.run(ROOT / "conformance") == 30
 
 
 def test_simulate_detaches_the_gil_for_independent_histories() -> None:

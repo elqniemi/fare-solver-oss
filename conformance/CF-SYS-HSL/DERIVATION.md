@@ -3,6 +3,23 @@
 These outcomes are calculated directly from the v1 taxonomy and schema contracts. The
 fixture-backed transport evaluator is not used to derive any amount or selected plan.
 
+## `ab-day-with-abc-single`
+
+Taxonomy: J-03, P-02, P-17, W-01. Canonical event order is the order in `events.json`.
+
+1. Arithmetic: journeys 1–3 select the AB zone row (320 each) and journey 4 the ABC row (440);
+   the AB day ticket is 800 and the ABC day ticket 1250. Covers: 800 + 440 = 1240,
+   320 + 320 + 320 + 440 = 1400, 1250, and 800 + 1250 = 2050. The minimum is 1240.
+2. Product/entitlement: AB_DAY covers the three A/B journeys of service day 2026-06-10 and grants
+   an entitlement from 07:00+03:00 to the 04:30+03:00 boundary; zone C is outside that
+   entitlement, so journey 4 is priced as ABC_SINGLE.
+3. Ledger and settlement: debits 800 and 440 plus the AB_DAY grant; collect 1240.
+4. Period totals: the policy declares no accumulator, so no period total is reported; the
+   service-day window governs day-ticket validity only.
+5. Objective/adversarial check: the ABC day ticket loses by exactly 10 units (1250 against 1240).
+   Journeys are 150, 150 and 180 minutes apart, so every 90-minute transfer window has expired and
+   no boarding chains into another.
+
 ## `ab-single`
 
 Taxonomy: C-05, J-03, P-02, W-01. Canonical event order is the order in `events.json`.
@@ -22,6 +39,22 @@ Taxonomy: C-05, J-03, P-02, W-01. Canonical event order is the order in `events.
 3. Ledger and settlement: One 320-unit debit and cap_progress=320; collect 320.
 4. Period totals: HSL service-day cap total is 320.
 5. Objective/adversarial check: Free reuse dominates a second 320 purchase.
+
+## `adversarial-abc-day-upgrade`
+
+Taxonomy: J-03, P-02, P-17, W-01. Canonical event order is the order in `events.json`.
+
+1. Arithmetic: three A/B journeys select the AB zone row (320 each) and three A/B/C journeys the
+   ABC row (440 each). Covers: ABC day ticket 1250; AB day ticket plus three ABC singles
+   800 + 1320 = 2120; all singles 960 + 1320 = 2280. The minimum is 1250.
+2. Product/entitlement: ABC_DAY covers all six journeys of service day 2026-06-10 and grants an
+   entitlement from 07:00+03:00 to the 04:30+03:00 boundary.
+3. Ledger and settlement: one 1250 debit plus the ABC_DAY grant; collect 1250.
+4. Period totals: the policy declares no accumulator, so no period total is reported.
+5. Objective/adversarial check: the plan that wins `ab-day-with-abc-single` costs 870 more here.
+   Each further ABC journey adds 440 to the AB day-ticket plan and nothing to the ABC day ticket,
+   so the crossover sits between the first and second ABC journey. Journeys are at least 150
+   minutes apart, so no 90-minute transfer window survives to the next boarding.
 
 ## `adversarial-cap-grant`
 
