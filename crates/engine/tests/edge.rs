@@ -10,38 +10,58 @@ use serde_json::{json, Value};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn fixture(case: &str) -> Result<(PreparedPolicy, Value, Vec<u8>)> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+const DAY: &str = "CF-SYS-HSL/ab-day-with-abc-single";
+const CAP: &str = "CF-SYS-HSL/ab-single";
+
+fn read(case: &str, file: &str) -> Result<Value> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../conformance")
         .join(case);
-    let read = |file: &str| fs::read(path.join(file));
-    let policy = policy_core::compile_json(&read("policy.json")?)?;
-    let manifest: Value = serde_json::from_slice(&read("case.json")?)?;
-    let events: Value = serde_json::from_slice(&read("events.json")?)?;
-    let expected: Value = serde_json::from_slice(&read("expected-decision.json")?)?;
+    Ok(serde_json::from_slice(&fs::read(dir.join(file))?)?)
+}
+
+fn inputs(case: &str) -> Result<(Value, Value)> {
     let request = json!({
-        "request_id": "test-trip_1", "compiled_ir_digest": policy.compiled_ir_digest(),
-        "evaluation_time": manifest["evaluation_at"], "events": events,
+        "request_id": "test-trip_1", "evaluation_time": read(case, "case.json")?["evaluation_at"],
+        "events": read(case, "events.json")?,
     });
-    Ok((
-        PreparedPolicy::new(&policy)?,
-        request,
-        serde_json::to_vec(&expected)?,
-    ))
+    Ok((read(case, "policy.json")?, request))
+}
+
+fn prepare(policy: &Value, request: &mut Value) -> Result<PreparedPolicy> {
+    let compiled = policy_core::compile_json(&serde_json::to_vec(policy)?)?;
+    request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
+    Ok(PreparedPolicy::new(&compiled)?)
+}
+
+fn fixture(case: &str) -> Result<(PreparedPolicy, Value)> {
+    let (source, mut request) = inputs(case)?;
+    Ok((prepare(&source, &mut request)?, request))
+}
+
+fn decision(policy: &PreparedPolicy, request: &Value) -> Result<Value> {
+    Ok(serde_json::from_slice(
+        &policy.solve_request(&serde_json::to_vec(request)?)?,
+    )?)
+}
+
+fn total(decision: &Value) -> &Value {
+    &decision["settlement_instruction"]["amount"]["minor_units"]
 }
 
 #[test]
 fn shared_policy_replays_independent_boardings() -> Result<()> {
     for case in [
         "CF-P01/flat-single",
-        "CF-SYS-HSL/ab-day-with-abc-single",
+        DAY,
         "CF-SYS-HSL/ab-transfer",
         "CF-SYS-HSL/offline-two-days",
         "CF-SYS-HSL/cap-before-transfer",
         "CF-SYS-HSL/overlapping-zone-transfers",
         "CF-SYS-HSL/overlapping-pass-single",
     ] {
-        let (policy, mut request, expected) = fixture(case)?;
+        let (policy, mut request) = fixture(case)?;
+        let expected = serde_json::to_vec(&read(case, "expected-decision.json")?)?;
         assert_eq!(
             policy.solve_request(&serde_json::to_vec(&request)?)?,
             expected
@@ -59,7 +79,7 @@ fn shared_policy_replays_independent_boardings() -> Result<()> {
 
 #[test]
 fn boarding_requests_fail_closed() -> Result<()> {
-    let (policy, request, _) = fixture("CF-SYS-HSL/ab-day-with-abc-single")?;
+    let (policy, request) = fixture(DAY)?;
     let rejected = |data: &[u8]| {
         policy
             .solve_request(data)
@@ -150,10 +170,10 @@ fn boarding_requests_fail_closed() -> Result<()> {
 fn repeated_passes_progress_and_flat_debits_keep_causal_ids() -> Result<()> {
     for (case, daily, grants) in [
         ("CF-P01/flat-single", 300, 0),
-        ("CF-SYS-HSL/ab-single", 320, 0),
-        ("CF-SYS-HSL/ab-day-with-abc-single", 1240, 2),
+        (CAP, 320, 0),
+        (DAY, 1240, 2),
     ] {
-        let (policy, mut request, _) = fixture(case)?;
+        let (policy, mut request) = fixture(case)?;
         let tomorrow = |at: &Value| -> Result<Value> {
             Ok(json!(at
                 .as_str()
@@ -170,10 +190,7 @@ fn repeated_passes_progress_and_flat_debits_keep_causal_ids() -> Result<()> {
         }
         let bytes = policy.solve_request(&serde_json::to_vec(&request)?)?;
         let decision: Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(
-            decision["settlement_instruction"]["amount"]["minor_units"],
-            2 * daily
-        );
+        assert_eq!(total(&decision), 2 * daily);
         let ledger = decision["ledger_delta"]
             .as_array()
             .ok_or("missing ledger")?;
@@ -198,10 +215,7 @@ fn repeated_passes_progress_and_flat_debits_keep_causal_ids() -> Result<()> {
 
 #[test]
 fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../conformance/CF-SYS-HSL/ab-single/policy.json");
-    let source: Value = serde_json::from_slice(&fs::read(path)?)?;
-    let (_, mut request, _) = fixture("CF-SYS-HSL/ab-single")?;
+    let (source, mut request) = inputs(CAP)?;
     for (pointer, value) in [
         (
             "/journey_rules/transfers/0/discount/price/amount_minor",
@@ -225,14 +239,9 @@ fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
         ),
     ] {
         let mut policy = source.clone();
-        if pointer == "/products/0/validity_window_id" {
-            policy["products"][0]["validity_window_id"] = value;
-        } else {
-            *policy.pointer_mut(pointer).ok_or("missing policy field")? = value;
-        }
-        let compiled = policy_core::compile_json(&serde_json::to_vec(&policy)?)?;
-        request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
-        let prepared = PreparedPolicy::new(&compiled)?;
+        let (parent, name) = pointer.rsplit_once('/').ok_or("missing pointer")?;
+        policy.pointer_mut(parent).ok_or("missing policy field")?[name] = value;
+        let prepared = prepare(&policy, &mut request)?;
         assert_eq!(
             prepared
                 .prepare_requests()
@@ -257,18 +266,11 @@ fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
 
 #[test]
 fn zone_priced_tickets_require_one_declared_coverage_set() -> Result<()> {
-    let read = |case: &str| -> Result<Value> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../conformance/CF-SYS-HSL")
-            .join(case)
-            .join("policy.json");
-        Ok(serde_json::from_slice(&fs::read(path)?)?)
-    };
     let activate = |policy: &Value| -> Result<_> {
         let compiled = policy_core::compile_json(&serde_json::to_vec(policy)?)?;
         Ok(PreparedPolicy::new(&compiled).and_then(|p| p.prepare_requests()))
     };
-    let mut policy = read("ab-day-with-abc-single")?;
+    let mut policy = read(DAY, "policy.json")?;
     let mut row = json!({"zone_ids":["A","B"],"price":{"currency":"EUR","amount_minor":800}});
     policy["price_schedules"][1]["base"] = json!({
         "kind":"zone", "zone_selection":"highest_zone", "zone_prices":[row]
@@ -283,7 +285,7 @@ fn zone_priced_tickets_require_one_declared_coverage_set() -> Result<()> {
     );
 
     // Equal AB and BC prices do not make a single transferable ABC ticket.
-    let mut policy = read("ab-single")?;
+    let mut policy = read(CAP, "policy.json")?;
     row["zone_ids"] = json!(["B", "C"]);
     row["price"]["amount_minor"] = json!(320);
     policy["price_schedules"][0]["base"]["zone_prices"][1] = row;
@@ -299,22 +301,18 @@ fn zone_priced_tickets_require_one_declared_coverage_set() -> Result<()> {
 
 #[test]
 fn a_purchased_single_can_cross_the_service_day_boundary() -> Result<()> {
-    let (policy, mut request, _) = fixture("CF-SYS-HSL/ab-transfer")?;
+    let (policy, mut request) = fixture("CF-SYS-HSL/ab-transfer")?;
     request["events"][0]["occurred_at"] = json!("2026-06-10T04:00:00+03:00");
     request["events"][1]["occurred_at"] = json!("2026-06-10T04:45:00+03:00");
-    let bytes = policy.solve_request(&serde_json::to_vec(&request)?)?;
-    let decision: Value = serde_json::from_slice(&bytes)?;
-    assert_eq!(
-        decision["settlement_instruction"]["amount"]["minor_units"],
-        320
-    );
+    let decision = decision(&policy, &request)?;
+    assert_eq!(total(&decision), 320);
     assert_eq!(decision["plan"][1]["action"], "reuse:HSL_TRANSFER");
     Ok(())
 }
 
 #[test]
 fn wider_grant_needs_a_qualifying_purchase_in_the_same_period() -> Result<()> {
-    let (policy, mut request, _) = fixture("CF-SYS-HSL/cap-before-transfer")?;
+    let (policy, mut request) = fixture("CF-SYS-HSL/cap-before-transfer")?;
     let solve = |request: &Value| policy.solve_request(request.to_string().as_bytes());
     request["events"][3]["service"]["zone_refs"] = json!(["A", "B", "C"]);
     // The benefit is no longer active at 04:40 and the AB ticket cannot cover C.
@@ -326,10 +324,7 @@ fn wider_grant_needs_a_qualifying_purchase_in_the_same_period() -> Result<()> {
     let decision: Value = serde_json::from_slice(&solve(&request)?)?;
     assert_eq!(decision["plan"][2]["action"], "purchase:AB_SINGLE:clipped");
     assert_eq!(decision["plan"][3]["action"], "use:DAY_COVERAGE");
-    assert_eq!(
-        decision["settlement_instruction"]["amount"]["minor_units"],
-        800
-    );
+    assert_eq!(total(&decision), 800);
     request["events"]
         .as_array_mut()
         .ok_or("missing events")?
@@ -343,7 +338,7 @@ fn wider_grant_needs_a_qualifying_purchase_in_the_same_period() -> Result<()> {
 
 #[test]
 fn capped_transfer_ties_use_the_earliest_purchase_sequence() -> Result<()> {
-    let (policy, mut request, _) = fixture("CF-SYS-HSL/cap-before-transfer")?;
+    let (policy, mut request) = fixture("CF-SYS-HSL/cap-before-transfer")?;
     for (event, at) in request["events"]
         .as_array_mut()
         .ok_or("missing events")?
@@ -358,27 +353,19 @@ fn capped_transfer_ties_use_the_earliest_purchase_sequence() -> Result<()> {
         .as_array_mut()
         .ok_or("missing events")?
         .pop();
-    let result = policy.solve_request(&serde_json::to_vec(&request)?)?;
-    let decision: Value = serde_json::from_slice(&result)?;
+    let decision = decision(&policy, &request)?;
     assert_eq!(decision["plan"][1]["action"], "purchase:AB_SINGLE");
     assert_eq!(decision["plan"][2]["action"], "reuse:HSL_TRANSFER");
-    assert_eq!(
-        decision["settlement_instruction"]["amount"]["minor_units"],
-        640
-    );
+    assert_eq!(total(&decision), 640);
     Ok(())
 }
 
 #[test]
 fn one_ticket_covers_a_full_batch_under_a_high_cap() -> Result<()> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../conformance/CF-SYS-HSL/ab-single/policy.json");
-    let mut source: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let (mut source, mut request) = inputs(CAP)?;
     source["journey_rules"]["transfers"][0]["maximum_transfers"] = json!(127);
     source["caps"][0]["threshold"]["value"] = json!(1_000_000);
-    let compiled = policy_core::compile_json(&serde_json::to_vec(&source)?)?;
-    let (_, mut request, _) = fixture("CF-SYS-HSL/ab-single")?;
-    request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
+    let prepared = prepare(&source, &mut request)?;
     request["events"] = (0..128)
         .map(|i| {
             let mut event = request["events"][0].clone();
@@ -387,12 +374,8 @@ fn one_ticket_covers_a_full_batch_under_a_high_cap() -> Result<()> {
             event
         })
         .collect();
-    let result = PreparedPolicy::new(&compiled)?.solve_request(&serde_json::to_vec(&request)?)?;
-    let decision: Value = serde_json::from_slice(&result)?;
-    assert_eq!(
-        decision["settlement_instruction"]["amount"]["minor_units"],
-        320
-    );
+    let decision = decision(&prepared, &request)?;
+    assert_eq!(total(&decision), 320);
     let steps = decision["plan"].as_array().ok_or("missing plan")?;
     assert_eq!(steps.len(), 128);
     assert_eq!(steps[0]["action"], "purchase:AB_SINGLE");
@@ -404,28 +387,20 @@ fn one_ticket_covers_a_full_batch_under_a_high_cap() -> Result<()> {
 
 #[test]
 fn intersecting_day_passes_link_each_charge_to_its_purchase() -> Result<()> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../conformance/CF-SYS-HSL/overlapping-pass-single/policy.json");
-    let mut source: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let (mut source, mut request) = inputs("CF-SYS-HSL/overlapping-pass-single")?;
     let products = source["products"]
         .as_array_mut()
         .ok_or("missing products")?;
     products.retain(|p| p["kind"] == "pass");
     products[1]["eligibility"]["zone_ids"] = json!(["B", "C"]);
-    let compiled = policy_core::compile_json(&serde_json::to_vec(&source)?)?;
-    let (_, mut request, _) = fixture("CF-SYS-HSL/overlapping-pass-single")?;
-    request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
+    let prepared = prepare(&source, &mut request)?;
     let events = request["events"].as_array_mut().ok_or("missing events")?;
     events.truncate(3);
     for (event, zone) in events.iter_mut().zip(["B", "A", "C"]) {
         event["service"]["zone_refs"] = json!([zone]);
     }
-    let bytes = PreparedPolicy::new(&compiled)?.solve_request(&serde_json::to_vec(&request)?)?;
-    let decision: Value = serde_json::from_slice(&bytes)?;
-    assert_eq!(
-        decision["settlement_instruction"]["amount"]["minor_units"],
-        800 + 1250
-    );
+    let decision = decision(&prepared, &request)?;
+    assert_eq!(total(&decision), 800 + 1250);
     for (index, product) in [(0, "AB_DAY"), (2, "ABC_DAY")] {
         let debit = &decision["ledger_delta"][index];
         let step = &decision["plan"][index];
@@ -439,9 +414,7 @@ fn intersecting_day_passes_link_each_charge_to_its_purchase() -> Result<()> {
 
 #[test]
 fn reassigned_zone_ticket_cannot_keep_an_ambiguous_price() -> Result<()> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../conformance/CF-SYS-HSL/ab-day-with-abc-single/policy.json");
-    let mut policy: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let (mut policy, mut request) = inputs(DAY)?;
     let products = policy["products"]
         .as_array_mut()
         .ok_or("missing products")?;
@@ -449,9 +422,7 @@ fn reassigned_zone_ticket_cannot_keep_an_ambiguous_price() -> Result<()> {
     products[1]["eligibility"]["zone_ids"] = json!(["A", "C"]);
     policy["price_schedules"][0]["base"]["zone_prices"][1]["zone_ids"] = json!(["B", "C"]);
     policy["price_schedules"][1]["base"]["price"]["amount_minor"] = json!(250);
-    let compiled = policy_core::compile_json(&serde_json::to_vec(&policy)?)?;
-    let (_, mut request, _) = fixture("CF-SYS-HSL/ab-day-with-abc-single")?;
-    request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
+    let prepared = prepare(&policy, &mut request)?;
     let events = request["events"].as_array_mut().ok_or("missing events")?;
     events.truncate(3);
     for (event, (zone, minute)) in events
@@ -462,7 +433,7 @@ fn reassigned_zone_ticket_cannot_keep_an_ambiguous_price() -> Result<()> {
         event["occurred_at"] = json!(format!("2026-06-10T08:{minute}:00+03:00"));
     }
     // The day pass owns A and C. B alone has two conflicting narrowest rows.
-    let error = PreparedPolicy::new(&compiled)?
+    let error = prepared
         .solve_request(&serde_json::to_vec(&request)?)
         .err()
         .ok_or("ambiguous B ticket admitted")?;
@@ -472,15 +443,7 @@ fn reassigned_zone_ticket_cannot_keep_an_ambiguous_price() -> Result<()> {
 
 #[test]
 fn zone_gaps_do_not_suppress_other_products_or_choose_by_row_order() -> Result<()> {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../conformance/CF-SYS-HSL/ab-day-with-abc-single/policy.json");
-    let mut policy: Value = serde_json::from_slice(&fs::read(source)?)?;
-    let (_, mut request, _) = fixture("CF-SYS-HSL/ab-day-with-abc-single")?;
-    let solve = |policy: &Value, request: &mut Value| -> Result<_> {
-        let compiled = policy_core::compile_json(&serde_json::to_vec(policy)?)?;
-        request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
-        Ok(PreparedPolicy::new(&compiled)?.solve_request(&serde_json::to_vec(request)?))
-    };
+    let (mut policy, mut request) = inputs(DAY)?;
     request["events"]
         .as_array_mut()
         .ok_or("missing events")?
@@ -491,11 +454,8 @@ fn zone_gaps_do_not_suppress_other_products_or_choose_by_row_order() -> Result<(
         .ok_or("missing rows")?;
     rows.pop();
     // Only the ABC day ticket is available to travel in C.
-    let result: Value = serde_json::from_slice(&solve(&policy, &mut request)??)?;
-    assert_eq!(
-        result["settlement_instruction"]["amount"]["minor_units"],
-        1250
-    );
+    let result = decision(&prepare(&policy, &mut request)?, &request)?;
+    assert_eq!(total(&result), 1250);
     assert_eq!(result["plan"][0]["action"], "purchase:ABC_DAY");
 
     request["events"][0]["service"]["zone_refs"] = json!(["B"]);
@@ -505,7 +465,8 @@ fn zone_gaps_do_not_suppress_other_products_or_choose_by_row_order() -> Result<(
             .ok_or("missing rows")?;
         rows.truncate(1);
         rows.push(json!({"zone_ids":["B","C"],"price":{"currency":"EUR","amount_minor":amount}}));
-        let error = solve(&policy, &mut request)?
+        let error = prepare(&policy, &mut request)?
+            .solve_request(&serde_json::to_vec(&request)?)
             .err()
             .ok_or("ambiguous B price admitted")?;
         assert_eq!(error.code(), "POLICY_INVALID");
@@ -514,10 +475,7 @@ fn zone_gaps_do_not_suppress_other_products_or_choose_by_row_order() -> Result<(
         .as_array_mut()
         .ok_or("missing rows")?
         .push(json!({"zone_ids":["B"],"price":{"currency":"EUR","amount_minor":270}}));
-    let result: Value = serde_json::from_slice(&solve(&policy, &mut request)??)?;
-    assert_eq!(
-        result["settlement_instruction"]["amount"]["minor_units"],
-        270
-    );
+    let result = decision(&prepare(&policy, &mut request)?, &request)?;
+    assert_eq!(total(&result), 270);
     Ok(())
 }
