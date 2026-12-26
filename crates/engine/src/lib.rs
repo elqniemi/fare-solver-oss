@@ -10,6 +10,8 @@ mod events;
 mod m1;
 mod protobuf;
 
+pub use decision::Outcome as Decision;
+
 #[cfg(feature = "conformance")]
 pub use m1::solve_conformance_json;
 #[cfg(feature = "compiler")]

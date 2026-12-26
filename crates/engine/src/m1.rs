@@ -274,14 +274,25 @@ impl PreparedPolicy {
     /// # Errors
     ///
     /// Returns a typed failure for invalid input, exhausted resources or infeasibility.
-    pub fn solve_json(
-        &self,
-        events_json: &[u8],
-        evaluation_time: &str,
-    ) -> Result<Vec<u8>, EngineError> {
+    pub fn solve(&self, events_json: &[u8], evaluation_time: &str) -> Result<Outcome, EngineError> {
         validate_time(evaluation_time)?;
         self.policy
             .solve_events(events_json, &self.compiled_ir_digest)
+    }
+
+    /// Evaluate parsed JSON events without encoding them for transport.
+    ///
+    /// # Errors
+    ///
+    /// Reports the same evaluation failures as [`Self::solve`].
+    pub fn solve_values(
+        &self,
+        events: &[Value],
+        evaluation_time: &str,
+    ) -> Result<Outcome, EngineError> {
+        validate_time(evaluation_time)?;
+        self.policy
+            .solve_inputs(events.iter().map(Input::Json), &self.compiled_ir_digest)
     }
 }
 
@@ -296,7 +307,7 @@ fn parse_events(bytes: &[u8]) -> Result<Vec<Value>, EngineError> {
         .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))
 }
 
-fn encode_json(value: &impl serde::Serialize) -> Result<Vec<u8>, EngineError> {
+pub(super) fn encode_json(value: &impl serde::Serialize) -> Result<Vec<u8>, EngineError> {
     serde_json::to_vec(value)
         .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
 }
@@ -306,9 +317,9 @@ impl IrPolicy {
         &self,
         events_json: &[u8],
         compiled_ir_digest: &str,
-    ) -> Result<Vec<u8>, EngineError> {
+    ) -> Result<Outcome, EngineError> {
         let submitted = parse_events(events_json)?;
-        encode_json(&self.solve_inputs(submitted.iter().map(Input::Json), compiled_ir_digest)?)
+        self.solve_inputs(submitted.iter().map(Input::Json), compiled_ir_digest)
     }
 
     pub(super) fn solve_inputs<'a>(
@@ -334,7 +345,7 @@ impl IrPolicy {
 ///
 /// # Errors
 ///
-/// Returns a typed failure and never returns a partial Outcome.
+/// Returns a typed failure and never returns a partial decision.
 #[cfg(feature = "compiler")]
 pub fn solve_json(
     policy: &CompiledPolicy,
@@ -342,7 +353,9 @@ pub fn solve_json(
     evaluation_time: &str,
 ) -> Result<Vec<u8>, EngineError> {
     validate_time(evaluation_time)?;
-    decode_ir(policy.ir())?.solve_events(events_json, policy.compiled_ir_digest())
+    decode_ir(policy.ir())?
+        .solve_events(events_json, policy.compiled_ir_digest())?
+        .to_json()
 }
 
 /// Execute canonical event JSON with exact compiled IR bytes and its authored-policy digest.
@@ -359,7 +372,9 @@ pub fn solve_ir(
     validate_time(evaluation_time)?;
     let policy = decode_ir(compiled_ir)?;
     policy.check_digest(authored_policy_digest)?;
-    policy.solve_events(events_json, &digest_bytes(compiled_ir))
+    policy
+        .solve_events(events_json, &digest_bytes(compiled_ir))?
+        .to_json()
 }
 
 /// Execute one trusted conformance vector without linking the authored-policy compiler.

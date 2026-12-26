@@ -6,28 +6,58 @@ use serde::Serialize;
 use crate::events::Event;
 use crate::EngineError;
 
+/// A complete immutable M1 fare decision in canonical field order.
 #[derive(Serialize)]
-pub(super) struct Outcome {
-    pub account_version: u64,
-    pub authored_policy_digest: String,
-    pub compiled_ir_digest: String,
+pub struct Outcome {
+    pub(super) account_version: u64,
+    pub(super) authored_policy_digest: String,
+    pub(super) compiled_ir_digest: String,
     coverage_status: &'static str,
-    pub decision_id: String,
-    pub engine_artifact: &'static str,
-    pub entitlements: Vec<Grant>,
-    pub explanation: ExplanationGraph,
+    pub(super) decision_id: String,
+    pub(super) engine_artifact: &'static str,
+    pub(super) entitlements: Vec<Grant>,
+    pub(super) explanation: ExplanationGraph,
     finality: &'static str,
-    pub ledger_delta: Vec<LedgerItem>,
-    pub period_totals: Vec<Period>,
-    pub plan: Vec<Step>,
-    pub policy_schema_version: &'static str,
-    pub price_epoch_digests: Vec<String>,
-    pub schema_version: &'static str,
-    pub settlement_instruction: Settlement,
+    pub(super) ledger_delta: Vec<LedgerItem>,
+    pub(super) period_totals: Vec<Period>,
+    pub(super) plan: Vec<Step>,
+    pub(super) policy_schema_version: &'static str,
+    pub(super) price_epoch_digests: Vec<String>,
+    pub(super) schema_version: &'static str,
+    pub(super) settlement_instruction: Settlement,
     snapshot: &'static str,
     solver_profile: &'static str,
-    pub solver_version: &'static str,
-    pub tzdb_version: String,
+    pub(super) solver_version: &'static str,
+    pub(super) tzdb_version: String,
+}
+
+impl Outcome {
+    /// Settlement amount in minor units.
+    #[must_use]
+    pub const fn total_minor(&self) -> i64 {
+        self.settlement_instruction.amount.minor_units
+    }
+
+    /// The policy currency of the settlement.
+    #[must_use]
+    pub fn currency(&self) -> &str {
+        &self.settlement_instruction.amount.currency
+    }
+
+    /// The causal proof graph for this decision.
+    #[must_use]
+    pub const fn explanation(&self) -> &ExplanationGraph {
+        &self.explanation
+    }
+
+    /// Serialize the complete decision to canonical JSON bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an engine serialization error if encoding fails.
+    pub fn to_json(&self) -> Result<Vec<u8>, EngineError> {
+        crate::m1::encode_json(self)
+    }
 }
 
 #[derive(Serialize)]
