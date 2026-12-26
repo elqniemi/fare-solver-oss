@@ -7,7 +7,7 @@ mod transfers;
 
 use transfers::Transfers;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::sync::OnceLock;
@@ -160,6 +160,8 @@ struct Product {
     id: String,
     kind: String,
     price_schedule_id: String,
+    #[serde(skip)]
+    schedule: usize,
     #[allow(dead_code)]
     charging_basis: String,
     priority: u32,
@@ -502,7 +504,7 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
             "compiled IR must be an object",
         ));
     }
-    let policy: IrPolicy = serde_json::from_slice(body)
+    let mut policy: IrPolicy = serde_json::from_slice(body)
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
     if policy.ir_version != "1" || policy.profile != "real-time-m1" {
         return Err(EngineError::new(
@@ -564,8 +566,11 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
             "unsupported compiled cap terms",
         ));
     }
-    for product in &policy.products {
-        policy.base_price(product)?;
+    for product in &mut policy.products {
+        product.schedule = policy
+            .price_schedules
+            .binary_search_by(|s| s.id.cmp(&product.price_schedule_id))
+            .map_err(|_| EngineError::new("POLICY_INVALID", "unknown price schedule"))?;
         if product.eligibility.is_empty() {
             return Err(EngineError::new(
                 "POLICY_INVALID",
@@ -692,7 +697,7 @@ fn assign_boardings(
         if !action.covers.is_empty() && action.covers.len() < original {
             let product = policy.product(&action.product_id)?;
             let price = policy
-                .base_price(product)?
+                .base_price(product)
                 .price_for(events, &action.covers)?;
             if price != Some(action.cost.amount_minor()) {
                 return Err(EngineError::new(
@@ -716,19 +721,9 @@ impl IrPolicy {
             .map_err(|_| EngineError::new("POLICY_INVALID", "unknown product"))
     }
 
-    fn pass_ids(&self) -> BTreeSet<&str> {
-        self.products
-            .iter()
-            .filter(|p| p.kind == "pass")
-            .map(|p| p.id.as_str())
-            .collect()
-    }
-
-    fn base_price(&self, product: &Product) -> Result<&BasePrice, EngineError> {
-        self.price_schedules
-            .binary_search_by(|s| s.id.cmp(&product.price_schedule_id))
-            .map(|index| &self.price_schedules[index].base)
-            .map_err(|_| EngineError::new("POLICY_INVALID", "unknown price schedule"))
+    fn base_price(&self, product: &Product) -> &BasePrice {
+        // decode_ir resolves every schedule index before publishing this immutable policy.
+        &self.price_schedules[product.schedule].base
     }
 
     fn validate_amounts(&self) -> Result<(), EngineError> {
@@ -784,7 +779,7 @@ fn build_actions(
             .enumerate()
             .filter(|(_, event)| matches_event(&product.eligibility, event))
             .map(|(index, _)| index);
-        let base = policy.base_price(product)?;
+        let base = policy.base_price(product);
         let mut add = |covers: Vec<usize>| {
             let Some(cost) = base.price_for(events, &covers)? else {
                 return Ok(());
@@ -908,7 +903,12 @@ impl<'a> ActivePeriod<'a> {
                 format!("entry_{}_grant", policy.names.suffix),
                 "rule_daily_cap_grant",
                 event,
-                entitlement(policy, &cap.on_reach.product_id, event, self.date)?,
+                entitlement(
+                    policy,
+                    policy.product(&cap.on_reach.product_id)?,
+                    event,
+                    self.date,
+                )?,
             );
         }
         Ok(())
@@ -987,8 +987,6 @@ fn assemble_decision<'a>(
     selected: impl Iterator<Item = Ride<'a>>,
     identity: Identity<'_>,
 ) -> Result<Outcome, EngineError> {
-    let passes = policy.pass_ids();
-    let suffix = &policy.names.suffix;
     let cap = policy.caps.first();
     let mut active: Option<ActivePeriod<'_>> = None;
 
@@ -1018,6 +1016,7 @@ fn assemble_decision<'a>(
             }
             Choice::Buy { amount, clipped } => (amount, clipped),
         };
+        let product = policy.product(action.product_id)?;
         let date = if let Some(cap) = cap {
             service_date(policy, &cap.window_id, event.instant)?
         } else {
@@ -1037,7 +1036,7 @@ fn assemble_decision<'a>(
             });
         }
         debit_count += 1;
-        let is_pass = passes.contains(action.product_id);
+        let is_pass = product.kind == "pass";
         record_purchase(
             &mut effects,
             &action,
@@ -1052,7 +1051,7 @@ fn assemble_decision<'a>(
                 format!("entry_{}_grant", policy.names.suffix),
                 action.rule_id,
                 event,
-                entitlement(policy, action.product_id, event, date)?,
+                entitlement(policy, product, event, date)?,
             );
         }
         if let Some(state) = active.as_mut() {
@@ -1068,7 +1067,14 @@ fn assemble_decision<'a>(
     })?;
     apply_reversals(policy, accepted, fare_events, &mut effects)?;
     let (root, code) = policy.names.root();
-    effects.finish(identity, accepted.len(), suffix, root, code, accepted)
+    effects.finish(
+        identity,
+        accepted.len(),
+        &policy.names.suffix,
+        root,
+        code,
+        accepted,
+    )
 }
 
 fn plan_purchase(
@@ -1273,15 +1279,13 @@ fn parse_local_time(value: &str) -> Result<LocalTime, EngineError> {
 
 fn entitlement(
     policy: &IrPolicy,
-    product_id: &str,
+    product: &Product,
     event: &Event<'_>,
     date: LocalDate,
 ) -> Result<Grant, EngineError> {
-    let product = policy.product(product_id)?;
     let window_id = product
         .validity_window_id
         .as_deref()
-        .or_else(|| policy.windows.first().map(|window| window.id.as_str()))
         .ok_or_else(|| EngineError::new("POLICY_INVALID", "entitlement window is absent"))?;
     let end = service_calendar(policy, window_id)?
         .bounds(date)
@@ -1289,7 +1293,7 @@ fn entitlement(
         .end;
     Ok(Grant {
         entitlement_ref: format!("entitlement_{}", policy.names.suffix),
-        product_ref: product_id.to_owned(),
+        product_ref: product.id.clone(),
         valid_from: event.occurred_at.to_owned(),
         valid_until: format_instant(policy, end, event.instant.source_offset().seconds() == 0)?,
     })

@@ -11,9 +11,7 @@ use super::{
 // A purchase priced once for the entire period must not hide a cheaper
 // zone choice. Broader rows cannot set the price of an eligible subset.
 pub(super) fn one_price(policy: &IrPolicy, product: &Product) -> bool {
-    let Ok(base) = policy.base_price(product) else {
-        return false;
-    };
+    let base = policy.base_price(product);
     if base.kind == "flat" {
         return true;
     }
@@ -169,7 +167,7 @@ impl<'a> Offer<'a> {
         policy: &IrPolicy,
         events: &[&Event<'_>],
     ) -> Result<Vec<(usize, Choice)>, EngineError> {
-        let base = policy.base_price(self.single)?;
+        let base = policy.base_price(self.single);
         let mut boardings = Vec::with_capacity(events.len());
         let mut previous = None;
         for (index, event) in events.iter().enumerate() {
