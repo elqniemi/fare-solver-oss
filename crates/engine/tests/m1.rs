@@ -133,6 +133,24 @@ fn raw_ir_rejects_invalid_fares_and_bounds_at_load() -> Result<(), Box<dyn Error
     let source = fs::read(corpus().join("CF-SYS-HSL/ab-single/compiled-ir.bin"))?;
     let root: Value = serde_json::from_slice(&source[6..])?;
     for (field, invalid) in [
+        ("/currency", Value::from("eur")),
+        (
+            "/price_schedules/0/base/zone_prices/0/zone_ids",
+            serde_json::json!(["A", "A", "B", "B"]),
+        ),
+        (
+            "/price_schedules/0/base/zone_prices/0/zone_ids",
+            serde_json::json!(["B", "A"]),
+        ),
+        (
+            "/price_schedules/0/base/zone_prices/0/zone_ids",
+            serde_json::json!([]),
+        ),
+        (
+            "/price_schedules/0/base/zone_selection",
+            Value::from("cheapest"),
+        ),
+        ("/price_schedules/0/base/kind", Value::from("flat")),
         (
             "/resource_certificate/max_transfer_state_entries",
             Value::from(1),

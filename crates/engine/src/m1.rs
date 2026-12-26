@@ -74,7 +74,8 @@ pub(super) struct IrPolicy {
     profile: String,
     policy_id: String,
     authored_policy_digest: String,
-    currency: String,
+    #[serde(deserialize_with = "currency_code")]
+    currency: CurrencyCode,
     timezone: String,
     pub(super) tzdb_version: String,
     price_schedules: Vec<PriceSchedule>,
@@ -83,6 +84,10 @@ pub(super) struct IrPolicy {
     caps: Vec<Cap>,
     transfers: Vec<Transfer>,
     resource_certificate: ResourceCertificate,
+}
+
+fn currency_code<'de, D: serde::Deserializer<'de>>(source: D) -> Result<CurrencyCode, D::Error> {
+    CurrencyCode::new(String::deserialize(source)?).map_err(serde::de::Error::custom)
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -551,7 +556,7 @@ fn evaluate(
     compiled_ir_digest: &str,
 ) -> Result<Outcome, EngineError> {
     let identity = Identity {
-        currency: &policy.currency,
+        currency: policy.currency.as_str(),
         tzdb_version: &policy.tzdb_version,
         authored: &policy.authored_policy_digest,
         compiled: compiled_ir_digest,
@@ -561,8 +566,6 @@ fn evaluate(
     }
 
     let fare_events: Vec<_> = accepted.iter().filter(|e| e.kind == Kind::Fare).collect();
-    let currency = CurrencyCode::new(policy.currency.clone())
-        .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
     if !policy.caps.is_empty() {
         let offer = capped::Offer::new(policy)?;
         let choices = offer.choose(policy, &fare_events)?;
@@ -575,9 +578,9 @@ fn evaluate(
         );
     }
     let transfers = Transfers::new(policy, &fare_events)?;
-    let candidates = build_actions(policy, &fare_events, &currency, &transfers)?;
+    let candidates = build_actions(policy, &fare_events, &transfers)?;
     let mut request = solver::SolveRequest {
-        currency,
+        currency: policy.currency.clone(),
         obligations: fare_events
             .iter()
             .enumerate()
@@ -684,25 +687,41 @@ impl IrPolicy {
     }
 
     fn validate_amounts(&self) -> Result<(), EngineError> {
-        let invalid = |currency: &str, value: i64| {
-            currency != self.currency || !(0..=MAX_SAFE_INTEGER).contains(&value)
+        let valid = |currency: &str, value: i64| {
+            currency == self.currency.as_str() && (0..=MAX_SAFE_INTEGER).contains(&value)
         };
-        let mut prices = self
-            .price_schedules
-            .iter()
-            .flat_map(|schedule| {
-                let base = &schedule.base;
-                base.price
-                    .iter()
-                    .chain(base.zone_prices.iter().map(|row| &row.price))
-            })
-            .chain(self.transfers.iter().map(|t| &t.discount.price));
-        if self.currency.len() != 3
-            || prices.any(|p| invalid(&p.currency, p.amount_minor))
+        let price = |p: &MoneyWire| valid(&p.currency, p.amount_minor);
+        for schedule in &self.price_schedules {
+            let base = &schedule.base;
+            let rows = &base.zone_prices;
+            let supported = match (
+                base.kind.as_str(),
+                &base.price,
+                base.zone_selection.as_deref(),
+            ) {
+                ("flat", Some(p), None) => rows.is_empty() && price(p),
+                ("zone", None, Some("highest_zone")) => {
+                    !rows.is_empty()
+                        && rows.iter().all(|row| {
+                            price(&row.price)
+                                && !row.zone_ids.is_empty()
+                                && row.zone_ids.windows(2).all(|ids| ids[0] < ids[1])
+                        })
+                }
+                _ => false,
+            };
+            if !supported {
+                return Err(EngineError::new(
+                    "POLICY_INVALID",
+                    "invalid compiled price schedule",
+                ));
+            }
+        }
+        if self.transfers.iter().any(|t| !price(&t.discount.price))
             || self
                 .caps
                 .iter()
-                .any(|c| invalid(&c.threshold.currency, c.threshold.value))
+                .any(|c| !valid(&c.threshold.currency, c.threshold.value))
         {
             return Err(EngineError::new(
                 "POLICY_INVALID",
@@ -716,7 +735,6 @@ impl IrPolicy {
 fn build_actions(
     policy: &IrPolicy,
     events: &[&Event<'_>],
-    currency: &CurrencyCode,
     transfers: &Transfers<'_>,
 ) -> Result<Vec<CandidateAction>, EngineError> {
     let mut actions = Vec::new();
@@ -741,7 +759,7 @@ fn build_actions(
                 product_id: product.id.clone(),
                 product_priority: product.priority,
                 rule_id: rule_id(policy, &product.id),
-                cost: Money::new(cost, currency.clone()),
+                cost: Money::new(cost, policy.currency.clone()),
                 covers,
             });
             Ok(())
@@ -801,18 +819,8 @@ impl BasePrice {
         events: &[&Event<'_>],
         covers: &[usize],
     ) -> Result<Option<i64>, EngineError> {
-        if self.kind == "flat" {
-            return self
-                .price
-                .as_ref()
-                .map(|price| Some(price.amount_minor))
-                .ok_or_else(|| EngineError::new("POLICY_INVALID", "flat price is absent"));
-        }
-        if self.kind != "zone" || self.zone_selection.as_deref() != Some("highest_zone") {
-            return Err(EngineError::new(
-                "OUT_OF_PROFILE",
-                "unsupported price selection",
-            ));
+        if let Some(price) = &self.price {
+            return Ok(Some(price.amount_minor));
         }
         let mut width = usize::MAX;
         let mut price = None;
@@ -883,7 +891,7 @@ impl<'a> ActivePeriod<'a> {
         }
         effects.periods.push(Period {
             period_ref: period_ref(policy, cap, self.date),
-            total: Amount::new(self.accumulated, &policy.currency),
+            total: Amount::new(self.accumulated, policy.currency.as_str()),
         });
     }
 
@@ -989,7 +997,7 @@ fn assemble_decision<'a>(
             event,
             debit_entry_id(policy, &suffix, debit_count),
             obligation_id(policy, first),
-            Amount::new(charged, &policy.currency),
+            Amount::new(charged, policy.currency.as_str()),
         )?;
         plan_purchase(policy, &action, clipped, is_pass, step);
         if is_pass {
@@ -1115,7 +1123,7 @@ fn apply_reversals(
             rule,
             details,
         );
-        credit.amount = Some(Amount::new(amount.minor_units, &policy.currency));
+        credit.amount = Some(Amount::new(amount.minor_units, policy.currency.as_str()));
         effects.plan.push(Step::new(
             obligation,
             format!("reverse:{product_ref}"),
