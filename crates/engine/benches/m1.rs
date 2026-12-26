@@ -56,21 +56,32 @@ fn main() -> Result<(), Box<dyn Error>> {
     flat["policy_id"] = json!("bench-flat");
     let policy = compile_json(&serde_json::to_vec(&flat)?)?;
     for count in [1, 16, 128, 512] {
-        let events: Vec<_> = (0..count)
-            .map(|index| {
-                json!({
-                    "schema_version": "1", "account_ref": "acct_test_bench",
-                    "event_id": format!("evt_{index:04}"), "event_type": "validate",
-                    "occurred_at": "2026-06-10T12:00:00Z", "service": {"mode": "bus"},
-                    "source": {"source_id": "test", "source_sequence": index},
-                    "event_data": {"kind": "validate"}
-                })
-            })
-            .collect();
-        let bytes = serde_json::to_vec(&events)?;
+        let bytes = flat_events(count)?;
         measure(&format!("solve flat x{count}"), || {
             solve_json(&policy, black_box(&bytes), AT)
         })?;
     }
+    let tied = compile_json(include_bytes!(
+        "../../../conformance/CF-EDGE-TIEBREAK/adversarial-product-priority/policy.json"
+    ))?;
+    let events = flat_events(14)?;
+    measure("solve 14 tied pairs", || {
+        solve_json(&tied, black_box(&events), AT)
+    })?;
     Ok(())
+}
+
+fn flat_events(count: usize) -> serde_json::Result<Vec<u8>> {
+    let events: Vec<_> = (0..count)
+        .map(|index| {
+            json!({
+                "schema_version": "1", "account_ref": "acct_test_bench",
+                "event_id": format!("evt_{index:04}"), "event_type": "validate",
+                "occurred_at": "2026-06-10T12:00:00Z", "service": {"mode": "bus"},
+                "source": {"source_id": "test", "source_sequence": index},
+                "event_data": {"kind": "validate"}
+            })
+        })
+        .collect();
+    serde_json::to_vec(&events)
 }
