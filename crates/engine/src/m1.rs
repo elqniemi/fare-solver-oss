@@ -1,3 +1,4 @@
+mod capped;
 mod components;
 #[cfg(feature = "compiler")]
 mod request;
@@ -26,6 +27,7 @@ use timebase::{
     Instant, LocalDate, LocalTime, LocalTimeResolution, ServiceDayCalendar, TimeZoneDatabase,
 };
 
+const FUEL: u64 = 1_000_000;
 pub(super) const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
 
 /// Stable typed failure from policy decoding, event validation, or exact evaluation.
@@ -537,6 +539,17 @@ fn evaluate(
     let fare_events: Vec<_> = accepted.iter().filter(|e| e.kind == Kind::Fare).collect();
     let currency = CurrencyCode::new(policy.currency.clone())
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
+    if !policy.caps.is_empty() {
+        let offer = capped::Offer::new(policy)?;
+        let choices = offer.choose(policy, &fare_events)?;
+        return assemble_decision(
+            policy,
+            accepted,
+            &fare_events,
+            offer.rides(&choices),
+            identity,
+        );
+    }
     let transfers = Transfers::new(policy, &fare_events)?;
     let candidates = build_actions(policy, &fare_events, &currency, &transfers)?;
     let request = solver::SolveRequest {
@@ -553,32 +566,38 @@ fn evaluate(
             max_candidates_per_obligation: transfers.bound,
         },
         committed_ledger_prefix: Vec::new(),
-        fuel: 1_000_000,
+        fuel: FUEL,
     };
-    let mut selected = if policy.caps.is_empty() {
-        components::select(&request)
-    } else {
-        solver::select(&request)
-    }
-    .map_err(|error| EngineError::new(error.code(), error.to_string()))?;
+    let mut selected = components::select(&request)
+        .map_err(|error| EngineError::new(error.code(), error.to_string()))?;
     // The solver returns canonical ID order. Keep it as the tie-break for coincident actions.
     selected.sort_by_key(|&index| request.candidates[index].covers[0]);
     assemble_decision(
         policy,
         accepted,
         &fare_events,
-        selected.into_iter().map(|index| &request.candidates[index]),
-        transfers.on_purchase,
+        selected.into_iter().map(|index| {
+            let action = &request.candidates[index];
+            Ride {
+                product_id: &action.product_id,
+                rule_id: &action.rule_id,
+                covers: &action.covers,
+                choice: Choice::Buy {
+                    amount: action.cost.amount_minor(),
+                    clipped: false,
+                },
+            }
+        }),
         identity,
     )
 }
 
 impl IrPolicy {
-    fn pass_ids(&self) -> BTreeSet<&String> {
+    fn pass_ids(&self) -> BTreeSet<&str> {
         self.products
             .iter()
             .filter(|p| p.kind == "pass")
-            .map(|p| &p.id)
+            .map(|p| p.id.as_str())
             .collect()
     }
 
@@ -595,16 +614,8 @@ fn build_actions(
     currency: &CurrencyCode,
     transfers: &Transfers<'_>,
 ) -> Result<Vec<CandidateAction>, EngineError> {
-    let granted: BTreeSet<_> = policy
-        .caps
-        .iter()
-        .map(|cap| &cap.on_reach.product_id)
-        .collect();
     let mut actions = Vec::new();
     for product in &policy.products {
-        if granted.contains(&product.id) {
-            continue;
-        }
         let eligible = events
             .iter()
             .enumerate()
@@ -798,12 +809,26 @@ impl<'a> ActivePeriod<'a> {
     }
 }
 
+// Earlier purchase indices break ties between otherwise equivalent capped plans.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Choice {
+    Buy { amount: i64, clipped: bool },
+    Transfer,
+    Grant,
+}
+
+struct Ride<'a> {
+    product_id: &'a str,
+    rule_id: &'a str,
+    covers: &'a [usize],
+    choice: Choice,
+}
+
 fn assemble_decision<'a>(
     policy: &IrPolicy,
     accepted: &[Event<'_>],
     fare_events: &[&Event<'_>],
-    selected: impl Iterator<Item = &'a CandidateAction>,
-    transfer: Option<&Transfer>,
+    selected: impl Iterator<Item = Ride<'a>>,
     identity: Identity<'_>,
 ) -> Result<Outcome, EngineError> {
     let passes = policy.pass_ids();
@@ -815,81 +840,67 @@ fn assemble_decision<'a>(
     let mut effects = Effects::default();
     let mut plan: Vec<_> = (0..fare_events.len()).map(|_| None).collect();
     let mut debit_count = 0_usize;
-    let mut anchor: Option<usize> = None;
 
     for action in selected {
         let first = action.covers[0];
         let event = fare_events[first];
-        let date = if let Some(cap) = cap {
-            service_date(policy, &cap.window_id, event.instant)?
-        } else {
-            primary_service_date(policy, event.instant)?
-        };
-        let mut charged = action.cost.amount_minor();
         let mut step = |index: usize, verb| {
             plan[index] = Some(Step::new(
                 obligation_id(policy, index),
                 verb,
                 fare_events[index],
-                &action.rule_id,
+                action.rule_id,
             ));
         };
-        if let (Some(rule), Some(start)) = (transfer, anchor) {
-            if first - start <= rule.maximum_transfers as usize
-                && rule.contains(fare_events[start], event)?
-            {
+        let (charged, clipped) = match action.choice {
+            Choice::Transfer => {
                 step(first, format!("reuse:{}", transfer_action_name(policy)));
                 continue;
             }
-        }
+            Choice::Grant => {
+                step(first, format!("use:{}", action.product_id));
+                continue;
+            }
+            Choice::Buy { amount, clipped } => (amount, clipped),
+        };
+        let date = if let Some(cap) = cap {
+            service_date(policy, &cap.window_id, event.instant)?
+        } else {
+            primary_service_date(policy, event.instant)?
+        };
         // Selected actions are in chronological order. Finish progress before
         // emitting the next day's first debit, retaining only the active period.
         if let Some(previous) = active.take_if(|previous| previous.date != date) {
             previous.close(policy, &suffix, &mut effects);
         }
-        let accrues = cap.map_or(report_periods, |cap| {
-            let ids = &cap.eligibility.accrual_scope.product_ids;
-            ids.is_empty() || ids.contains(&action.product_id)
-        });
-        if accrues {
-            let state = active.get_or_insert(ActivePeriod {
+        if cap.is_some() || report_periods {
+            active.get_or_insert(ActivePeriod {
                 date,
                 accumulated: 0,
                 reached: false,
                 last_event: event,
             });
-            if let Some(cap) = cap {
-                if state.reached {
-                    for &index in &action.covers {
-                        step(index, format!("use:{}", cap.on_reach.product_id));
-                    }
-                    continue;
-                }
-                charged = charged.min(cap.threshold.value.saturating_sub(state.accumulated));
-            }
         }
-
-        anchor = Some(first);
         debit_count += 1;
-        let is_pass = passes.contains(&action.product_id);
+        let is_pass = passes.contains(action.product_id);
         record_purchase(
             &mut effects,
-            action,
+            &action,
             event,
             debit_entry_id(policy, &suffix, debit_count),
             obligation_id(policy, first),
-            charged,
+            Amount::new(charged, &policy.currency),
         )?;
-        plan_purchase(policy, action, charged, is_pass, step);
+        plan_purchase(policy, &action, clipped, is_pass, step);
         if is_pass {
             effects.grant(
                 format!("entry_{suffix}_grant"),
-                &action.rule_id,
+                action.rule_id,
                 event,
-                entitlement(policy, &suffix, &action.product_id, event, date)?,
+                entitlement(policy, &suffix, action.product_id, event, date)?,
             );
         }
-        if let Some(state) = active.as_mut().filter(|_| accrues) {
+        if let Some(state) = active.as_mut() {
             state.accrue(charged, event, policy, &suffix, &mut effects)?;
         }
     }
@@ -911,16 +922,12 @@ fn assemble_decision<'a>(
 
 fn plan_purchase(
     policy: &IrPolicy,
-    action: &CandidateAction,
-    charged: i64,
+    action: &Ride<'_>,
+    clipped: bool,
     is_pass: bool,
     mut step: impl FnMut(usize, String),
 ) {
-    let suffix = if charged < action.cost.amount_minor() {
-        ":clipped"
-    } else {
-        ""
-    };
+    let suffix = if clipped { ":clipped" } else { "" };
     step(
         action.covers[0],
         format!("purchase:{}{suffix}", action.product_id),
@@ -937,18 +944,19 @@ fn plan_purchase(
 
 fn record_purchase(
     effects: &mut Effects,
-    action: &CandidateAction,
+    action: &Ride<'_>,
     event: &Event<'_>,
     entry_id: String,
     obligation_ref: String,
-    charged: i64,
+    amount: Amount,
 ) -> Result<(), EngineError> {
     let details = Details::Charge {
         obligation_ref,
-        product_ref: action.product_id.clone(),
+        product_ref: action.product_id.to_owned(),
     };
-    let mut debit = LedgerItem::new(entry_id, EntryKind::Debit, event, &action.rule_id, details);
-    debit.amount = Some(Amount::new(charged, action.cost.currency().as_str()));
+    let mut debit = LedgerItem::new(entry_id, EntryKind::Debit, event, action.rule_id, details);
+    let charged = amount.minor_units;
+    debit.amount = Some(amount);
     effects.ledger.push(debit);
     effects.total = effects
         .total

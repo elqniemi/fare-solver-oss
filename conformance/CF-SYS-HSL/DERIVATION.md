@@ -96,3 +96,21 @@ gap is 80 minutes. A single ticket cannot cover a 160-minute span.
 3. At least one ABC fare is required, and the cheapest additional single costs 320.
    The AB day ticket alone costs 800 and has no zone C, and the ABC day ticket costs
    1250. Two debits for 320 and 440 attain the lower bound. No grant or cap applies.
+
+## `cap-before-transfer`
+
+C-05, J-03, P-02 and W-01 use the policy of `adversarial-cap-grant`.
+
+1. The 14:00 and 03:00 validations are thirteen hours apart. Each needs its own
+   AB_SINGLE. Both are in the Helsinki service day beginning June 10, with 640
+   paid toward the 800 cap.
+2. At 04:20, the 03:00 single still permits a free transfer. Taking it would
+   leave the 04:40 boarding uncovered. The 03:00 ticket expires at 04:30,
+   when the service day also ends. A new ticket after 04:30 costs 320, so
+   that plan costs 640 + 320 = 960.
+3. Buy a single at 04:20. The cap clips it to 800 − 640 = 160. It grants day
+   coverage until 04:30 and its own transfer until 05:50. At 04:40 the
+   passenger transfers on this single. The next day has no debit.
+4. Either 04:20 or 04:40 needs a purchase, and 160 is the lowest available
+   additional price. Three debits, one cap entry and one grant establish the
+   optimum of 800 EUR minor units.

@@ -1,0 +1,50 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_sys_hsl_adversarial_cap_grant",
+  "account_version": 4,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {"entry_id":"entry_cf_sys_hsl_adversarial_cap_grant_1","type":"debit","effective_at":"2026-06-10T14:00:00+03:00","amount":{"minor_units":320,"currency":"EUR"},"rule_ids":["rule_authored"],"event_ids":["evt_cutoff_1"],"details":{"obligation_ref":"obligation_1","product_ref":"AB_SINGLE"}},
+    {"entry_id":"entry_cf_sys_hsl_adversarial_cap_grant_2","type":"debit","effective_at":"2026-06-11T03:00:00+03:00","amount":{"minor_units":320,"currency":"EUR"},"rule_ids":["rule_authored"],"event_ids":["evt_cutoff_2"],"details":{"obligation_ref":"obligation_2","product_ref":"AB_SINGLE"}},
+    {"entry_id":"entry_cf_sys_hsl_adversarial_cap_grant_3","type":"debit","effective_at":"2026-06-11T04:20:00+03:00","amount":{"minor_units":160,"currency":"EUR"},"rule_ids":["rule_authored"],"event_ids":["evt_cutoff_3"],"details":{"obligation_ref":"obligation_3","product_ref":"AB_SINGLE"}},
+    {"entry_id":"entry_cf_sys_hsl_adversarial_cap_grant_cap_reached","type":"cap_reached","effective_at":"2026-06-11T04:20:00+03:00","rule_ids":["rule_daily_cap"],"event_ids":["evt_cutoff_3"],"accumulator_ref":"daily-cap","details":{"accumulated_minor":800,"threshold_minor":800}},
+    {"entry_id":"entry_cf_sys_hsl_adversarial_cap_grant_grant","type":"entitlement_grant","effective_at":"2026-06-11T04:20:00+03:00","rule_ids":["rule_daily_cap_grant"],"event_ids":["evt_cutoff_3"],"product_ref":"DAY_COVERAGE","details":{"entitlement_ref":"entitlement_cf_sys_hsl_adversarial_cap_grant","valid_from":"2026-06-11T04:20:00+03:00","valid_until":"2026-06-11T04:30:00+03:00"}}
+  ],
+  "period_totals": [
+    {"period_ref":"hsl-day:2026-06-10","total":{"minor_units":800,"currency":"EUR"}}
+  ],
+  "settlement_instruction":{"action":"collect","amount":{"minor_units":800,"currency":"EUR"}},
+  "entitlements":[
+    {"entitlement_ref":"entitlement_cf_sys_hsl_adversarial_cap_grant","product_ref":"DAY_COVERAGE","valid_from":"2026-06-11T04:20:00+03:00","valid_until":"2026-06-11T04:30:00+03:00"}
+  ],
+  "plan":[
+    {"obligation_ref":"obligation_1","action":"purchase:AB_SINGLE","rule_ids":["rule_authored"],"event_ids":["evt_cutoff_1"]},
+    {"obligation_ref":"obligation_2","action":"purchase:AB_SINGLE","rule_ids":["rule_authored"],"event_ids":["evt_cutoff_2"]},
+    {"obligation_ref":"obligation_3","action":"purchase:AB_SINGLE:clipped","rule_ids":["rule_authored"],"event_ids":["evt_cutoff_3"]},
+    {"obligation_ref":"obligation_4","action":"reuse:HSL_TRANSFER","rule_ids":["rule_authored"],"event_ids":["evt_cutoff_4"]}
+  ],
+  "explanation":{
+    "root_node_id":"node_cf_sys_hsl_adversarial_cap_grant_root",
+    "nodes":[{
+      "node_id":"node_cf_sys_hsl_adversarial_cap_grant_root",
+      "code":"HAND_DERIVED_M1_OUTCOME",
+      "child_node_ids":[],
+      "rule_ids":["rule_authored","rule_daily_cap","rule_daily_cap_grant"],
+      "event_ids":["evt_cutoff_1","evt_cutoff_2","evt_cutoff_3","evt_cutoff_4"],
+      "ledger_entry_ids":[
+        "entry_cf_sys_hsl_adversarial_cap_grant_1","entry_cf_sys_hsl_adversarial_cap_grant_2","entry_cf_sys_hsl_adversarial_cap_grant_3",
+        "entry_cf_sys_hsl_adversarial_cap_grant_cap_reached","entry_cf_sys_hsl_adversarial_cap_grant_grant"
+      ]
+    }]
+  },
+  "authored_policy_digest":"sha256:10ef5441d9a2ed42dcec5ff2ccf625d53cc04c2a189939d12ffef47a0ce16088",
+  "compiled_ir_digest":"sha256:b8fa4a357142b51af82d96da12ab557dccae8dc623019f3eb7f1fa2eaa3ccb5d",
+  "policy_schema_version":"1.0",
+  "tzdb_version":"2026a",
+  "solver_version":"0.1.0",
+  "solver_profile":"real-time",
+  "engine_artifact":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests":[],
+  "snapshot":"AA=="
+}

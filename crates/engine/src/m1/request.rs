@@ -6,8 +6,7 @@ use std::sync::LazyLock;
 use serde_json::Value;
 
 use super::{
-    canonical_events, evaluate, validate_time, EngineError, Input, IrPolicy, Matcher,
-    PreparedPolicy,
+    canonical_events, capped, evaluate, validate_time, EngineError, Input, IrPolicy, PreparedPolicy,
 };
 
 const MAX_REQUEST: usize = 128 * 1024;
@@ -38,36 +37,6 @@ pub(super) struct Profile {
     modes: bool,
 }
 
-// A purchase priced once for the entire period must not hide a cheaper
-// zone choice. Broader rows cannot set the price of an eligible subset.
-fn one_price(policy: &IrPolicy, product: &super::Product) -> bool {
-    let Some(schedule) = policy
-        .price_schedules
-        .iter()
-        .find(|p| p.id == product.price_schedule_id)
-    else {
-        return false;
-    };
-    if schedule.base.kind == "flat" {
-        return true;
-    }
-    let allowed = &product.eligibility.zone_ids;
-    let rows = &schedule.base.zone_prices;
-    let Some(full) = rows
-        .iter()
-        .filter(|row| allowed.iter().all(|id| row.zone_ids.contains(id)))
-        .min_by_key(|row| row.zone_ids.len())
-    else {
-        return false;
-    };
-    rows.iter().all(|row| {
-        row.price.amount_minor == full.price.amount_minor
-            || (!allowed.is_empty()
-                && (row.zone_ids.len() > full.zone_ids.len()
-                    || row.zone_ids.iter().all(|id| !allowed.contains(id))))
-    })
-}
-
 impl Profile {
     fn new(policy: &IrPolicy) -> Result<Self, EngineError> {
         EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
@@ -82,15 +51,7 @@ impl Profile {
         for window in &policy.windows {
             super::service_calendar(policy, &window.id)?;
         }
-        if policy.transfers.len() > 1
-            || policy.transfers.iter().any(|t| {
-                t.anchor != "first_validation"
-                    || t.discount.kind != "set_price"
-                    || t.discount.price.amount_minor != 0
-                    || !t.allow_return_trip
-                    || t.route_change_required
-            })
-        {
+        if policy.transfers.len() > 1 || policy.transfers.iter().any(|t| !t.unrestricted_free()) {
             return Err(unsupported("expected one unrestricted free transfer rule"));
         }
         if policy.products.iter().any(|product| {
@@ -101,43 +62,12 @@ impl Profile {
         }) {
             return Err(unsupported("unsupported boarding product"));
         }
-        if let Some(cap) = policy.caps.first() {
-            // M1 accrues paid singles, then clips and grants coverage. Competing
-            // purchases or narrower benefit scopes require a different optimization.
-            let product = |id: &str| policy.products.iter().find(|p| p.id == id);
-            let grant =
-                product(&cap.on_reach.product_id).ok_or_else(|| unsupported("missing grant"))?;
-            let mut paid = policy.products.iter().filter(|p| p.id != grant.id);
-            let single = paid
-                .next()
-                .ok_or_else(|| unsupported("missing paid product"))?;
-            let covers = |scope: &Matcher| {
-                let includes = |allowed: &[String], required: &[String]| {
-                    allowed.is_empty()
-                        || (!required.is_empty() && required.iter().all(|id| allowed.contains(id)))
-                };
-                (scope.product_ids.is_empty() || scope.product_ids.contains(&single.id))
-                    && includes(&scope.mode_ids, &single.eligibility.mode_ids)
-                    && includes(&scope.zone_ids, &single.eligibility.zone_ids)
-            };
-            if policy.caps.len() != 1
-                || paid.next().is_some()
-                || single.kind != "single"
-                || grant.kind != "pass"
-                || grant.validity_window_id.as_ref() != Some(&cap.window_id)
-                || (!policy.transfers.is_empty() && !one_price(policy, single))
-                || !covers(&cap.eligibility.accrual_scope)
-                || !covers(&cap.eligibility.benefit_scope)
-                || !covers(&grant.eligibility)
-            {
-                return Err(unsupported(
-                    "expected a single spend cap with full day coverage",
-                ));
-            }
+        if !policy.caps.is_empty() {
+            capped::Offer::new(policy)?;
         } else if policy
             .products
             .iter()
-            .any(|product| product.kind == "pass" && !one_price(policy, product))
+            .any(|product| product.kind == "pass" && !capped::one_price(policy, product))
         {
             return Err(unsupported("expected a fixed price per purchasable pass"));
         }

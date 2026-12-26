@@ -7,12 +7,19 @@ use timebase::Interval;
 
 pub(super) struct Transfers<'a> {
     rule: Option<&'a Transfer>,
-    pub on_purchase: Option<&'a Transfer>,
     overlap: bool,
     pub bound: usize,
 }
 
 impl Transfer {
+    pub(super) fn unrestricted_free(&self) -> bool {
+        self.anchor == "first_validation"
+            && !self.route_change_required
+            && self.allow_return_trip
+            && self.discount.kind == "set_price"
+            && self.discount.price.amount_minor == 0
+    }
+
     pub(super) fn contains(
         &self,
         first: &Event<'_>,
@@ -42,20 +49,11 @@ impl<'a> Transfers<'a> {
         });
         let mut result = Self {
             rule,
-            on_purchase: None,
             overlap: false,
             bound: products,
         };
         let Some(t) = rule else { return Ok(result) };
-        // With one capped single and one grant the paid choices are forced.
-        // Only a purchase can open a transfer, so defer grouping until the
-        // ledger knows whether the boarding used an existing grant.
-        if policy.caps.len() == 1 && policy.products.len() == 2 && !t.route_change_required {
-            result.on_purchase = result.rule.take();
-            return Ok(result);
-        }
-        if !policy.caps.is_empty()
-            || t.route_change_required
+        if t.route_change_required
             || (policy.products.len() == 1 && cert.zone_price_entry_count <= 1)
         {
             return Ok(result);

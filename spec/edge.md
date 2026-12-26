@@ -58,3 +58,6 @@ Using an existing day grant does not purchase a single and cannot start or renew
 transfer window. The grant expires at the exclusive service-day boundary. A genuine
 paid transfer can remain valid past that boundary. In this profile each purchasable
 pass and each capped single with transfers must have one price over its eligible zones.
+Before reaching the cap, choosing to buy a ticket during a transfer window can
+cost less across the boundary. The [cap selection rule](policy-ir.md#spend-caps-with-single-ticket-transfers)
+compares both choices. A grant may cover a wider zone set than the paid single.

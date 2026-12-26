@@ -37,6 +37,7 @@ fn shared_policy_replays_independent_boardings() -> Result<()> {
         "CF-SYS-HSL/ab-day-with-abc-single",
         "CF-SYS-HSL/ab-transfer",
         "CF-SYS-HSL/offline-two-days",
+        "CF-SYS-HSL/cap-before-transfer",
         "CF-SYS-HSL/overlapping-zone-transfers",
     ] {
         let (policy, mut request, expected) = fixture(case)?;
@@ -246,5 +247,62 @@ fn a_purchased_single_can_cross_the_service_day_boundary() -> Result<()> {
         320
     );
     assert_eq!(decision["plan"][1]["action"], "reuse:HSL_TRANSFER");
+    Ok(())
+}
+
+#[test]
+fn wider_grant_needs_a_qualifying_purchase_in_the_same_period() -> Result<()> {
+    let (policy, mut request, _) = fixture("CF-SYS-HSL/cap-before-transfer")?;
+    let solve = |request: &Value| policy.solve_request(request.to_string().as_bytes());
+    request["events"][3]["service"]["zone_refs"] = json!(["A", "B", "C"]);
+    // The benefit is no longer active at 04:40 and the AB ticket cannot cover C.
+    assert_eq!(
+        solve(&request).err().ok_or("expired grant")?.code(),
+        "EVENT_INVALID"
+    );
+    request["events"][3]["occurred_at"] = json!("2026-06-11T04:25:00+03:00");
+    let decision: Value = serde_json::from_slice(&solve(&request)?)?;
+    assert_eq!(decision["plan"][2]["action"], "purchase:AB_SINGLE:clipped");
+    assert_eq!(decision["plan"][3]["action"], "use:DAY_COVERAGE");
+    assert_eq!(
+        decision["settlement_instruction"]["amount"]["minor_units"],
+        800
+    );
+    request["events"]
+        .as_array_mut()
+        .ok_or("missing events")?
+        .remove(0);
+    assert_eq!(
+        solve(&request).err().ok_or("unearned grant")?.code(),
+        "EVENT_INVALID"
+    );
+    Ok(())
+}
+
+#[test]
+fn capped_transfer_ties_use_the_earliest_purchase_sequence() -> Result<()> {
+    let (policy, mut request, _) = fixture("CF-SYS-HSL/cap-before-transfer")?;
+    for (event, at) in request["events"]
+        .as_array_mut()
+        .ok_or("missing events")?
+        .iter_mut()
+        .zip(["06:00", "07:00", "08:00", "09:00"])
+    {
+        event["occurred_at"] = json!(format!("2026-06-10T{at}:00+03:00"));
+    }
+    // Four rides one hour apart require two tickets. Remove the last ride
+    // to produce a tie between starting the second at 07:00 or 08:00.
+    request["events"]
+        .as_array_mut()
+        .ok_or("missing events")?
+        .pop();
+    let result = policy.solve_request(&serde_json::to_vec(&request)?)?;
+    let decision: Value = serde_json::from_slice(&result)?;
+    assert_eq!(decision["plan"][1]["action"], "purchase:AB_SINGLE");
+    assert_eq!(decision["plan"][2]["action"], "reuse:HSL_TRANSFER");
+    assert_eq!(
+        decision["settlement_instruction"]["amount"]["minor_units"],
+        640
+    );
     Ok(())
 }

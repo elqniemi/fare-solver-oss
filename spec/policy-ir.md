@@ -75,3 +75,19 @@ this expansion is therefore the checked product of the certified product count,
 transfer-state count and zone-row count (each factor at least one for flat prices or
 no transfers). The FSIR fields and bytes remain unchanged. The kernel still checks
 every candidate against its supplied bound before searching.
+
+## Spend caps with single-ticket transfers
+
+For one paid single and one day grant (C-05), select purchases in canonical
+boarding order. A valid transfer is optional until the cap is reached. A paid
+single, including a clipped one, opens a new J-03 window. The day grant can
+cover additional zones within both its eligibility and the cap benefit scope.
+It expires at the service-day boundary, while a paid window can cross that
+boundary. Only validations eligible for the single count toward its transfer limit.
+
+Two prefixes at the same boarding have identical continuations when service-day
+spend, grant status and active single (anchor and remaining transfers) agree.
+Keep the cheaper prefix, then the one with fewer purchases, then the earliest
+purchase indices in canonical order. All purchases use the same product and
+rule. This implements the solver objective without retaining equal continuations.
+Every explored state consumes fuel. An exhausted budget issues no fare.
