@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -270,10 +271,10 @@ impl Action<'_> {
     }
 }
 
-fn validate(request: &SolveRequest, actions: &[Action<'_>]) -> Result<Vec<Vec<usize>>, SolveError> {
-    if request.fuel == 0 {
-        return Err(SolveError::ZeroFuel);
-    }
+fn validate(
+    request: &SolveRequest,
+    actions: &[Action<'_>],
+) -> Result<(Vec<Vec<usize>>, Vec<usize>), SolveError> {
     let mut ids = BTreeSet::new();
     for obligation in &request.obligations {
         if !ids.insert(&obligation.id) {
@@ -283,6 +284,7 @@ fn validate(request: &SolveRequest, actions: &[Action<'_>]) -> Result<Vec<Vec<us
         }
     }
     let mut by_obligation = vec![Vec::new(); request.obligations.len()];
+    let mut free = Vec::new();
     let mut last_id = None;
     for (index, action) in actions.iter().enumerate() {
         let candidate = action.candidate;
@@ -304,6 +306,9 @@ fn validate(request: &SolveRequest, actions: &[Action<'_>]) -> Result<Vec<Vec<us
                 action_id: id.clone(),
                 amount_minor: candidate.cost.amount_minor(),
             });
+        }
+        if candidate.cost.amount_minor() == 0 {
+            free.push(index);
         }
         if action.covers.is_empty() {
             return Err(SolveError::EmptyCoverage {
@@ -340,7 +345,7 @@ fn validate(request: &SolveRequest, actions: &[Action<'_>]) -> Result<Vec<Vec<us
             });
         }
     }
-    Ok(by_obligation)
+    Ok((by_obligation, free))
 }
 
 // A stack frame saves the untried siblings and the exact point to resume coverage scanning.
@@ -350,7 +355,7 @@ struct Choice<'a> {
     cursor: usize,
 }
 
-#[derive(Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Default)]
 struct Objective<'a> {
     total: u128,
     charges: usize,
@@ -370,21 +375,53 @@ impl<'a> Objective<'a> {
         self.rules.clear();
         self.indices.clear();
         for choice in path {
-            let c = actions[choice.index].candidate;
-            self.charges += usize::from(c.cost.amount_minor() > 0);
-            self.priorities.push(c.product_priority);
-            self.products.push(&c.product_id);
-            self.rules.push(&c.rule_id);
+            self.charges += usize::from(actions[choice.index].cost() > 0);
             self.indices.push(choice.index);
         }
-        self.priorities.sort_unstable();
-        self.products.sort_unstable();
-        self.rules.sort_unstable();
-        self.indices.sort_unstable();
+    }
+
+    fn compare(&mut self, other: &mut Self, actions: &[Action<'a>]) -> Ordering {
+        let (a, b) = (&mut self.indices, &mut other.indices);
+        let priority = |i: usize| actions[i].candidate.product_priority;
+        let product = |i: usize| actions[i].candidate.product_id.as_str();
+        let rule = |i: usize| actions[i].candidate.rule_id.as_str();
+        (self.total, self.charges)
+            .cmp(&(other.total, other.charges))
+            .then_with(|| by_key(a, b, &mut self.priorities, &mut other.priorities, priority))
+            .then_with(|| by_key(a, b, &mut self.products, &mut other.products, product))
+            .then_with(|| by_key(a, b, &mut self.rules, &mut other.rules, rule))
+            .then_with(|| {
+                a.sort_unstable();
+                b.sort_unstable();
+                a.as_slice().cmp(b.as_slice())
+            })
     }
 }
 
+// Build only the tie-break components needed by equal-cost plans.
+// The incumbent retains its sorted sequences across comparisons.
+fn by_key<T: Ord>(
+    current: &[usize],
+    best: &[usize],
+    left: &mut Vec<T>,
+    right: &mut Vec<T>,
+    key: impl Fn(usize) -> T,
+) -> Ordering {
+    let fill = |out: &mut Vec<T>, indices: &[usize]| {
+        if out.is_empty() {
+            out.extend(indices.iter().copied().map(&key));
+            out.sort_unstable();
+        }
+    };
+    fill(left, current);
+    fill(right, best);
+    left.as_slice().cmp(right.as_slice())
+}
+
 fn search(request: &SolveRequest) -> Result<Plan, SolveError> {
+    if request.fuel == 0 {
+        return Err(SolveError::ZeroFuel);
+    }
     let mut actions: Vec<_> = request
         .candidates
         .iter()
@@ -402,13 +439,7 @@ fn search(request: &SolveRequest) -> Result<Plan, SolveError> {
         })
         .collect();
     actions.sort_unstable_by(|a, b| a.key().cmp(&b.key()));
-    let by_obligation = validate(request, &actions)?;
-    let free: Vec<_> = actions
-        .iter()
-        .enumerate()
-        .filter(|(_, action)| action.cost() == 0)
-        .map(|(index, _)| index)
-        .collect();
+    let (by_obligation, free) = validate(request, &actions)?;
     let mut covered = vec![0_usize; by_obligation.len()];
     let mut selected = vec![false; actions.len()];
     let mut path = Vec::<Choice<'_>>::new();
@@ -472,12 +503,13 @@ fn search(request: &SolveRequest) -> Result<Plan, SolveError> {
             options = choices;
         } else {
             scratch.score(&actions, &path, total);
-            if scratch < best {
+            if scratch.compare(&mut best, &actions).is_lt() {
                 std::mem::swap(&mut scratch, &mut best);
             }
             options = extensions;
         }
     }
+    best.indices.sort_unstable();
     for index in &mut best.indices {
         *index = actions[*index].original;
     }

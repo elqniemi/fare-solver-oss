@@ -121,6 +121,22 @@ fn normative_objective_resolves_every_tie_component() {
 }
 
 #[test]
+fn tie_breaks_follow_each_new_best_plan() {
+    let input = request(
+        1,
+        vec![
+            action("a", "A", 10, "a", 100, &[0]),
+            action("b", "A", 10, "a", 100, &[0]),
+            action("c", "Z", 5, "z", 100, &[0]),
+            action("d", "B", 5, "z", 100, &[0]),
+            action("e", "B", 5, "b", 100, &[0]),
+            action("f", "B", 5, "b", 100, &[0]),
+        ],
+    );
+    assert_eq!(solved(&input).selected_action_ids, ["e"]);
+}
+
+#[test]
 fn redundant_zero_cost_actions_remain_reachable_after_complete_coverage() {
     let input = request(
         2,
