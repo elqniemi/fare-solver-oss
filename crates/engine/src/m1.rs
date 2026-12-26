@@ -112,6 +112,7 @@ struct BasePrice {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ZonePrice {
+    #[serde(deserialize_with = "identifier_list")]
     zone_ids: Vec<String>,
     price: MoneyWire,
 }
@@ -127,12 +128,28 @@ struct MoneyWire {
 #[serde(deny_unknown_fields)]
 #[allow(clippy::struct_field_names)]
 struct Matcher {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "identifier_list")]
     product_ids: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "identifier_list")]
     mode_ids: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "identifier_list")]
     zone_ids: Vec<String>,
+}
+
+// Omission means there is no restriction on that dimension. An explicit
+// empty list must never widen a product or grant to every boarding.
+fn identifier_list<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Vec<String>, D::Error> {
+    let ids = Vec::<String>::deserialize(source)?;
+    if ids.is_empty() || !ids.windows(2).all(|pair| pair[0] < pair[1]) {
+        return Err(serde::de::Error::custom("expected a nonempty ordered set"));
+    }
+    Ok(ids)
+}
+
+impl Matcher {
+    fn is_empty(&self) -> bool {
+        self.product_ids.is_empty() && self.mode_ids.is_empty() && self.zone_ids.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -520,10 +537,22 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
         ));
     }
     policy.validate_amounts()?;
+    if policy
+        .transfers
+        .iter()
+        .any(|rule| rule.duration_seconds == 0)
+    {
+        return Err(EngineError::new(
+            "POLICY_INVALID",
+            "transfer duration must be positive",
+        ));
+    }
     if policy.caps.iter().any(|cap| {
         cap.metric != "spend"
             || cap.scope.kind != "fare_account"
             || !cap.accrual_basis.is_m1()
+            || cap.eligibility.accrual_scope.is_empty()
+            || cap.eligibility.benefit_scope.is_empty()
             || cap.threshold.kind != "fixed"
             || cap.on_reach.kind != "grant_product"
             || cap.reversal_mode != "replay_until_finalized"
@@ -535,6 +564,12 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
     }
     for product in &policy.products {
         policy.base_price(product)?;
+        if product.eligibility.is_empty() {
+            return Err(EngineError::new(
+                "POLICY_INVALID",
+                "product eligibility is empty",
+            ));
+        }
     }
     if policy.caps.is_empty()
         && policy
@@ -701,12 +736,7 @@ impl IrPolicy {
             ) {
                 ("flat", Some(p), None) => rows.is_empty() && price(p),
                 ("zone", None, Some("highest_zone")) => {
-                    !rows.is_empty()
-                        && rows.iter().all(|row| {
-                            price(&row.price)
-                                && !row.zone_ids.is_empty()
-                                && row.zone_ids.windows(2).all(|ids| ids[0] < ids[1])
-                        })
+                    !rows.is_empty() && rows.iter().all(|row| price(&row.price))
                 }
                 _ => false,
             };
@@ -790,26 +820,21 @@ fn build_actions(
     Ok(actions)
 }
 
+fn contains(ids: &[String], id: &str) -> bool {
+    ids.binary_search_by(|key| key.as_str().cmp(id)).is_ok()
+}
+
 fn matches_event(matcher: &Matcher, event: &Event<'_>) -> bool {
-    let zones_match = matcher.zone_ids.is_empty()
-        || event
-            .zones
-            .iter()
-            .all(|zone| matcher.zone_ids.iter().any(|id| id == zone));
-    let mode_match = matcher.mode_ids.is_empty()
-        || event
-            .mode
-            .as_ref()
-            .is_some_and(|mode| matcher.mode_ids.iter().any(|id| id == mode));
-    zones_match && mode_match
+    (matcher.zone_ids.is_empty() || event.zones.iter().all(|id| contains(&matcher.zone_ids, id)))
+        && (matcher.mode_ids.is_empty()
+            || event
+                .mode
+                .is_some_and(|mode| contains(&matcher.mode_ids, mode)))
 }
 
 impl ZonePrice {
     fn covers(&self, event: &Event<'_>) -> bool {
-        event
-            .zones
-            .iter()
-            .all(|zone| self.zone_ids.iter().any(|id| id == zone))
+        event.zones.iter().all(|id| contains(&self.zone_ids, id))
     }
 }
 

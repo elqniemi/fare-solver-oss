@@ -134,6 +134,10 @@ fn raw_ir_rejects_invalid_fares_and_bounds_at_load() -> Result<(), Box<dyn Error
     let root: Value = serde_json::from_slice(&source[6..])?;
     for (field, invalid) in [
         ("/currency", Value::from("eur")),
+        ("/transfers/0/duration_seconds", Value::from(0)),
+        ("/products/0/eligibility", serde_json::json!({})),
+        ("/products/1/eligibility/zone_ids", serde_json::json!([])),
+        ("/caps/0/eligibility/accrual_scope", serde_json::json!({})),
         (
             "/price_schedules/0/base/zone_prices/0/zone_ids",
             serde_json::json!(["A", "A", "B", "B"]),
