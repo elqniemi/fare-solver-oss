@@ -49,6 +49,17 @@ pub fn digest_bytes(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
+/// Stream a validated integer-only JSON value into its RFC 8785 digest.
+///
+/// # Errors
+///
+/// Reports a serialization error without returning a partial digest.
+pub fn digest_json(value: &serde_json::Value) -> serde_json::Result<String> {
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, &json::Canonical(value))?;
+    Ok(format!("sha256:{:x}", hash.finalize()))
+}
+
 /// Whether a digest has the required lowercase SHA-256 wire representation.
 #[must_use]
 pub fn valid_digest(value: &str) -> bool {

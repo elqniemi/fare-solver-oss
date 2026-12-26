@@ -321,8 +321,11 @@ fn parse_events(bytes: &[u8]) -> Result<Vec<Value>, EngineError> {
 }
 
 pub(super) fn encode_json(value: &impl serde::Serialize) -> Result<Vec<u8>, EngineError> {
-    serde_json::to_vec(value)
-        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
+    serde_json::to_vec(value).map_err(|error| serialization_error(&error))
+}
+
+fn serialization_error(error: &serde_json::Error) -> EngineError {
+    EngineError::new("INTERNAL_SERIALIZATION", error.to_string())
 }
 
 impl IrPolicy {
@@ -411,7 +414,7 @@ pub fn solve_conformance_json(
     if compiled_ir.starts_with(policy_core::IR_PREFIX) {
         return solve_ir(
             compiled_ir,
-            &digest_bytes(&encode_json(&value)?),
+            &policy_core::digest_json(&value).map_err(|error| serialization_error(&error))?,
             events_json,
             evaluation_time,
         );
@@ -484,7 +487,8 @@ fn solve_legacy_import(
         Identity {
             currency,
             tzdb_version,
-            authored: &digest_bytes(&encode_json(value)?),
+            authored: &policy_core::digest_json(value)
+                .map_err(|error| serialization_error(&error))?,
             compiled: &digest_bytes(compiled_ir),
         },
         &canonical_events(parse_events(events_json)?.iter().map(Input::Json))?,

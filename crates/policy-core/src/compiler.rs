@@ -13,6 +13,7 @@ use timebase::{Instant, TimeZoneDatabase, UtcOffset};
 use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
 use yaml_rust2::scanner::Marker;
 
+use crate::json::Canonical;
 use crate::{
     digest_bytes, parse_strict_json, valid_digest, ResourceCertificate, IR_PREFIX, MAX_SAFE_INTEGER,
 };
@@ -319,9 +320,8 @@ pub fn compile(source: &[u8], format: SourceFormat) -> Result<CompiledPolicy, Co
             .map(|t| t.maximum_transfers),
     )
     .ok_or_else(resource_overflow)?;
-    let authored_policy_digest = digest_bytes(
-        &serde_json::to_vec(&Canonical(&value)).map_err(|error| serialization_error(&error))?,
-    );
+    let authored_policy_digest =
+        crate::digest_json(&value).map_err(|error| serialization_error(&error))?;
 
     let ir = write_ir(&policy, &certificate, &authored_policy_digest)
         .map_err(|error| serialization_error(&error))?;
@@ -1436,33 +1436,6 @@ fn escape_pointer(value: &str) -> String {
     value.replace('~', "~0").replace('/', "~1")
 }
 
-// Authored values already contain only I-JSON integers. The compiler adds only
-// strings and u32 certificate counts. RFC 8785 orders object names by UTF-16.
-struct Canonical<'a>(&'a Value);
-
-impl Serialize for Canonical<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.0 {
-            Value::Object(object) => {
-                let entries = object.iter().map(|(key, value)| (key, Canonical(value)));
-                if object
-                    .keys()
-                    .is_sorted_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()).is_le())
-                {
-                    serializer.collect_map(entries)
-                } else {
-                    let mut entries: Vec<_> = entries.collect();
-                    entries
-                        .sort_unstable_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
-                    serializer.collect_map(entries)
-                }
-            }
-            Value::Array(values) => serializer.collect_seq(values.iter().map(Canonical)),
-            primitive => primitive.serialize(serializer),
-        }
-    }
-}
-
 fn serialization_error(error: &serde_json::Error) -> CompileError {
     CompileError::one(invalid(
         "INTERNAL_IR_SERIALIZATION",
@@ -1470,19 +1443,4 @@ fn serialization_error(error: &serde_json::Error) -> CompileError {
         error.to_string(),
         None,
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Canonical;
-
-    #[test]
-    fn canonical_keys_use_utf16_order_recursively() -> Result<(), serde_json::Error> {
-        let value = serde_json::json!([{"\u{e000}": 1, "🚟": 2, "a": 3}]);
-        assert_eq!(
-            serde_json::to_string(&Canonical(&value))?,
-            "[{\"a\":3,\"🚟\":2,\"\u{e000}\":1}]"
-        );
-        Ok(())
-    }
 }

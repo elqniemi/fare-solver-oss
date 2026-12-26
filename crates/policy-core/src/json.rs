@@ -1,8 +1,8 @@
-//! Shared strict JSON decoding for untrusted v1 inputs.
+//! Strict v1 JSON decoding and canonical serialization.
 use std::fmt::{self, Formatter};
 
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{map::Entry, Map, Number, Value};
 
 use crate::MAX_SAFE_INTEGER;
@@ -116,5 +116,48 @@ impl<'de> Visitor<'de> for StrictValueVisitor {
             }
         }
         Ok(StrictValue(Value::Object(values)))
+    }
+}
+
+// RFC 8785 orders object names by UTF-16, including at nested levels.
+pub(super) struct Canonical<'a>(pub(super) &'a Value);
+
+impl Serialize for Canonical<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Object(object) => {
+                let entries = object.iter().map(|(key, value)| (key, Canonical(value)));
+                if object
+                    .keys()
+                    .is_sorted_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()).is_le())
+                {
+                    serializer.collect_map(entries)
+                } else {
+                    let mut entries: Vec<_> = entries.collect();
+                    entries
+                        .sort_unstable_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+                    serializer.collect_map(entries)
+                }
+            }
+            Value::Array(values) => serializer.collect_seq(values.iter().map(Canonical)),
+            primitive => primitive.serialize(serializer),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Canonical;
+
+    #[test]
+    fn canonical_keys_use_utf16_order_recursively() -> Result<(), serde_json::Error> {
+        let value = serde_json::json!([{"\u{e000}": 1, "🚟": 2, "a": 3}]);
+        let expected = "[{\"a\":3,\"🚟\":2,\"\u{e000}\":1}]";
+        assert_eq!(
+            crate::digest_json(&value)?,
+            crate::digest_bytes(expected.as_bytes())
+        );
+        assert_eq!(serde_json::to_string(&Canonical(&value))?, expected);
+        Ok(())
     }
 }
