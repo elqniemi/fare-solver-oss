@@ -647,7 +647,7 @@ struct WindowInput {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct CapInput {
-    accrual_basis: AccrualBasisInput,
+    accrual_basis: crate::AccrualBasis,
     eligibility: CapEligibilityInput,
     id: String,
     metric: String,
@@ -663,14 +663,6 @@ struct CapInput {
     nested_accumulation: Vec<IgnoredAny>,
     #[serde(skip_serializing)]
     stacking: StackingInput,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct AccrualBasisInput {
-    charge_value: String,
-    include_penalties: bool,
-    include_supplements: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1068,10 +1060,7 @@ fn validate_cap_profile(cap: &CapInput, path: &str, issues: &mut Vec<CompileIssu
     if cap.metric != "spend" {
         reject("metric", "C-01", "M1 caps measure spend");
     }
-    if cap.accrual_basis.charge_value != "paid"
-        || cap.accrual_basis.include_penalties
-        || !cap.accrual_basis.include_supplements
-    {
+    if !cap.accrual_basis.is_m1() {
         reject(
             "accrual_basis",
             "C-02",

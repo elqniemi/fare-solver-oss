@@ -165,7 +165,6 @@ struct Window {
 #[serde(deny_unknown_fields)]
 struct Cap {
     id: String,
-    #[allow(dead_code)]
     metric: String,
     window_id: String,
     threshold: Threshold,
@@ -173,18 +172,20 @@ struct Cap {
     eligibility: CapEligibility,
     #[allow(dead_code)]
     precedence: u32,
-    #[allow(dead_code)]
     reversal_mode: String,
-    #[allow(dead_code)]
-    accrual_basis: Value,
-    #[allow(dead_code)]
-    scope: Value,
+    accrual_basis: policy_core::AccrualBasis,
+    scope: Scope,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scope {
+    kind: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Threshold {
-    #[allow(dead_code)]
     kind: String,
     value: i64,
     currency: String,
@@ -193,7 +194,6 @@ struct Threshold {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OnReach {
-    #[allow(dead_code)]
     kind: String,
     product_id: String,
 }
@@ -202,7 +202,6 @@ struct OnReach {
 #[serde(deny_unknown_fields)]
 struct CapEligibility {
     accrual_scope: Matcher,
-    #[allow(dead_code)]
     benefit_scope: Matcher,
 }
 
@@ -212,11 +211,9 @@ struct Transfer {
     #[allow(dead_code)]
     id: String,
     duration_seconds: u64,
-    #[allow(dead_code)]
     anchor: String,
     maximum_transfers: u32,
     discount: Discount,
-    #[allow(dead_code)]
     allow_return_trip: bool,
     route_change_required: bool,
 }
@@ -489,14 +486,13 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
             "compiled policy is outside the real-time M1 profile",
         ));
     }
-    if !policy
-        .products
-        .windows(2)
-        .all(|pair| pair[0].id < pair[1].id)
+    if policy.products.is_empty()
+        || !policy.products.windows(2).all(|p| p[0].id < p[1].id)
+        || !policy.price_schedules.windows(2).all(|s| s[0].id < s[1].id)
     {
         return Err(EngineError::new(
             "POLICY_INVALID",
-            "product IDs must be unique and ordered",
+            "expected unique, ordered products and price schedules",
         ));
     }
     let derived = ResourceCertificate::derive(
@@ -519,6 +515,22 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
         ));
     }
     policy.validate_amounts()?;
+    if policy.caps.iter().any(|cap| {
+        cap.metric != "spend"
+            || cap.scope.kind != "fare_account"
+            || !cap.accrual_basis.is_m1()
+            || cap.threshold.kind != "fixed"
+            || cap.on_reach.kind != "grant_product"
+            || cap.reversal_mode != "replay_until_finalized"
+    }) {
+        return Err(EngineError::new(
+            "POLICY_INVALID",
+            "unsupported compiled cap terms",
+        ));
+    }
+    for product in &policy.products {
+        policy.base_price(product)?;
+    }
     if policy.caps.is_empty()
         && policy
             .products
@@ -666,10 +678,9 @@ impl IrPolicy {
 
     fn base_price(&self, product: &Product) -> Result<&BasePrice, EngineError> {
         self.price_schedules
-            .iter()
-            .find(|schedule| schedule.id == product.price_schedule_id)
-            .map(|schedule| &schedule.base)
-            .ok_or_else(|| EngineError::new("POLICY_INVALID", "unknown price schedule"))
+            .binary_search_by(|s| s.id.cmp(&product.price_schedule_id))
+            .map(|index| &self.price_schedules[index].base)
+            .map_err(|_| EngineError::new("POLICY_INVALID", "unknown price schedule"))
     }
 
     fn validate_amounts(&self) -> Result<(), EngineError> {

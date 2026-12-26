@@ -71,6 +71,12 @@ The `real-time-m1` certificate is derived from the normalized policy and records
 All certificate arithmetic is checked. The certificate is embedded in IR and therefore covered
 by the compiled-IR digest.
 
+The v1 ledger field counts a debit and cap effects. An uncapped pass can
+also grant an entitlement on purchase. Hosts reserving fixed ledger space
+must allow at least two entries per boarding for those policies. For example,
+the first boarding in `CF-SYS-HSL/ab-day-with-abc-single` produces both
+the AB day-pass debit and the corresponding grant.
+
 ## Overlapping J-03 windows
 
 A free transfer is an option. It does not force the next boarding to consume the

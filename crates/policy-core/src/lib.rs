@@ -42,6 +42,23 @@ pub fn valid_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
+/// Spend-cap inputs shared by authored policies and executable M1 rules.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccrualBasis {
+    charge_value: String,
+    include_penalties: bool,
+    include_supplements: bool,
+}
+
+impl AccrualBasis {
+    /// M1 accrues paid value including supplements and excluding penalties.
+    #[must_use]
+    pub fn is_m1(&self) -> bool {
+        self.charge_value == "paid" && !self.include_penalties && self.include_supplements
+    }
+}
+
 /// Solver resource bounds derived from one compiled policy.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -155,7 +172,7 @@ impl ResourceCertificate {
         self.max_transfer_state_entries
     }
 
-    /// Maximum ledger entries one ordinary event can generate in this profile.
+    /// Bound for a debit and cap effects. Allow an extra grant for an uncapped pass.
     #[must_use]
     pub const fn max_ledger_entries_per_event(&self) -> u32 {
         self.max_ledger_entries_per_event
