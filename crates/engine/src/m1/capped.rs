@@ -145,7 +145,6 @@ impl<'a> Offer<'a> {
             || grant.kind != "pass"
             || grant.id != cap.on_reach.product_id
             || grant.validity_window_id.as_ref() != Some(&cap.window_id)
-            || cap.threshold.value < 0
             || !covers(&cap.eligibility.accrual_scope)
             || !covers(&cap.eligibility.benefit_scope)
             || !covers(&grant.eligibility)
@@ -189,11 +188,8 @@ impl<'a> Offer<'a> {
         for (index, event) in events.iter().enumerate() {
             let day = service_date(policy, &self.cap.window_id, event.instant)?;
             let fare = matches_event(&self.single.eligibility, event)
-                .then(|| price(policy, schedule, events, &[index]))
+                .then(|| price(schedule, events, &[index]))
                 .transpose()?;
-            if fare.is_some_and(|amount| amount < 0) {
-                return Err(EngineError::new("POLICY_INVALID", "negative single fare"));
-            }
             boardings.push(Boarding {
                 new_day: previous.replace(day) != Some(day),
                 fare,

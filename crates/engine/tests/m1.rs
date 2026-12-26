@@ -106,3 +106,49 @@ fn raw_ir_rejects_ambiguous_product_kinds() -> Result<(), Box<dyn Error>> {
     assert_eq!(error.code(), "POLICY_INVALID");
     Ok(())
 }
+
+#[test]
+fn raw_ir_rejects_negative_or_mismatched_fares_at_load() -> Result<(), Box<dyn Error>> {
+    let source = fs::read(corpus().join("CF-SYS-HSL/ab-single/compiled-ir.bin"))?;
+    let root: Value = serde_json::from_slice(&source[6..])?;
+    for (field, invalid) in [
+        ("/caps/0/threshold/value", Value::from(-5)),
+        (
+            "/price_schedules/0/base/zone_prices/0/price/amount_minor",
+            Value::from(-1),
+        ),
+        ("/transfers/0/discount/price/currency", Value::from("USD")),
+        (
+            "/price_schedules/0/base/zone_prices/1/price/amount_minor",
+            Value::from(1_i64 << 53),
+        ),
+    ] {
+        let mut data = root.clone();
+        *data.pointer_mut(field).ok_or("missing field")? = invalid;
+        let mut ir = source[..6].to_vec();
+        serde_json::to_writer(&mut ir, &data)?;
+        let policy = policy_core::CompiledPolicy::from_ir(&ir)?;
+        let error = fare_solver_engine::PreparedPolicy::new(&policy)
+            .err()
+            .ok_or("bad amount admitted")?;
+        assert_eq!(error.code(), "POLICY_INVALID", "{field}");
+    }
+    Ok(())
+}
+
+#[test]
+fn summed_fares_must_fit_the_canonical_integer_range() -> Result<(), Box<dyn Error>> {
+    let directory = corpus().join("CF-P01/flat-two-boardings");
+    let mut source: Value = serde_json::from_slice(&fs::read(directory.join("policy.json"))?)?;
+    source["price_schedules"][0]["base"]["price"]["amount_minor"] = Value::from(1_i64 << 52);
+    let policy = policy_core::compile_json(&serde_json::to_vec(&source)?)?;
+    let error = fare_solver_engine::solve_json(
+        &policy,
+        &fs::read(directory.join("events.json"))?,
+        "2026-06-11T00:00:00Z",
+    )
+    .err()
+    .ok_or("noncanonical total admitted")?;
+    assert_eq!(error.code(), "ARITHMETIC_OVERFLOW");
+    Ok(())
+}

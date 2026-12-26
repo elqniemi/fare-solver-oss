@@ -28,6 +28,8 @@ use timebase::{
 };
 
 const FUEL: u64 = 1_000_000;
+// The integer-only v1 JSON profile applies to all prices and the final total.
+const MAX_MINOR: i64 = 9_007_199_254_740_991;
 pub(super) const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
 
 /// Stable typed failure from policy decoding, event validation, or exact evaluation.
@@ -512,6 +514,7 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
             "product IDs must be unique and ordered",
         ));
     }
+    policy.validate_amounts()?;
     Ok(policy)
 }
 
@@ -520,12 +523,6 @@ fn evaluate(
     accepted: &[Event<'_>],
     compiled_ir_digest: &str,
 ) -> Result<Outcome, EngineError> {
-    if policy.currency.len() != 3 || policy.threshold_currency_mismatch() {
-        return Err(EngineError::new(
-            "POLICY_INVALID",
-            "compiled policy currency is inconsistent",
-        ));
-    }
     let identity = Identity {
         currency: &policy.currency,
         tzdb_version: &policy.tzdb_version,
@@ -626,10 +623,33 @@ impl IrPolicy {
             .collect()
     }
 
-    fn threshold_currency_mismatch(&self) -> bool {
-        self.caps
+    fn validate_amounts(&self) -> Result<(), EngineError> {
+        let invalid = |currency: &str, value: i64| {
+            currency != self.currency || !(0..=MAX_MINOR).contains(&value)
+        };
+        let mut prices = self
+            .price_schedules
             .iter()
-            .any(|cap| cap.threshold.currency != self.currency)
+            .flat_map(|schedule| {
+                let base = &schedule.base;
+                base.price
+                    .iter()
+                    .chain(base.zone_prices.iter().map(|row| &row.price))
+            })
+            .chain(self.transfers.iter().map(|t| &t.discount.price));
+        if self.currency.len() != 3
+            || prices.any(|p| invalid(&p.currency, p.amount_minor))
+            || self
+                .caps
+                .iter()
+                .any(|c| invalid(&c.threshold.currency, c.threshold.value))
+        {
+            return Err(EngineError::new(
+                "POLICY_INVALID",
+                "invalid compiled currency or minor units",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -651,7 +671,7 @@ fn build_actions(
             .iter()
             .find(|schedule| schedule.id == product.price_schedule_id);
         let mut add = |covers: Vec<usize>| {
-            let cost = price(policy, schedule, events, &covers)?;
+            let cost = price(schedule, events, &covers)?;
             actions.push(CandidateAction {
                 action_id: format!(
                     "action:{}:{:08}:{:08}",
@@ -708,7 +728,6 @@ fn matches_event(matcher: &Matcher, event: &Event<'_>) -> bool {
 }
 
 fn price(
-    policy: &IrPolicy,
     schedule: Option<&PriceSchedule>,
     events: &[&Event<'_>],
     covers: &[usize],
@@ -722,12 +741,6 @@ fn price(
                 .price
                 .as_ref()
                 .ok_or_else(|| EngineError::new("POLICY_INVALID", "flat price is absent"))?;
-            if money.currency != policy.currency {
-                return Err(EngineError::new(
-                    "POLICY_INVALID",
-                    "flat price currency differs",
-                ));
-            }
             Ok(money.amount_minor)
         }
         "zone" => {
@@ -749,12 +762,6 @@ fn price(
                 })
                 .min_by_key(|entry| entry.zone_ids.len())
                 .ok_or_else(|| EngineError::new("INFEASIBLE", "no zone price covers event"))?;
-            if entry.price.currency != policy.currency {
-                return Err(EngineError::new(
-                    "POLICY_INVALID",
-                    "zone price currency differs",
-                ));
-            }
             Ok(entry.price.amount_minor)
         }
         _ => Err(EngineError::new(
@@ -986,6 +993,7 @@ fn record_purchase(
     effects.total = effects
         .total
         .checked_add(charged)
+        .filter(|&total| total <= MAX_MINOR)
         .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "settlement total"))?;
 
     Ok(())
