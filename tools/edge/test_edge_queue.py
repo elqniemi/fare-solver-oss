@@ -106,6 +106,8 @@ class OfflineTests(unittest.TestCase):
             "DROP TABLE requests",
             "DROP TABLE deliveries",
             "DROP TABLE queue_key",
+            "ALTER TABLE deliveries RENAME TO old; "
+            "CREATE TABLE deliveries AS SELECT * FROM old; DROP TABLE old",
             "DELETE FROM queue_key",
             "INSERT INTO queue_key SELECT proof FROM queue_key",
             "UPDATE queue_key SET proof=X'00'",
@@ -118,7 +120,7 @@ class OfflineTests(unittest.TestCase):
             if i:
                 path.write_bytes(original)
             with closing(sqlite3.connect(path)) as db, db:
-                db.execute(sql)
+                db.executescript(sql)
             before = path.read_bytes()
             for create in (False, True):
                 with self.subTest(sql=sql, create=create):

@@ -106,6 +106,12 @@ class OfflineQueue:
             ):
                 if tuple(r[1] for r in db.execute(f"PRAGMA table_info({table})")) != columns:
                     raise QueueCorrupt("incomplete queue schema")
+            # A table copied with CREATE TABLE AS loses the cascade used by prune.
+            if not any(
+                row[2:4] == ("requests", "request_id") and row[6] == "CASCADE"
+                for row in db.execute("PRAGMA foreign_key_list(deliveries)")
+            ):
+                raise QueueCorrupt("missing delivery linkage")
             proofs = db.execute("SELECT proof FROM queue_key LIMIT 2").fetchall()
             if len(proofs) != 1 or self._open("", proofs[0][0]) != (b"", b""):
                 raise QueueCorrupt("invalid queue key proof")
