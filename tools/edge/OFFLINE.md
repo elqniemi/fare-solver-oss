@@ -63,7 +63,9 @@ guard against deletion or rollback and the device clock must support lease expir
 
 Use `create=False` for replay, pruning and any device that expects an existing queue.
 The CLI uses it for replay and pruning. With the default `create=True`, submission can
-initialize a new queue. Opening a queue checks the schema, key proof and pairing of
-requests with deliveries. On `QueueCorrupt` or a SQLite error, stop admission and
+initialize a new queue. Use a dedicated database and preserve its table definitions
+in backups. Opening a queue checks those definitions, rejects extra tables, views
+or triggers and verifies the key proof and pairing of requests with deliveries.
+On `QueueCorrupt` or a SQLite error, stop admission and
 preserve the database, WAL and key for recovery. Stop workers before restoring a
 consistent backup and reopen the queue before resuming.

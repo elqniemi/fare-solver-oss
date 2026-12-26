@@ -114,6 +114,7 @@ class OfflineTests(unittest.TestCase):
             "DELETE FROM deliveries",
             "DELETE FROM requests",
             "UPDATE deliveries SET request_id='other'",
+            "UPDATE deliveries SET turn=9223372036854775807",
             "UPDATE deliveries SET reconciled=2",
             "UPDATE deliveries SET lease_until='malformed'",
             "UPDATE deliveries SET lease_until='malformed', claim=zeroblob(16)",
@@ -145,6 +146,14 @@ class OfflineTests(unittest.TestCase):
         with self.assertRaises(QueueCorrupt):
             self.queue.submit(request(), unexpected)
         self.assertEqual(OfflineQueue(self.path, other_key, create=False).pending_count(), 0)
+
+    def test_restored_schema_cannot_mark_new_requests_as_reconciled(self) -> None:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            sql = db.execute("SELECT sql FROM sqlite_master WHERE name='deliveries'").fetchone()[0]
+            db.execute("DROP TABLE deliveries")
+            db.execute(sql.replace("DEFAULT 0", "DEFAULT 1", 1))
+        with self.assertRaises(QueueCorrupt):
+            OfflineQueue(self.path, self.key, create=False)
 
     def test_submit_and_reopen_without_network(self) -> None:
         with closing(sqlite3.connect(self.path)) as db:
@@ -187,6 +196,11 @@ class OfflineTests(unittest.TestCase):
             db.execute("""CREATE TRIGGER reject_delivery BEFORE INSERT ON deliveries
                           BEGIN SELECT RAISE(ABORT, 'test write failure'); END""")
             with self.assertRaises(sqlite3.IntegrityError):
+                self.queue.submit(request(), solve)
+            db.execute("DROP TRIGGER reject_delivery")
+            db.execute("""CREATE TRIGGER skip_delivery BEFORE INSERT ON deliveries
+                          BEGIN SELECT RAISE(IGNORE); END""")
+            with self.assertRaises(QueueCorrupt):
                 self.queue.submit(request(), solve)
             self.assertEqual(db.execute("SELECT count(*) FROM requests").fetchone()[0], 0)
         self.assertEqual(self.queue.pending_count(), 0)
