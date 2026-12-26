@@ -563,7 +563,7 @@ fn evaluate(
     };
     let mut selected = components::select(&request)
         .map_err(|error| EngineError::new(error.code(), error.to_string()))?;
-    assign_boardings(&mut request, &mut selected);
+    assign_boardings(policy, &fare_events, &mut request.candidates, &mut selected)?;
     assemble_decision(
         policy,
         accepted,
@@ -586,31 +586,57 @@ fn evaluate(
 
 // A cover identifies what a ticket can serve. Each boarding in the rider's
 // plan needs exactly one owner. See spec/ledger.md for the assignment order.
-fn assign_boardings(request: &mut solver::SolveRequest, selected: &mut Vec<usize>) {
-    let actions = &mut request.candidates;
+fn assign_boardings(
+    policy: &IrPolicy,
+    events: &[&Event<'_>],
+    actions: &mut [CandidateAction],
+    selected: &mut Vec<usize>,
+) -> Result<(), EngineError> {
     // The solver supplies canonical action-ID order, including for tied starts.
     selected.sort_by_key(|&i| actions[i].covers[0]);
-    let n = request.obligations.len();
+    let n = events.len();
     if selected
         .iter()
         .map(|&i| actions[i].covers.len())
         .sum::<usize>()
         == n
     {
-        return;
+        return Ok(());
     }
     let mut assigned = vec![false; n];
     for &i in selected.iter().rev() {
-        actions[i]
+        let action = &mut actions[i];
+        let original = action.covers.len();
+        action
             .covers
             .retain(|&j| !std::mem::replace(&mut assigned[j], true));
+        if !action.covers.is_empty() && action.covers.len() < original {
+            let product = policy.product(&action.product_id)?;
+            let price = policy
+                .base_price(product)?
+                .price_for(events, &action.covers)?;
+            if price != Some(action.cost.amount_minor()) {
+                return Err(EngineError::new(
+                    "OUT_OF_PROFILE",
+                    "overlap changes the assigned fare",
+                ));
+            }
+        }
     }
     // Only zero-cost candidates can lack an exclusive boarding in an optimum.
     selected.retain(|&i| !actions[i].covers.is_empty());
     selected.sort_unstable_by_key(|&i| actions[i].covers[0]);
+    Ok(())
 }
 
 impl IrPolicy {
+    fn product(&self, id: &str) -> Result<&Product, EngineError> {
+        self.products
+            .binary_search_by(|product| product.id.as_str().cmp(id))
+            .map(|index| &self.products[index])
+            .map_err(|_| EngineError::new("POLICY_INVALID", "unknown product"))
+    }
+
     fn pass_ids(&self) -> BTreeSet<&str> {
         self.products
             .iter()
@@ -1212,11 +1238,7 @@ fn entitlement(
     event: &Event<'_>,
     date: LocalDate,
 ) -> Result<Grant, EngineError> {
-    let product = policy
-        .products
-        .iter()
-        .find(|product| product.id == product_id)
-        .ok_or_else(|| EngineError::new("POLICY_INVALID", "entitlement product is unknown"))?;
+    let product = policy.product(product_id)?;
     let window_id = product
         .validity_window_id
         .as_deref()

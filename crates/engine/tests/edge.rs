@@ -438,6 +438,39 @@ fn intersecting_day_passes_link_each_charge_to_its_purchase() -> Result<()> {
 }
 
 #[test]
+fn reassigned_zone_ticket_cannot_keep_an_ambiguous_price() -> Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/CF-SYS-HSL/ab-day-with-abc-single/policy.json");
+    let mut policy: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let products = policy["products"]
+        .as_array_mut()
+        .ok_or("missing products")?;
+    products.retain(|p| p["id"] == "ABC_SINGLE" || p["id"] == "AB_DAY");
+    products[1]["eligibility"]["zone_ids"] = json!(["A", "C"]);
+    policy["price_schedules"][0]["base"]["zone_prices"][1]["zone_ids"] = json!(["B", "C"]);
+    policy["price_schedules"][1]["base"]["price"]["amount_minor"] = json!(250);
+    let compiled = policy_core::compile_json(&serde_json::to_vec(&policy)?)?;
+    let (_, mut request, _) = fixture("CF-SYS-HSL/ab-day-with-abc-single")?;
+    request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
+    let events = request["events"].as_array_mut().ok_or("missing events")?;
+    events.truncate(3);
+    for (event, (zone, minute)) in events
+        .iter_mut()
+        .zip([("B", "00"), ("A", "20"), ("C", "40")])
+    {
+        event["service"]["zone_refs"] = json!([zone]);
+        event["occurred_at"] = json!(format!("2026-06-10T08:{minute}:00+03:00"));
+    }
+    // The day pass owns A and C. B alone has two conflicting narrowest rows.
+    let error = PreparedPolicy::new(&compiled)?
+        .solve_request(&serde_json::to_vec(&request)?)
+        .err()
+        .ok_or("ambiguous B ticket admitted")?;
+    assert_eq!(error.code(), "POLICY_INVALID");
+    Ok(())
+}
+
+#[test]
 fn zone_gaps_do_not_suppress_other_products_or_choose_by_row_order() -> Result<()> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../conformance/CF-SYS-HSL/ab-day-with-abc-single/policy.json");
