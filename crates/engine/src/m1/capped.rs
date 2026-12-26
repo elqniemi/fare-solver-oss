@@ -151,6 +151,7 @@ impl<'a> Offer<'a> {
         }
         let transfer = match policy.transfers.as_slice() {
             [] => None,
+            [t] if t.maximum_transfers == 0 => None,
             [t] if t.unrestricted_free() && one_price(policy, single) => Some(t),
             _ => return Err(unsupported()),
         };
@@ -225,10 +226,7 @@ impl<'a> Offer<'a> {
                     path.clone().extend(&mut next, state, choice);
                 }
                 path.cost = cost;
-                let ticket = self
-                    .transfer
-                    .filter(|t| t.maximum_transfers > 0)
-                    .map(|t| (index, t.maximum_transfers));
+                let ticket = self.transfer.map(|t| (index, t.maximum_transfers));
                 path.extend(
                     &mut next,
                     State {

@@ -80,7 +80,9 @@ the AB day-pass debit and the corresponding grant.
 ## Overlapping J-03 windows
 
 A free transfer is an option. It does not force the next boarding to consume the
-first available ticket. For uncapped singles with competing products or zone prices,
+first available ticket. A rule with zero permitted transfers gives the same
+boarding prices as an absent rule, including under a spend cap. For uncapped
+singles with competing products or zone prices,
 consider the first validation of **each** potential ticket. Within each product and
 zone row, one ticket covers that boarding and the next eligible validations, stopping
 at the transfer limit or the exclusive time boundary. A shorter equal-price prefix

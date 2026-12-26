@@ -300,6 +300,21 @@ fn zone_priced_tickets_require_one_declared_coverage_set() -> Result<()> {
 }
 
 #[test]
+fn zero_transfer_limit_prices_each_boarding_under_the_cap() -> Result<()> {
+    let (mut source, mut request) = inputs("CF-SYS-HSL/ab-transfer")?;
+    source["products"][0]["eligibility"]["zone_ids"] = json!(["A", "B", "C"]);
+    source["journey_rules"]["transfers"][0]["maximum_transfers"] = json!(0);
+    request["events"][1]["service"]["zone_refs"] = json!(["A", "B", "C"]);
+    let disabled = decision(&prepare(&source, &mut request)?, &request)?;
+    source["journey_rules"]["transfers"] = json!([]);
+    let absent = decision(&prepare(&source, &mut request)?, &request)?;
+    assert_eq!(disabled["plan"], absent["plan"]);
+    assert_eq!(disabled["ledger_delta"], absent["ledger_delta"]);
+    assert_eq!(total(&disabled), 320 + 440);
+    Ok(())
+}
+
+#[test]
 fn a_purchased_single_can_cross_the_service_day_boundary() -> Result<()> {
     let (policy, mut request) = fixture("CF-SYS-HSL/ab-transfer")?;
     request["events"][0]["occurred_at"] = json!("2026-06-10T04:00:00+03:00");
