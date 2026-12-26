@@ -15,6 +15,13 @@ EXPECTED = json.loads((load.DEFAULT_CASE / "expected-decision.json").read_bytes(
 CANONICAL = json.dumps(EXPECTED, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+def matching(request: dict[str, Any]) -> bytes:
+    answer = CANONICAL
+    for old, event in zip(EXPECTED["explanation"]["nodes"][0]["event_ids"], request["events"]):
+        answer = answer.replace(old.encode(), event["event_id"].encode())
+    return answer
+
+
 def reply(status: int = 200, body: bytes = CANONICAL, headers: bytes = b"") -> bytes:
     head = f"HTTP/1.1 {status} Test\r\nContent-Length: {len(body)}\r\n"
     return head.encode() + headers + b"\r\n" + body
@@ -54,7 +61,7 @@ class LoadTest(unittest.IsolatedAsyncioTestCase):
             if len(bodies) == 4:
                 gate.set()
             await gate.wait()
-            return reply()
+            return reply(body=matching(body))
 
         ports = [await self.replica(solve), await self.replica(solve)]
         result = await load.run(ports, requests=8, concurrency=4, timeout=5)
@@ -71,6 +78,7 @@ class LoadTest(unittest.IsolatedAsyncioTestCase):
         manifest = json.loads((load.DEFAULT_CASE / "case.json").read_bytes())
         self.assertEqual(len({body["request_id"] for body in bodies}), 8)
         self.assertEqual(len({body["events"][0]["account_ref"] for body in bodies}), 8)
+        self.assertEqual(len({e["event_id"] for body in bodies for e in body["events"]}), 8 * len(events))
         for body in bodies:
             self.assertEqual(
                 set(body), {"request_id", "compiled_ir_digest", "evaluation_time", "events"}
@@ -79,17 +87,23 @@ class LoadTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(body["compiled_ir_digest"], EXPECTED["compiled_ir_digest"])
             self.assertEqual(body["evaluation_time"], manifest["evaluation_at"])
             account = body["events"][0]["account_ref"]
-            self.assertEqual(body["events"], [dict(e, account_ref=account) for e in events])
+            for event, original in zip(body["events"], events):
+                self.assertEqual(event, dict(original, account_ref=account, event_id=event["event_id"]))
 
     async def test_mixed_fares_reject_stale_responses(self) -> None:
+        cached = b""
+
         async def stale(host: str, body: dict[str, Any]) -> bytes:
-            return reply()
+            nonlocal cached
+            cached = cached or matching(body)
+            return reply(body=cached)
 
         port = await self.replica(stale)
         first = load.DEFAULT_CASE
         result = await load.run([port], 4, 1, 5, [first, first.parent / "overlapping-zone-transfers"])
-        self.assertEqual(result["verified"], 2)
-        self.assertEqual(result["mismatches"], 2)
+        # A stale answer fails even when the new account owes the same price.
+        self.assertEqual(result["verified"], 1)
+        self.assertEqual(result["mismatches"], 3)
         with self.assertRaises(ValueError):
             await load.run([port], 4, 1, 5, [first, first.parent / "ab-single"])
 
@@ -102,7 +116,7 @@ class LoadTest(unittest.IsolatedAsyncioTestCase):
             seen += 1
             return reply(
                 next(statuses),
-                CANONICAL if seen == 1 else CANONICAL + b"\n",
+                matching(body) if seen == 1 else matching(body) + b"\n",
                 b"Retry-After: 0\r\nLocation: /v1/solve\r\n",
             )
 
@@ -135,10 +149,10 @@ class LoadTest(unittest.IsolatedAsyncioTestCase):
         async def solve(host: str, body: dict[str, Any]) -> bytes:
             seen.append(body["request_id"])
             if len(seen) == 1:
-                return reply(headers=b"Connection: close\r\n")
+                return reply(body=matching(body), headers=b"Connection: close\r\n")
             if len(seen) == 2:
                 return b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
-            return reply()
+            return reply(body=matching(body))
 
         result = await load.run([await self.replica(solve)], 3, 1, 5)
         self.assertEqual(seen, ["load-0", "load-1", "load-2"])

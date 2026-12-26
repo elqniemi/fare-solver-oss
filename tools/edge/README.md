@@ -77,7 +77,10 @@ For the second replica, use a second port on this host. Allow enough file descri
 for all connections plus health probes. Check `ulimit -n` in the worker and test shells.
 The load command opens 4,096 loopback connections, warms them and verifies every response
 against two independently authored decisions (€12.40 and €7.60), alternating
-between them on each connection. It does not retry failures.
+between them on each connection. Each request uses a distinct synthetic account
+and distinct event IDs. The client checks every event reference in the plan,
+ledger and explanation to catch stale replies even at the same price.
+It does not retry failures.
 
 ```sh
 serve_fares 18992 &

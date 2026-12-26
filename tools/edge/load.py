@@ -38,15 +38,23 @@ def load_case(case: Path) -> tuple[dict[str, Any], bytes]:
     }, canonical_json.canonicalize(decision)
 
 
-def post(template: dict[str, Any], port: int, index: int) -> bytes:
-    # Each account retains the event IDs cited by the hand-authored decision.
-    events = [dict(e, account_ref=f"acct_test_{index}") for e in template["events"]]
+def post(template: dict[str, Any], expected: bytes, port: int, index: int) -> tuple[bytes, bytes]:
+    # Preserve duplicate submissions, but make the evidence unique to each account.
+    # Only event references change in the independently authored decision.
+    ids = {e["event_id"]: f"evt_load_{index}_{n}" for n, e in enumerate(template["events"])}
+    events = [dict(e, account_ref=f"acct_test_{index}", event_id=ids[e["event_id"]])
+              for e in template["events"]]
+    reference = json.loads(expected)
+    for entries in (reference["plan"], reference["ledger_delta"], reference["explanation"]["nodes"]):
+        for entry in entries:
+            entry["event_ids"] = [ids[key] for key in entry["event_ids"]]
     request = dict(template, request_id=f"load-{index}", events=events)
     body = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
-    return (
+    message = (
         f"POST /v1/solve HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
         f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
     ).encode() + body
+    return message, canonical_json.canonicalize(reference)
 
 
 async def response(reader: asyncio.StreamReader) -> tuple[int, bytes, bool]:
@@ -94,7 +102,7 @@ async def run(
         # Rotate answers on each connection to detect stale or cross-request replies.
         turn, slot = divmod(i, len(targets))
         template, expected = samples[(turn + slot) % len(samples)]
-        payloads.append((post(template, targets[slot], i), expected))
+        payloads.append(post(template, expected, targets[slot], i))
     connections: dict[int, tuple[asyncio.StreamReader, asyncio.StreamWriter]] = {}
     verified_by_port = dict.fromkeys(ports, 0)
     active = peak = 0
