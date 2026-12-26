@@ -41,7 +41,7 @@ impl<'a> Transfers<'a> {
         let invalid =
             || EngineError::new("POLICY_INVALID", "invalid transfer resource certificate");
         let cert = &policy.resource_certificate;
-        let products = cert.max_candidates_per_obligation as usize;
+        let products = cert.max_candidates_per_obligation() as usize;
         let rule = policy.transfers.first().filter(|t| {
             t.maximum_transfers > 0
                 && t.discount.kind == "set_price"
@@ -54,16 +54,16 @@ impl<'a> Transfers<'a> {
         };
         let Some(t) = rule else { return Ok(result) };
         if t.route_change_required
-            || (policy.products.len() == 1 && cert.zone_price_entry_count <= 1)
+            || (policy.products.len() == 1 && cert.zone_price_entry_count() <= 1)
         {
             return Ok(result);
         }
         // No two eligible validations can overlap if even adjacent ones are too far apart.
         for pair in events.windows(2) {
             if t.contains(pair[0], pair[1])? {
-                let rows = cert.zone_price_entry_count as usize;
+                let rows = cert.zone_price_entry_count() as usize;
                 if products < policy.products.len()
-                    || cert.max_transfer_state_entries <= t.maximum_transfers
+                    || cert.max_transfer_state_entries() <= t.maximum_transfers
                     || policy
                         .price_schedules
                         .iter()
@@ -73,7 +73,7 @@ impl<'a> Transfers<'a> {
                 }
                 // One covering window per possible anchor, product and zone row.
                 result.bound = products
-                    .checked_mul(cert.max_transfer_state_entries as usize)
+                    .checked_mul(cert.max_transfer_state_entries() as usize)
                     .and_then(|b| b.checked_mul(rows.max(1)))
                     .ok_or_else(invalid)?;
                 result.overlap = true;

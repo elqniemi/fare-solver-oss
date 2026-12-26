@@ -153,8 +153,8 @@ impl<'a> Offer<'a> {
             _ => return Err(unsupported()),
         };
         let cert = &policy.resource_certificate;
-        if cert.max_candidates_per_obligation < 2
-            || transfer.is_some_and(|t| t.maximum_transfers >= cert.max_transfer_state_entries)
+        if cert.max_candidates_per_obligation() < 2
+            || transfer.is_some_and(|t| t.maximum_transfers >= cert.max_transfer_state_entries())
         {
             return Err(EngineError::new(
                 "POLICY_INVALID",

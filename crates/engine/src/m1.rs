@@ -19,18 +19,15 @@ use crate::events::{canonical_events, Event, Input, Kind};
 use money::{CurrencyCode, Money};
 #[cfg(feature = "compiler")]
 use policy_core::CompiledPolicy;
+use policy_core::{digest_bytes, ResourceCertificate, IR_PREFIX, MAX_SAFE_INTEGER};
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use solver::{CandidateAction, Obligation};
 use timebase::{
     Instant, LocalDate, LocalTime, LocalTimeResolution, ServiceDayCalendar, TimeZoneDatabase,
 };
 
 const FUEL: u64 = 1_000_000;
-// The integer-only v1 JSON profile applies to all prices and the final total.
-const MAX_MINOR: i64 = 9_007_199_254_740_991;
-pub(super) const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
 
 /// Stable typed failure from policy decoding, event validation, or exact evaluation.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -83,24 +80,7 @@ pub(super) struct IrPolicy {
     windows: Vec<Window>,
     caps: Vec<Cap>,
     transfers: Vec<Transfer>,
-    resource_certificate: IrCertificate,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)]
-struct IrCertificate {
-    profile: String,
-    max_candidates_per_obligation: u32,
-    price_schedule_count: u32,
-    product_count: u32,
-    zone_price_entry_count: u32,
-    window_count: u32,
-    cap_count: u32,
-    transfer_rule_count: u32,
-    grant_action_count: u32,
-    max_transfer_state_entries: u32,
-    max_ledger_entries_per_event: u32,
+    resource_certificate: ResourceCertificate,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -633,7 +613,7 @@ impl IrPolicy {
 
     fn validate_amounts(&self) -> Result<(), EngineError> {
         let invalid = |currency: &str, value: i64| {
-            currency != self.currency || !(0..=MAX_MINOR).contains(&value)
+            currency != self.currency || !(0..=MAX_SAFE_INTEGER).contains(&value)
         };
         let mut prices = self
             .price_schedules
@@ -1009,7 +989,7 @@ fn record_purchase(
     effects.total = effects
         .total
         .checked_add(charged)
-        .filter(|&total| total <= MAX_MINOR)
+        .filter(|&total| total <= MAX_SAFE_INTEGER)
         .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "settlement total"))?;
 
     Ok(())
@@ -1309,8 +1289,4 @@ fn imported_entitlement_decision(
         "IMPORTED_ENTITLEMENT_GRANTED",
         std::slice::from_ref(event),
     )
-}
-
-pub(super) fn digest_bytes(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
 }
