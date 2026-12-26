@@ -623,6 +623,14 @@ impl IrPolicy {
             .collect()
     }
 
+    fn base_price(&self, product: &Product) -> Result<&BasePrice, EngineError> {
+        self.price_schedules
+            .iter()
+            .find(|schedule| schedule.id == product.price_schedule_id)
+            .map(|schedule| &schedule.base)
+            .ok_or_else(|| EngineError::new("POLICY_INVALID", "unknown price schedule"))
+    }
+
     fn validate_amounts(&self) -> Result<(), EngineError> {
         let invalid = |currency: &str, value: i64| {
             currency != self.currency || !(0..=MAX_MINOR).contains(&value)
@@ -666,12 +674,11 @@ fn build_actions(
             .enumerate()
             .filter(|(_, event)| matches_event(&product.eligibility, event))
             .map(|(index, _)| index);
-        let schedule = policy
-            .price_schedules
-            .iter()
-            .find(|schedule| schedule.id == product.price_schedule_id);
+        let base = policy.base_price(product)?;
         let mut add = |covers: Vec<usize>| {
-            let cost = price(schedule, events, &covers)?;
+            let Some(cost) = base.price_for(events, &covers)? else {
+                return Ok(());
+            };
             actions.push(CandidateAction {
                 action_id: format!(
                     "action:{}:{:08}:{:08}",
@@ -688,7 +695,7 @@ fn build_actions(
             Ok(())
         };
         match product.kind.as_str() {
-            "single" => transfers.singles(events, &eligible.collect::<Vec<_>>(), schedule, add)?,
+            "single" => transfers.singles(events, &eligible.collect::<Vec<_>>(), base, add)?,
             "pass" => {
                 let window_id = product.validity_window_id.as_deref().ok_or_else(|| {
                     EngineError::new("POLICY_INVALID", "pass has no validity window")
@@ -727,47 +734,56 @@ fn matches_event(matcher: &Matcher, event: &Event<'_>) -> bool {
     zones_match && mode_match
 }
 
-fn price(
-    schedule: Option<&PriceSchedule>,
-    events: &[&Event<'_>],
-    covers: &[usize],
-) -> Result<i64, EngineError> {
-    let schedule =
-        schedule.ok_or_else(|| EngineError::new("POLICY_INVALID", "unknown price schedule"))?;
-    match schedule.base.kind.as_str() {
-        "flat" => {
-            let money = schedule
-                .base
+impl ZonePrice {
+    fn covers(&self, event: &Event<'_>) -> bool {
+        event
+            .zones
+            .iter()
+            .all(|zone| self.zone_ids.iter().any(|id| id == zone))
+    }
+}
+
+impl BasePrice {
+    fn price_for(
+        &self,
+        events: &[&Event<'_>],
+        covers: &[usize],
+    ) -> Result<Option<i64>, EngineError> {
+        if self.kind == "flat" {
+            return self
                 .price
                 .as_ref()
-                .ok_or_else(|| EngineError::new("POLICY_INVALID", "flat price is absent"))?;
-            Ok(money.amount_minor)
+                .map(|price| Some(price.amount_minor))
+                .ok_or_else(|| EngineError::new("POLICY_INVALID", "flat price is absent"));
         }
-        "zone" => {
-            if schedule.base.zone_selection.as_deref() != Some("highest_zone") {
-                return Err(EngineError::new(
-                    "OUT_OF_PROFILE",
-                    "zone selection is unsupported",
-                ));
+        if self.kind != "zone" || self.zone_selection.as_deref() != Some("highest_zone") {
+            return Err(EngineError::new(
+                "OUT_OF_PROFILE",
+                "unsupported price selection",
+            ));
+        }
+        let mut width = usize::MAX;
+        let mut price = None;
+        for row in &self.zone_prices {
+            let n = row.zone_ids.len();
+            if n > width || !covers.iter().all(|&i| row.covers(events[i])) {
+                continue;
             }
-            let entry = schedule
-                .base
-                .zone_prices
-                .iter()
-                .filter(|entry| {
-                    covers
-                        .iter()
-                        .flat_map(|&i| &events[i].zones)
-                        .all(|zone| entry.zone_ids.iter().any(|id| id == zone))
-                })
-                .min_by_key(|entry| entry.zone_ids.len())
-                .ok_or_else(|| EngineError::new("INFEASIBLE", "no zone price covers event"))?;
-            Ok(entry.price.amount_minor)
+            // A narrower row can still disambiguate a wider pair.
+            if n < width {
+                width = n;
+                price = Some(row.price.amount_minor);
+            } else if price != Some(row.price.amount_minor) {
+                price = None;
+            }
         }
-        _ => Err(EngineError::new(
-            "OUT_OF_PROFILE",
-            "base price kind is unsupported",
-        )),
+        if width != usize::MAX && price.is_none() {
+            return Err(EngineError::new(
+                "POLICY_INVALID",
+                "conflicting prices for the same zone span",
+            ));
+        }
+        Ok(price)
     }
 }
 

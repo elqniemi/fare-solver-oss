@@ -4,25 +4,21 @@
 use std::collections::BTreeMap;
 
 use super::{
-    matches_event, price, rule_id, service_date, Cap, Choice, EngineError, Event, IrPolicy,
-    Matcher, Product, Ride, Transfer, FUEL,
+    matches_event, rule_id, service_date, Cap, Choice, EngineError, Event, IrPolicy, Matcher,
+    Product, Ride, Transfer, FUEL,
 };
 
 // A purchase priced once for the entire period must not hide a cheaper
 // zone choice. Broader rows cannot set the price of an eligible subset.
 pub(super) fn one_price(policy: &IrPolicy, product: &Product) -> bool {
-    let Some(schedule) = policy
-        .price_schedules
-        .iter()
-        .find(|p| p.id == product.price_schedule_id)
-    else {
+    let Ok(base) = policy.base_price(product) else {
         return false;
     };
-    if schedule.base.kind == "flat" {
+    if base.kind == "flat" {
         return true;
     }
     let allowed = &product.eligibility.zone_ids;
-    let rows = &schedule.base.zone_prices;
+    let rows = &base.zone_prices;
     let Some(full) = rows
         .iter()
         .filter(|row| allowed.iter().all(|id| row.zone_ids.contains(id)))
@@ -179,17 +175,16 @@ impl<'a> Offer<'a> {
         policy: &IrPolicy,
         events: &[&Event<'_>],
     ) -> Result<Vec<(usize, Choice)>, EngineError> {
-        let schedule = policy
-            .price_schedules
-            .iter()
-            .find(|s| s.id == self.single.price_schedule_id);
+        let base = policy.base_price(self.single)?;
         let mut boardings = Vec::with_capacity(events.len());
         let mut previous = None;
         for (index, event) in events.iter().enumerate() {
             let day = service_date(policy, &self.cap.window_id, event.instant)?;
-            let fare = matches_event(&self.single.eligibility, event)
-                .then(|| price(schedule, events, &[index]))
-                .transpose()?;
+            let fare = if matches_event(&self.single.eligibility, event) {
+                base.price_for(events, &[index])?
+            } else {
+                None
+            };
             boardings.push(Boarding {
                 new_day: previous.replace(day) != Some(day),
                 fare,

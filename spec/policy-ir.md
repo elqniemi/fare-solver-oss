@@ -25,6 +25,13 @@ issues are returned in pointer/code order.
 Candidate product priority is compared as an ascending integer: a lower value wins. Equal priority
 continues to the canonical-ID component of the solver objective.
 
+For P-02 `highest_zone`, the applicable price is the smallest zone set
+covering all of the ticket's validations. If several such sets have the
+same minimum size and different prices, the schedule is ambiguous for
+that input. Stop with a typed policy error. A product without a covering
+row is unavailable for that journey. Other eligible products remain in
+the search. No price may depend on the serialized order of zone rows.
+
 ## Byte format
 
 Compiled IR is the byte prefix `FSIR`, zero, major version `1`, followed immediately by Fare

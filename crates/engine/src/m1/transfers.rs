@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{EngineError, Event, IrPolicy, PriceSchedule, Transfer};
+use super::{BasePrice, EngineError, Event, IrPolicy, Transfer};
 use timebase::Interval;
 
 pub(super) struct Transfers<'a> {
@@ -87,7 +87,7 @@ impl<'a> Transfers<'a> {
         &self,
         events: &[&Event<'_>],
         eligible: &[usize],
-        schedule: Option<&PriceSchedule>,
+        base: &BasePrice,
         mut add: impl FnMut(Vec<usize>) -> Result<(), EngineError>,
     ) -> Result<(), EngineError> {
         let Some(rule) = self.rule else {
@@ -117,20 +117,12 @@ impl<'a> Transfers<'a> {
             }
             Ok::<_, EngineError>(())
         };
-        if let Some(rows) = schedule
-            .map(|s| &s.base.zone_prices)
-            .filter(|r| self.overlap && !r.is_empty())
-        {
-            for row in rows {
+        if self.overlap && !base.zone_prices.is_empty() {
+            for row in &base.zone_prices {
                 let valid: Vec<_> = eligible
                     .iter()
                     .copied()
-                    .filter(|&i| {
-                        events[i]
-                            .zones
-                            .iter()
-                            .all(|z| row.zone_ids.iter().any(|id| id == z))
-                    })
+                    .filter(|&i| row.covers(events[i]))
                     .collect();
                 emit(&valid)?;
             }

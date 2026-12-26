@@ -375,3 +375,55 @@ fn intersecting_day_passes_link_each_charge_to_its_purchase() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn zone_gaps_do_not_suppress_other_products_or_choose_by_row_order() -> Result<()> {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/CF-SYS-HSL/ab-day-with-abc-single/policy.json");
+    let mut policy: Value = serde_json::from_slice(&fs::read(source)?)?;
+    let (_, mut request, _) = fixture("CF-SYS-HSL/ab-day-with-abc-single")?;
+    let solve = |policy: &Value, request: &mut Value| -> Result<_> {
+        let compiled = policy_core::compile_json(&serde_json::to_vec(policy)?)?;
+        request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
+        Ok(PreparedPolicy::new(&compiled)?.solve_request(&serde_json::to_vec(request)?))
+    };
+    request["events"]
+        .as_array_mut()
+        .ok_or("missing events")?
+        .truncate(1);
+    request["events"][0]["service"]["zone_refs"] = json!(["A", "B", "C"]);
+    let rows = policy["price_schedules"][0]["base"]["zone_prices"]
+        .as_array_mut()
+        .ok_or("missing rows")?;
+    rows.pop();
+    // Only the ABC day ticket is available to travel in C.
+    let result: Value = serde_json::from_slice(&solve(&policy, &mut request)??)?;
+    assert_eq!(
+        result["settlement_instruction"]["amount"]["minor_units"],
+        1250
+    );
+    assert_eq!(result["plan"][0]["action"], "purchase:ABC_DAY");
+
+    request["events"][0]["service"]["zone_refs"] = json!(["B"]);
+    for amount in [999, 1000] {
+        let rows = policy["price_schedules"][0]["base"]["zone_prices"]
+            .as_array_mut()
+            .ok_or("missing rows")?;
+        rows.truncate(1);
+        rows.push(json!({"zone_ids":["B","C"],"price":{"currency":"EUR","amount_minor":amount}}));
+        let error = solve(&policy, &mut request)?
+            .err()
+            .ok_or("ambiguous B price admitted")?;
+        assert_eq!(error.code(), "POLICY_INVALID");
+    }
+    policy["price_schedules"][0]["base"]["zone_prices"]
+        .as_array_mut()
+        .ok_or("missing rows")?
+        .push(json!({"zone_ids":["B"],"price":{"currency":"EUR","amount_minor":270}}));
+    let result: Value = serde_json::from_slice(&solve(&policy, &mut request)??)?;
+    assert_eq!(
+        result["settlement_instruction"]["amount"]["minor_units"],
+        270
+    );
+    Ok(())
+}
