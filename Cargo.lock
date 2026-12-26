@@ -245,7 +245,6 @@ dependencies = [
  "fare-solver-proto-smoke",
  "policy-core",
  "prost",
- "sha2",
 ]
 
 [[package]]
