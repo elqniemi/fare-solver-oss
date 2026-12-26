@@ -252,6 +252,7 @@ name = "fare-solver-mcp-server"
 version = "0.1.0"
 dependencies = [
  "fare-solver-engine",
+ "jsonschema",
  "policy-core",
  "serde_json",
  "tempfile",

@@ -43,6 +43,9 @@ fn direct_client_negotiates_discovers_and_solves_exactly() {
     let second =
         handle(&request(3, "tools/list", json!({"cursor": "2"}))).expect("request has an ID");
     assert_eq!(second["result"]["tools"].as_array().map(Vec::len), Some(2));
+    let solve = &second["result"]["tools"][1];
+    assert_eq!(solve["name"], "fare.solve");
+    let schema = jsonschema::validator_for(&solve["outputSchema"]).expect("valid output schema");
 
     let solved = handle(&request(
         4,
@@ -59,6 +62,18 @@ fn direct_client_negotiates_discovers_and_solves_exactly() {
     ))
     .expect("request has an ID");
     assert_eq!(solved["result"]["isError"], false);
+    let mut content = solved["result"]["structuredContent"].clone();
+    assert!(schema.is_valid(&content));
+    content["extra"] = json!(true);
+    assert!(!schema.is_valid(&content));
+    let failed = handle(&request(
+        5,
+        "tools/call",
+        json!({"name": "fare.solve", "arguments": {"policy": {}}}),
+    ))
+    .expect("request has an ID");
+    assert_eq!(failed["result"]["isError"], true);
+    assert!(schema.is_valid(&failed["result"]["structuredContent"]));
     assert_eq!(
         solved["result"]["structuredContent"]["payload"],
         serde_json::from_str::<Value>(EXPECTED).expect("expected decision is JSON")
