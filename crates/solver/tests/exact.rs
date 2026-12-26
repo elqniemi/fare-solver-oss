@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use money::{CurrencyCode, Money};
 use solver::{
-    solve, CandidateAction, LedgerEntry, Obligation, ResourceCertificate, SolveError, SolveRequest,
+    select, solve, CandidateAction, LedgerEntry, Obligation, ResourceCertificate, SolveError,
+    SolveRequest,
 };
 
 fn eur() -> CurrencyCode {
@@ -184,6 +185,42 @@ fn fuel_exhaustion_discards_an_already_found_plan() {
 }
 
 #[test]
+fn overlapping_free_actions_preserve_fuel_and_original_indices() {
+    let mut input = request(
+        2,
+        vec![
+            action("c", "C", 0, "rule", 0, &[1]),
+            action("d", "Z", 10, "rule", 100, &[0]),
+            action("a", "A", 10, "rule", 100, &[1, 0]),
+            action("b", "B", 0, "rule", 0, &[1]),
+        ],
+    );
+    // Root, four subsets under a, then d with a pruned and two free branches of two nodes.
+    input.fuel = 1 + 4 + (1 + 1 + 2 + 2);
+    let result = solved(&input);
+    assert_eq!(result.fuel_consumed, input.fuel);
+    assert_eq!(result.selected_action_ids, ["a", "b", "c"]);
+    assert_eq!(select(&input), Ok(vec![2, 3, 0]));
+    input.fuel -= 1;
+    assert_eq!(
+        select(&input),
+        Err(SolveError::FuelExhausted { consumed: 10 })
+    );
+}
+
+#[test]
+fn long_single_choice_history_uses_bounded_call_stack() {
+    let count = 16_384;
+    let candidates = (0..count)
+        .map(|index| action(&format!("{index:05}"), "SINGLE", 0, "rule", 1, &[index]))
+        .collect();
+    assert_eq!(
+        select(&request(count, candidates)),
+        Ok((0..count).collect())
+    );
+}
+
+#[test]
 fn ledger_prefix_is_append_only_or_fails_loudly() {
     let original = solved(&request(
         1,
@@ -207,6 +244,10 @@ fn ledger_prefix_is_append_only_or_fails_loudly() {
     extended.certificate.max_candidates_per_obligation = extended.candidates.len();
     assert_eq!(
         solve(&extended),
+        Err(SolveError::LedgerPrefixMismatch { index: 0 })
+    );
+    assert_eq!(
+        select(&extended),
         Err(SolveError::LedgerPrefixMismatch { index: 0 })
     );
 }
@@ -370,6 +411,7 @@ fn identity_currency_cost_and_feasibility_failures_are_typed() {
         ],
     );
     assert_eq!(solve(&overflow), Err(SolveError::MoneyOverflow));
+    assert_eq!(select(&overflow), Err(SolveError::MoneyOverflow));
 }
 
 #[test]
