@@ -543,6 +543,54 @@ impl ZoneData {
             .map_or(self.initial_offset, |t| t.offset_after);
         UtcOffset::from_seconds(offset)
     }
+
+    fn instant_to_local(&self, instant: Instant) -> Result<LocalDateTime, TimeError> {
+        let offset = self.offset_at(instant)?;
+        let local_seconds = instant
+            .unix_seconds()
+            .checked_add(i64::from(offset.seconds()))
+            .ok_or(TimeError::ArithmeticOverflow)?;
+        epoch_to_date_time(local_seconds, instant.nanosecond())
+    }
+
+    fn local_to_instant(
+        &self,
+        local: LocalDateTime,
+        resolution: LocalTimeResolution,
+    ) -> Result<Instant, TimeError> {
+        let local_seconds = date_time_to_epoch(local)?;
+        // Offsets are distinct and ascending. UTC = local - offset,
+        // so the first match is the latest instant in a repeated hour.
+        let (mut earlier, mut later) = (None, None);
+        for &offset_seconds in &self.rules().offsets {
+            let unix_seconds = local_seconds
+                .checked_sub(i64::from(offset_seconds))
+                .ok_or(TimeError::ArithmeticOverflow)?;
+            let source_offset = UtcOffset::from_seconds(offset_seconds)?;
+            let candidate = Instant::from_unix_timestamp(
+                unix_seconds,
+                local.time().nanosecond(),
+                source_offset,
+            )?;
+            if self.offset_at(candidate)? == source_offset {
+                if later.is_some() {
+                    return Err(TimeError::AmbiguousLocalTime);
+                }
+                later = earlier.replace(candidate);
+            }
+        }
+        match (earlier, later) {
+            (None, _) => {
+                resolve_nonexistent(self, local_seconds, local.time().nanosecond(), resolution)
+            }
+            (Some(only), None) => Ok(only),
+            (Some(first), Some(last)) => match resolution.ambiguous() {
+                AmbiguousTime::Earlier => Ok(first),
+                AmbiguousTime::Later => Ok(last),
+                AmbiguousTime::Reject => Err(TimeError::AmbiguousLocalTime),
+            },
+        }
+    }
 }
 
 struct PackCursor(&'static [u8]);
@@ -697,12 +745,7 @@ impl TimeZoneDatabase {
         zone: &str,
         instant: Instant,
     ) -> Result<LocalDateTime, TimeError> {
-        let offset = self.offset_at(zone, instant)?;
-        let local_seconds = instant
-            .unix_seconds()
-            .checked_add(i64::from(offset.seconds()))
-            .ok_or(TimeError::ArithmeticOverflow)?;
-        epoch_to_date_time(local_seconds, instant.nanosecond())
+        self.zone(zone)?.instant_to_local(instant)
     }
 
     /// Resolve a local wall time to an instant using explicit transition behavior.
@@ -717,34 +760,7 @@ impl TimeZoneDatabase {
         local: LocalDateTime,
         resolution: LocalTimeResolution,
     ) -> Result<Instant, TimeError> {
-        let data = self.zone(zone)?;
-        let local_seconds = date_time_to_epoch(local)?;
-        let mut matches = Vec::new();
-        for &offset_seconds in &data.rules().offsets {
-            let unix_seconds = local_seconds
-                .checked_sub(i64::from(offset_seconds))
-                .ok_or(TimeError::ArithmeticOverflow)?;
-            let source_offset = UtcOffset::from_seconds(offset_seconds)?;
-            let candidate = Instant::from_unix_timestamp(
-                unix_seconds,
-                local.time().nanosecond(),
-                source_offset,
-            )?;
-            if data.offset_at(candidate)? == source_offset {
-                matches.push(candidate);
-            }
-        }
-        matches.sort_unstable();
-        match matches.as_slice() {
-            [] => resolve_nonexistent(data, local_seconds, local.time().nanosecond(), resolution),
-            [instant] => Ok(*instant),
-            [earlier, later] => match resolution.ambiguous() {
-                AmbiguousTime::Earlier => Ok(*earlier),
-                AmbiguousTime::Later => Ok(*later),
-                AmbiguousTime::Reject => Err(TimeError::AmbiguousLocalTime),
-            },
-            _ => Err(TimeError::AmbiguousLocalTime),
-        }
+        self.zone(zone)?.local_to_instant(local, resolution)
     }
 
     fn zone(self, mut zone: &str) -> Result<&'static ZoneData, TimeError> {
@@ -798,8 +814,9 @@ impl ServiceDayCalendar {
     pub fn bounds(&self, service_date: LocalDate) -> Result<Interval, TimeError> {
         validate_date(service_date)?;
         let next_date = add_days(service_date, 1)?;
-        let start = self.start_of(service_date)?;
-        let end = self.start_of(next_date)?;
+        let zone = self.tzdb.zone(&self.zone)?;
+        let start = self.start_of(zone, service_date)?;
+        let end = self.start_of(zone, next_date)?;
         Ok(Interval { start, end })
     }
 
@@ -809,17 +826,17 @@ impl ServiceDayCalendar {
     ///
     /// Returns a typed timezone or checked-calendar-arithmetic error.
     pub fn service_date_at(&self, instant: Instant) -> Result<LocalDate, TimeError> {
-        let local = self.tzdb.instant_to_local(&self.zone, instant)?;
-        if instant < self.start_of(local.date())? {
+        let zone = self.tzdb.zone(&self.zone)?;
+        let local = zone.instant_to_local(instant)?;
+        if instant < self.start_of(zone, local.date())? {
             add_days(local.date(), -1)
         } else {
             Ok(local.date())
         }
     }
 
-    fn start_of(&self, service_date: LocalDate) -> Result<Instant, TimeError> {
-        self.tzdb.local_to_instant(
-            &self.zone,
+    fn start_of(&self, zone: &ZoneData, service_date: LocalDate) -> Result<Instant, TimeError> {
+        zone.local_to_instant(
             LocalDateTime::new(service_date, self.start_time),
             self.transition_resolution,
         )
