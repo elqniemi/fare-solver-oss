@@ -63,6 +63,7 @@ def pointer(document: Any, fragment: str) -> Any:
     return current
 
 
+@cache
 def local_schema(ref: str) -> dict[str, Any]:
     """Resolve a local schema and retain its base URI for validation."""
     filename, _, fragment = ref.partition("#")
@@ -95,9 +96,13 @@ def validate_catalog(
     require(len({tool["domain_operation"] for tool in tools}) == len(tools),
             "each tool must map to one unique domain operation")
 
-    proto_text = "\n".join(
-        path.read_text(encoding="utf-8") for path in sorted((SPEC / "proto").rglob("*.proto"))
-    )
+    proto_types = set()
+    for path in sorted((SPEC / "proto").rglob("*.proto")):
+        text = path.read_text(encoding="utf-8")
+        package = re.search(r"^package\s+([\w.]+)\s*;", text, re.MULTILINE)
+        if package:
+            for name in re.findall(r"^message\s+(\w+)\b", text, re.MULTILINE):
+                proto_types.add(f"{package[1]}.{name}")
     error_codes = set(catalog["error_codes"])
     media_types = set(catalog["media_types"])
     by_tool = {tool["name"]: tool for tool in tools}
@@ -113,10 +118,7 @@ def validate_catalog(
         local_schema(tool["input_schema"])
         local_schema(tool["output_schema"])
         for proto_type in (tool["protobuf_input"], tool["protobuf_output"]):
-            package, message = proto_type.rsplit(".", 1)
-            require(f"package {package};" in proto_text and re.search(
-                rf"\bmessage\s+{re.escape(message)}\b", proto_text
-            ) is not None, f"{name}: protobuf type does not resolve: {proto_type}")
+            require(proto_type in proto_types, f"{name}: protobuf type does not resolve: {proto_type}")
 
         operation_class = tool["operation_class"]
         if operation_class in {"read", "compute"}:
@@ -190,10 +192,7 @@ def validate_catalog(
         if item["schema_ref"] is not None:
             local_schema(item["schema_ref"])
         if item["protobuf_type"] is not None:
-            package, message = item["protobuf_type"].rsplit(".", 1)
-            require(f"package {package};" in proto_text and re.search(
-                rf"\bmessage\s+{re.escape(message)}\b", proto_text
-            ) is not None, f"{item['name']}: protobuf type does not resolve")
+            require(item["protobuf_type"] in proto_types, f"{item['name']}: protobuf type does not resolve")
 
     forbidden_fields = {"minor_units", "currency", "ledger_delta", "event_type"}
     for path in sorted(AGENT.glob("*.schema.json")):

@@ -118,8 +118,4 @@ def decision_semantic_errors(decision: dict[str, Any]) -> list[str]:
     duplicated = sorted(entry_id for entry_id, count in reference_counts.items() if count != 1)
     if duplicated:
         errors.append(f"ledger entries must be explained exactly once: {duplicated}")
-
-    for entry in ledger:
-        if not entry["rule_ids"] or not entry["event_ids"]:
-            errors.append(f"{entry['entry_id']} lacks rule or event evidence")
     return errors

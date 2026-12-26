@@ -11,24 +11,6 @@ from jsonschema import Draft202012Validator
 from fixture_checks import decision_semantic_errors, schema_validator, valid_examples
 
 
-LEDGER_TYPES = {
-    "debit",
-    "credit",
-    "entitlement_grant",
-    "entitlement_expiry",
-    "cap_progress",
-    "cap_reached",
-    "product_replacement",
-    "incomplete_journey",
-    "manual_adjustment",
-    "clearing_allocation",
-    "period_finalization",
-    "period_revision",
-    "tier_discount",
-    "deductible_progress",
-}
-
-
 def assert_rejected(validator: Draft202012Validator, decision: dict[str, Any], label: str) -> None:
     """Require a schema mutation to be rejected."""
     if validator.is_valid(decision):
@@ -94,9 +76,11 @@ def main() -> None:
             raise SystemExit(f"{path}: {'; '.join(violations)}")
         observed_types.update(entry["type"] for entry in decision["ledger_delta"])
 
-    if observed_types != LEDGER_TYPES:
-        missing = ", ".join(sorted(LEDGER_TYPES - observed_types))
-        extra = ", ".join(sorted(observed_types - LEDGER_TYPES))
+    ledger = validator.schema["$defs"]["ledgerEntry"]
+    expected_types = set(ledger["properties"]["type"]["enum"])
+    if observed_types != expected_types:
+        missing = ", ".join(sorted(expected_types - observed_types))
+        extra = ", ".join(sorted(observed_types - expected_types))
         raise SystemExit(f"ledger type coverage mismatch; missing=[{missing}] extra=[{extra}]")
     run_negative_mutations(validator, decision)
     print(f"decision schema: {len(examples)} valid examples, 8 negative mutations rejected")

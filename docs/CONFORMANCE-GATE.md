@@ -1,29 +1,29 @@
-# Native/Wasm conformance gate
+# Decision byte equality
 
-The DEVX-01 gate builds and executes two independent targets over every committed conformance case:
+The release gate uses hand-derived [conformance vectors](../conformance/) as the
+reference. Every case has a policy, frozen compiled IR, accepted events, an explicit
+evaluation instant and an expected Decision. A manifest can specify late or repeated
+submissions. The [shared loader](../crates/conformance/src/loader.rs) resolves those IDs
+before evaluation. Expected answers never come from the engine.
 
-- the native `conformance-native` binary; and
-- a `wasm32-unknown-unknown` module hosted by Node's WebAssembly runtime.
+* The [native runner](../crates/conformance/src/bin/conformance-native.rs) recompiles
+  authored M1 policies, requires exact equality with frozen FSIR and solves the submitted
+  history with the Rust engine.
+* The [Wasm host](../scripts/run-wasm-conformance.mjs) runs a module built with the
+  `conformance` feature. Its build script embeds only case inputs. The module checks
+  authored identity and executes the same engine on frozen IR without a filesystem or
+  policy compiler. The test exports are absent from ordinary builds.
+* The wheel suite calls `fare_solver.conformance.run` on the complete corpus. Linux
+  also checks each supported boarding fixture through the strict worker request API.
+  That API rejects event types outside its [boarding profile](../spec/edge.md).
 
-Both emit Fare Solver JCS Decision bytes. `compare-conformance-outputs.py` compares each path with
-the canonical bytes of the hand-authored `expected-decision.json`, then compares native and Wasm
-directly. Missing and extra cases are failures. CI also builds a feature-selected Wasm module that
-changes one output byte and proves the same equality comparator raises `ByteMismatch`.
+The original imported-entitlement case predates executable FSIR. Native, Python and
+Wasm retain its event-only operation. It grants the imported entitlement for zero
+charge and requires no fare search.
 
-## Current evaluator boundary
-
-The current evaluator is deliberately named `fixture_backed_stub_cases`. At build time it parses
-the hand-authored expected Decision objects, enforces the integer-only JCS subset, and embeds their
-canonical bytes. Native and Wasm then exercise corpus discovery, target compilation, Wasm
-instantiation and exports, canonical serialization, full-case enumeration, and exact byte
-comparison.
-
-This stub does **not** solve fares, decode `SolveRequest`, validate compiled IR, reconstruct
-journeys, optimize a plan, or prove native/Wasm solver equivalence. The conformance-only Wasm
-exports exist only under the `conformance-stub` Cargo feature and are absent from release builds.
-
-ENG-07 replaces the fixture-backed evaluator with the engine's pure `SolveRequest -> SolveResponse`
-evaluation in the native and Wasm adapters. The corpus format, expected bytes, hosts, equality
-comparator, and deliberate-divergence proof remain unchanged. The gate must not be described as
-solver conformance until that replacement lands.
-
+[CI](../.github/workflows/ci.yml) runs the [independent comparator](../scripts/compare-conformance-outputs.py)
+on the native and Wasm output directories. It checks case membership and exact canonical
+Decision bytes against the hand-authored reference and across both targets. A second
+Wasm build deliberately alters one output byte. The comparator must detect that
+difference. [Schema and arithmetic checks](../scripts/validate-conformance-vectors.py)
+run independently of the binaries.
