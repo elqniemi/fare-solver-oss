@@ -84,3 +84,25 @@ fn deduplication_compares_all_event_fields() -> Result<(), Box<dyn Error>> {
     assert_eq!(error.code(), "EVENT_ID_COLLISION");
     Ok(())
 }
+
+#[test]
+fn raw_ir_rejects_ambiguous_product_kinds() -> Result<(), Box<dyn Error>> {
+    let directory = corpus().join("CF-SYS-HSL/ab-single");
+    let mut ir = fs::read(directory.join("compiled-ir.bin"))?;
+    let mut body: Value = serde_json::from_slice(&ir[6..])?;
+    body["products"][1]["id"] = body["products"][0]["id"].clone();
+    ir.truncate(6);
+    serde_json::to_writer(&mut ir, &body)?;
+    let error = fare_solver_engine::solve_ir(
+        &ir,
+        body["authored_policy_digest"]
+            .as_str()
+            .ok_or("missing digest")?,
+        &fs::read(directory.join("events.json"))?,
+        "2026-03-10T10:00:00Z",
+    )
+    .err()
+    .ok_or("accepted ambiguous product IDs")?;
+    assert_eq!(error.code(), "POLICY_INVALID");
+    Ok(())
+}

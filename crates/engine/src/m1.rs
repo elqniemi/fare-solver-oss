@@ -17,7 +17,7 @@ use timebase::{
     Instant, LocalDate, LocalTime, LocalTimeResolution, ServiceDayCalendar, TimeZoneDatabase,
 };
 
-const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
+pub(super) const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
 
 /// Stable typed failure from policy decoding, event validation, or exact evaluation.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -482,12 +482,29 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
     let body = bytes
         .strip_prefix(IR_PREFIX)
         .ok_or_else(|| EngineError::new("POLICY_INVALID", "compiled IR prefix is invalid"))?;
+    // A serde struct also accepts a positional array. FSIR requires a named object.
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(EngineError::new(
+            "POLICY_INVALID",
+            "compiled IR must be an object",
+        ));
+    }
     let policy: IrPolicy = serde_json::from_slice(body)
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
     if policy.ir_version != "1" || policy.profile != "real-time-m1" {
         return Err(EngineError::new(
             "OUT_OF_PROFILE",
             "compiled policy is outside the real-time M1 profile",
+        ));
+    }
+    if !policy
+        .products
+        .windows(2)
+        .all(|pair| pair[0].id < pair[1].id)
+    {
+        return Err(EngineError::new(
+            "POLICY_INVALID",
+            "product IDs must be unique and ordered",
         ));
     }
     Ok(policy)

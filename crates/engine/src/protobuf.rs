@@ -143,9 +143,12 @@ fn execute_request(request: &SolveRequest) -> Result<Decision, ResponseError> {
             "compiled policy is required",
         )
     })?;
-    let ir = validate_policy_input(policy)?;
+    validate_policy_identity(policy)?;
+    let ir = decode_ir(&policy.compiled_ir);
+    validate_header(policy, ir.as_ref().ok())?;
     request.events.iter().try_for_each(validate_event)?;
     validate_time(&request.evaluation_time).map_err(|error| engine_response_error(&error))?;
+    let ir = ir.map_err(|error| engine_response_error(&error))?;
     ir.check_digest(&policy.authored_policy_digest)
         .map_err(|error| engine_response_error(&error))?;
     let decision = ir
@@ -157,7 +160,7 @@ fn execute_request(request: &SolveRequest) -> Result<Decision, ResponseError> {
     project_decision(decision)
 }
 
-fn validate_policy_input(policy: &CompiledPolicyInput) -> Result<IrPolicy, ResponseError> {
+fn validate_policy_identity(policy: &CompiledPolicyInput) -> Result<(), ResponseError> {
     if policy.policy_schema_version != "1.0" {
         return Err(ResponseError::new(
             FareErrorCode::UnsupportedSchemaVersion,
@@ -176,14 +179,40 @@ fn validate_policy_input(policy: &CompiledPolicyInput) -> Result<IrPolicy, Respo
             "compiled IR does not match compiled_ir_digest",
         ));
     }
-    let ir = decode_ir(&policy.compiled_ir).map_err(|error| engine_response_error(&error))?;
-    if ir.tzdb_version != policy.tzdb_version {
+    Ok(())
+}
+
+// The ABI classifies header failures before event and executable-body failures.
+// Only malformed or unsupported IR needs a separate look at the header.
+fn validate_header(
+    policy: &CompiledPolicyInput,
+    ir: Option<&IrPolicy>,
+) -> Result<(), ResponseError> {
+    let invalid = || ResponseError::new(FareErrorCode::PolicyInvalid, "invalid compiled IR");
+    let header: serde_json::Value;
+    let tzdb_version = if let Some(ir) = ir {
+        Some(ir.tzdb_version.as_str())
+    } else {
+        let body = policy
+            .compiled_ir
+            .strip_prefix(crate::m1::IR_PREFIX)
+            .ok_or_else(invalid)?;
+        header = serde_json::from_slice(body).map_err(|_| invalid())?;
+        if header["profile"] != "real-time-m1" {
+            return Err(ResponseError::new(
+                FareErrorCode::OutOfProfile,
+                "compiled IR profile is not real-time-m1",
+            ));
+        }
+        header["tzdb_version"].as_str()
+    };
+    if tzdb_version != Some(&policy.tzdb_version) {
         return Err(ResponseError::new(
             FareErrorCode::PolicyDigestMismatch,
             "compiled IR tzdb_version differs from policy input",
         ));
     }
-    Ok(ir)
+    Ok(())
 }
 
 fn valid_digest(value: &str) -> bool {
@@ -599,6 +628,32 @@ mod tests {
             error.code(),
             fare_solver_proto_smoke::v1::FareErrorCode::EventInvalid
         );
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_headers_keep_abi_error_categories() -> Result<(), Box<dyn Error>> {
+        use v1::FareErrorCode::{OutOfProfile, PolicyDigestMismatch, PolicyInvalid};
+        for (body, expected) in [
+            (json!([]), OutOfProfile),
+            (json!({"tzdb_version":"2026a"}), OutOfProfile),
+            (json!({"profile":"real-time-m1"}), PolicyDigestMismatch),
+            (
+                json!({"profile":"real-time-m1","tzdb_version":"2026a"}),
+                PolicyInvalid,
+            ),
+        ] {
+            let mut request = request()?;
+            let input = request.policy.as_mut().ok_or("missing policy")?;
+            input.compiled_ir = crate::m1::IR_PREFIX.to_vec();
+            serde_json::to_writer(&mut input.compiled_ir, &body)?;
+            input.compiled_ir_digest = crate::m1::digest_bytes(&input.compiled_ir);
+            let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
+            let Some(solve_response::Outcome::Error(error)) = response.outcome else {
+                return Err("accepted invalid header".into());
+            };
+            assert_eq!(error.code(), expected, "{body}");
+        }
         Ok(())
     }
 
