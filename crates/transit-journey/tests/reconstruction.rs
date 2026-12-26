@@ -120,75 +120,32 @@ fn hand_derived_golden_cases_match_exactly() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn property_legs_are_invariant_under_every_arrival_permutation() -> Result<(), Box<dyn Error>> {
+    use JourneyEventKind::{TapIn, TapOut, Validate};
+
     let priorities = EventPriorities::new(10, 20, 30);
     let rules = ReconstructionRules::new(ReconstructionMode::Mixed, 3_600, priorities)?;
     let evaluation_at = instant("2026-03-11T12:00:00Z")?;
-    let mut events = vec![
+    let ride = |id, kind, time, source, sequence, stop| {
         event(
-            "evt_a_in",
+            id,
             "acct_property",
-            JourneyEventKind::TapIn,
-            "2026-03-11T08:00:00Z",
-            "gate_a",
-            1,
-            "stop_a",
-        )?,
-        event(
-            "evt_a_out",
-            "acct_property",
-            JourneyEventKind::TapOut,
-            "2026-03-11T08:10:00Z",
-            "gate_a",
-            2,
-            "stop_b",
-        )?,
-        event(
-            "evt_bus",
-            "acct_property",
-            JourneyEventKind::Validate,
-            "2026-03-11T09:00:00Z",
-            "validator_b",
-            9,
-            "stop_c",
-        )?,
-        event(
-            "evt_c_in",
-            "acct_property",
-            JourneyEventKind::TapIn,
-            "2026-03-11T10:00:00Z",
-            "gate_c",
-            4,
-            "stop_d",
-        )?,
-        event(
-            "evt_c_out",
-            "acct_property",
-            JourneyEventKind::TapOut,
-            "2026-03-11T10:20:00Z",
-            "gate_c",
-            5,
-            "stop_e",
-        )?,
-        event(
-            "evt_tram",
-            "acct_property",
-            JourneyEventKind::Validate,
-            "2026-03-11T11:00:00Z",
-            "validator_d",
-            3,
-            "stop_f",
-        )?,
+            kind,
+            &format!("2026-03-11T{time}:00Z"),
+            source,
+            sequence,
+            stop,
+        )
+    };
+    let mut events = [
+        ride("evt_a_in", TapIn, "08:00", "gate_a", 1, "stop_a")?,
+        ride("evt_a_out", TapOut, "08:10", "gate_a", 2, "stop_b")?,
+        ride("evt_bus", Validate, "09:00", "validator_b", 9, "stop_c")?,
+        ride("evt_c_in", TapIn, "10:00", "gate_c", 4, "stop_d")?,
+        ride("evt_c_out", TapOut, "10:20", "gate_c", 5, "stop_e")?,
+        ride("evt_tram", Validate, "11:00", "validator_d", 3, "stop_f")?,
     ];
-    let expected = reconstruct_legs(&events, evaluation_at, rules)?;
-    let mut checked = 0_u16;
-    assert_every_permutation(
-        &mut events,
-        0,
-        evaluation_at,
-        rules,
-        &expected,
-        &mut checked,
-    )?;
+    let expected = Ok(reconstruct_legs(&events, evaluation_at, rules)?);
+    let checked = assert_every_permutation(&mut events, 0, evaluation_at, rules, &expected);
     assert_eq!(checked, 720);
     Ok(())
 }
@@ -196,165 +153,134 @@ fn property_legs_are_invariant_under_every_arrival_permutation() -> Result<(), B
 #[test]
 fn property_validation_failures_are_invariant_under_arrival_permutation(
 ) -> Result<(), Box<dyn Error>> {
-    let rules = ReconstructionRules::new(
-        ReconstructionMode::SingleTap,
-        3_600,
-        EventPriorities::new(10, 20, 30),
-    )?;
-    let evaluation_at = instant("2026-03-11T12:00:00Z")?;
-    assert_event_id_collision_permutations(evaluation_at, rules)?;
-    assert_source_collision_permutations(evaluation_at, rules)?;
-    assert_mixed_account_permutations(evaluation_at, rules)?;
-    assert_future_event_permutations(evaluation_at, rules)?;
-    Ok(())
-}
-
-fn assert_event_id_collision_permutations(
-    evaluation_at: Instant,
-    rules: ReconstructionRules,
-) -> Result<(), Box<dyn Error>> {
-    let mut events = vec![
-        event(
-            "evt_collision",
-            "acct_a",
+    let early = instant("2026-03-11T08:00:00Z")?;
+    let later = instant("2026-03-11T09:00:00Z")?;
+    let future = instant("2026-03-11T13:00:00Z")?;
+    let latest = instant("2026-03-11T14:00:00Z")?;
+    let validate = |id, account, at, source, sequence, stop| {
+        event_at(
+            id,
+            account,
             JourneyEventKind::Validate,
-            "2026-03-11T08:00:00Z",
-            "source_a",
-            1,
-            "stop_a",
-        )?,
-        event(
-            "evt_collision",
-            "acct_a",
-            JourneyEventKind::Validate,
-            "2026-03-11T08:00:00Z",
-            "source_a",
-            1,
-            "stop_b",
-        )?,
-    ];
-    assert_error_for_every_permutation(
-        &mut events,
-        0,
-        evaluation_at,
-        rules,
-        &ReconstructionError::EventIdCollision {
+            at,
+            source,
+            sequence,
+            stop,
+        )
+    };
+    assert_validation_error(
+        &mut [
+            validate("evt_collision", "acct_a", early, "source_a", 1, "stop_a")?,
+            validate("evt_collision", "acct_a", early, "source_a", 1, "stop_b")?,
+        ],
+        ReconstructionError::EventIdCollision {
             event_id: "evt_collision".to_owned(),
         },
-    );
-    Ok(())
-}
-
-fn assert_source_collision_permutations(
-    evaluation_at: Instant,
-    rules: ReconstructionRules,
-) -> Result<(), Box<dyn Error>> {
-    let mut events = vec![
-        event(
-            "evt_z",
-            "acct_a",
-            JourneyEventKind::Validate,
-            "2026-03-11T08:00:00Z",
-            "source_a",
-            2,
-            "stop_a",
-        )?,
-        event(
-            "evt_a",
-            "acct_a",
-            JourneyEventKind::Validate,
-            "2026-03-11T09:00:00Z",
-            "source_a",
-            2,
-            "stop_b",
-        )?,
-    ];
-    assert_error_for_every_permutation(
-        &mut events,
-        0,
-        evaluation_at,
-        rules,
-        &ReconstructionError::SourceSequenceCollision {
+    )?;
+    assert_validation_error(
+        &mut [
+            validate("evt_z", "acct_a", early, "source_a", 2, "stop_a")?,
+            validate("evt_a", "acct_a", later, "source_a", 2, "stop_b")?,
+        ],
+        ReconstructionError::SourceSequenceCollision {
             account_ref: "acct_a".to_owned(),
             source_id: "source_a".to_owned(),
             source_sequence: 2,
             first_event_id: "evt_a".to_owned(),
             second_event_id: "evt_z".to_owned(),
         },
-    );
-    Ok(())
-}
-
-fn assert_mixed_account_permutations(
-    evaluation_at: Instant,
-    rules: ReconstructionRules,
-) -> Result<(), Box<dyn Error>> {
-    let mut events = vec![
-        event(
-            "evt_z",
-            "acct_z",
-            JourneyEventKind::Validate,
-            "2026-03-11T08:00:00Z",
-            "source_z",
-            1,
-            "stop_a",
-        )?,
-        event(
-            "evt_a",
-            "acct_a",
-            JourneyEventKind::Validate,
-            "2026-03-11T09:00:00Z",
-            "source_a",
-            1,
-            "stop_b",
-        )?,
-    ];
-    assert_error_for_every_permutation(
-        &mut events,
-        0,
-        evaluation_at,
-        rules,
-        &ReconstructionError::MixedAccounts {
+    )?;
+    assert_validation_error(
+        &mut [
+            validate("evt_z", "acct_z", early, "source_z", 1, "stop_a")?,
+            validate("evt_a", "acct_a", later, "source_a", 1, "stop_b")?,
+        ],
+        ReconstructionError::MixedAccounts {
             first_account_ref: "acct_a".to_owned(),
             second_account_ref: "acct_z".to_owned(),
         },
-    );
+    )?;
+    assert_validation_error(
+        &mut [
+            validate("evt_z_future", "acct_a", future, "source_a", 1, "stop_a")?,
+            validate("evt_a_future", "acct_a", latest, "source_z", 1, "stop_b")?,
+        ],
+        ReconstructionError::EventAfterEvaluation {
+            event_id: "evt_a_future".to_owned(),
+        },
+    )?;
     Ok(())
 }
 
-fn assert_future_event_permutations(
-    evaluation_at: Instant,
-    rules: ReconstructionRules,
-) -> Result<(), Box<dyn Error>> {
-    let mut events = vec![
-        event(
-            "evt_z_future",
-            "acct_a",
+#[test]
+fn competing_errors_follow_event_then_source_then_account_order() -> Result<(), Box<dyn Error>> {
+    let future = instant("2026-03-11T13:00:00Z")?;
+    let same_instant = instant("2026-03-11T14:00:00+01:00")?;
+    let board = |id, account, source, at| {
+        event_at(
+            id,
+            account,
             JourneyEventKind::Validate,
-            "2026-03-11T13:00:00Z",
-            "source_z",
+            at,
+            source,
             1,
             "stop_a",
-        )?,
-        event(
-            "evt_a_future",
-            "acct_a",
-            JourneyEventKind::Validate,
-            "2026-03-11T14:00:00Z",
-            "source_a",
-            1,
-            "stop_b",
-        )?,
+        )
+    };
+    let mut events = vec![
+        board("evt_z", "acct_z", "source_a", future)?,
+        board("evt_a", "acct_a", "source_z", future)?,
+        board("evt_d", "acct_d", "source_a", future)?,
     ];
-    assert_error_for_every_permutation(
+    assert_validation_error(
         &mut events,
-        0,
-        evaluation_at,
-        rules,
-        &ReconstructionError::EventAfterEvaluation {
-            event_id: "evt_a_future".to_owned(),
+        ReconstructionError::MixedAccounts {
+            first_account_ref: "acct_a".to_owned(),
+            second_account_ref: "acct_d".to_owned(),
         },
-    );
+    )?;
+    events.extend([
+        board("evt_y", "acct_z", "source_a", future)?,
+        board("evt_c", "acct_a", "source_z", future)?,
+        board("evt_b", "acct_a", "source_z", future)?,
+    ]);
+    assert_validation_error(
+        &mut events,
+        ReconstructionError::SourceSequenceCollision {
+            account_ref: "acct_a".to_owned(),
+            source_id: "source_z".to_owned(),
+            source_sequence: 1,
+            first_event_id: "evt_a".to_owned(),
+            second_event_id: "evt_b".to_owned(),
+        },
+    )?;
+    // Equal instants with different source offsets are distinct immutable facts.
+    events.truncate(4);
+    events.extend([
+        board("evt_z", "acct_z", "source_a", same_instant)?,
+        board("evt_a", "acct_a", "source_z", same_instant)?,
+    ]);
+    assert_validation_error(
+        &mut events,
+        ReconstructionError::EventIdCollision {
+            event_id: "evt_a".to_owned(),
+        },
+    )?;
+    Ok(())
+}
+
+fn assert_validation_error(
+    events: &mut [JourneyEvent],
+    error: ReconstructionError,
+) -> Result<(), Box<dyn Error>> {
+    let rules = ReconstructionRules::new(
+        ReconstructionMode::SingleTap,
+        3_600,
+        EventPriorities::new(10, 20, 30),
+    )?;
+    let evaluation_at = instant("2026-03-11T12:00:00Z")?;
+    let checked = assert_every_permutation(events, 0, evaluation_at, rules, &Err(error));
+    assert_eq!(checked, (1..=events.len()).product::<usize>());
     Ok(())
 }
 
@@ -735,44 +661,20 @@ fn assert_every_permutation(
     start: usize,
     evaluation_at: Instant,
     rules: ReconstructionRules,
-    expected: &[Leg],
-    checked: &mut u16,
-) -> Result<(), ReconstructionError> {
+    expected: &Result<Vec<Leg>, ReconstructionError>,
+) -> usize {
     if start == events.len() {
-        let actual = reconstruct_legs(events, evaluation_at, rules)?;
-        assert_eq!(actual, expected);
-        *checked += 1;
-        return Ok(());
+        assert_eq!(&reconstruct_legs(events, evaluation_at, rules), expected);
+        return 1;
     }
 
+    let mut checked = 0;
     for swap_index in start..events.len() {
         events.swap(start, swap_index);
-        assert_every_permutation(events, start + 1, evaluation_at, rules, expected, checked)?;
+        checked += assert_every_permutation(events, start + 1, evaluation_at, rules, expected);
         events.swap(start, swap_index);
     }
-    Ok(())
-}
-
-fn assert_error_for_every_permutation(
-    events: &mut [JourneyEvent],
-    start: usize,
-    evaluation_at: Instant,
-    rules: ReconstructionRules,
-    expected: &ReconstructionError,
-) {
-    if start == events.len() {
-        assert_eq!(
-            reconstruct_legs(events, evaluation_at, rules),
-            Err(expected.clone())
-        );
-        return;
-    }
-
-    for swap_index in start..events.len() {
-        events.swap(start, swap_index);
-        assert_error_for_every_permutation(events, start + 1, evaluation_at, rules, expected);
-        events.swap(start, swap_index);
-    }
+    checked
 }
 
 fn event(

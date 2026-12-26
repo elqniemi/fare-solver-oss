@@ -6,8 +6,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
@@ -342,14 +340,15 @@ impl JourneyEvent {
         self.stop_ref.as_deref()
     }
 
-    fn content_eq(&self, other: &Self) -> bool {
-        self.event_id == other.event_id
-            && self.account_ref == other.account_ref
+    fn source_key(&self) -> (&str, &str, u64) {
+        (&self.account_ref, &self.source_id, self.source_sequence)
+    }
+
+    fn same_payload(&self, other: &Self) -> bool {
+        self.source_key() == other.source_key()
             && self.kind == other.kind
             && self.occurred_at == other.occurred_at
             && self.occurred_at.source_offset() == other.occurred_at.source_offset()
-            && self.source_id == other.source_id
-            && self.source_sequence == other.source_sequence
             && self.stop_ref == other.stop_ref
     }
 }
@@ -487,16 +486,16 @@ pub enum ReconstructionError {
         source_id: String,
         /// Colliding unsigned source-local sequence.
         source_sequence: u64,
-        /// Event accepted first in arrival order.
+        /// Lexicographically first event ID sharing this source sequence.
         first_event_id: String,
-        /// Later conflicting event.
+        /// Lexicographically second event ID sharing this source sequence.
         second_event_id: String,
     },
     /// Reconstruction input contains more than one fare account.
     MixedAccounts {
-        /// First account observed in arrival order.
+        /// Lexicographically first account.
         first_account_ref: String,
-        /// Conflicting later account.
+        /// Lexicographically second account.
         second_account_ref: String,
     },
     /// An event occurs after the explicit evaluation instant.
@@ -622,7 +621,15 @@ pub fn reconstruct_legs(
     rules: ReconstructionRules,
 ) -> Result<Vec<Leg>, ReconstructionError> {
     let mut events = validate_and_deduplicate(arrival_events, evaluation_at)?;
-    events.sort_by(|left, right| canonical_cmp(left, right, rules.priorities));
+    events.sort_unstable_by_key(|&event| {
+        (
+            event.occurred_at,
+            rules.priorities.for_kind(event.kind),
+            event.source_id(),
+            event.source_sequence,
+            event.event_id(),
+        )
+    });
 
     let mut legs = Vec::new();
     let mut open: Option<&JourneyEvent> = None;
@@ -713,92 +720,53 @@ fn validate_and_deduplicate(
     arrival_events: &[JourneyEvent],
     evaluation_at: Instant,
 ) -> Result<Vec<&JourneyEvent>, ReconstructionError> {
-    let mut event_id_groups: BTreeMap<&str, Vec<&JourneyEvent>> = BTreeMap::new();
-    for event in arrival_events {
-        event_id_groups
-            .entry(event.event_id.as_str())
-            .or_default()
-            .push(event);
-    }
-
-    let mut events = Vec::with_capacity(event_id_groups.len());
-    for (event_id, group) in event_id_groups {
-        let representative = group[0];
-        if !group.iter().all(|event| representative.content_eq(event)) {
+    // Reuse a single index for both validation orders and the final chronological replay.
+    let mut events: Vec<_> = arrival_events.iter().collect();
+    events.sort_unstable_by_key(|&event| event.event_id());
+    for pair in events.windows(2) {
+        let (first, second) = (pair[0], pair[1]);
+        if first.event_id == second.event_id && !first.same_payload(second) {
             return Err(ReconstructionError::EventIdCollision {
-                event_id: event_id.to_owned(),
+                event_id: first.event_id.clone(),
             });
         }
-        events.push(representative);
     }
+    events.dedup_by_key(|event| event.event_id());
 
-    let mut source_groups: BTreeMap<(&str, &str, u64), Vec<&str>> = BTreeMap::new();
-    for event in &events {
-        source_groups
-            .entry((
-                event.account_ref.as_str(),
-                event.source_id.as_str(),
-                event.source_sequence,
-            ))
-            .or_default()
-            .push(event.event_id.as_str());
-    }
-    for ((account_ref, source_id, source_sequence), event_ids) in source_groups {
-        if event_ids.len() > 1 {
+    // The source tuple picks the first collision, then event IDs pick the two facts to report.
+    events.sort_unstable_by_key(|&event| (event.source_key(), event.event_id()));
+    for pair in events.windows(2) {
+        let (first, second) = (pair[0], pair[1]);
+        if first.source_key() == second.source_key() {
             return Err(ReconstructionError::SourceSequenceCollision {
-                account_ref: account_ref.to_owned(),
-                source_id: source_id.to_owned(),
-                source_sequence,
-                first_event_id: event_ids[0].to_owned(),
-                second_event_id: event_ids[1].to_owned(),
+                account_ref: first.account_ref.clone(),
+                source_id: first.source_id.clone(),
+                source_sequence: first.source_sequence,
+                first_event_id: first.event_id.clone(),
+                second_event_id: second.event_id.clone(),
             });
         }
     }
 
-    let accounts = events
-        .iter()
-        .map(|event| event.account_ref.as_str())
-        .collect::<BTreeSet<_>>();
-    if let Some((first_account_ref, second_account_ref)) =
-        accounts.iter().zip(accounts.iter().skip(1)).next()
+    if let Some(pair) = events
+        .windows(2)
+        .find(|pair| pair[0].account_ref != pair[1].account_ref)
     {
         return Err(ReconstructionError::MixedAccounts {
-            first_account_ref: (*first_account_ref).to_owned(),
-            second_account_ref: (*second_account_ref).to_owned(),
+            first_account_ref: pair[0].account_ref.clone(),
+            second_account_ref: pair[1].account_ref.clone(),
         });
     }
-
     if let Some(event) = events
         .iter()
-        .find(|event| event.occurred_at > evaluation_at)
+        .filter(|event| event.occurred_at > evaluation_at)
+        .min_by_key(|event| event.event_id.as_str())
     {
         return Err(ReconstructionError::EventAfterEvaluation {
             event_id: event.event_id.clone(),
         });
     }
-
     Ok(events)
-}
-
-fn canonical_cmp(
-    left: &JourneyEvent,
-    right: &JourneyEvent,
-    priorities: EventPriorities,
-) -> Ordering {
-    (
-        left.occurred_at,
-        priorities.for_kind(left.kind),
-        left.source_id.as_str(),
-        left.source_sequence,
-        left.event_id.as_str(),
-    )
-        .cmp(&(
-            right.occurred_at,
-            priorities.for_kind(right.kind),
-            right.source_id.as_str(),
-            right.source_sequence,
-            right.event_id.as_str(),
-        ))
 }
 
 fn timeout_deadline(
