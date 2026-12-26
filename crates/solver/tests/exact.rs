@@ -177,6 +177,35 @@ fn fuel_exhaustion_discards_an_already_found_plan() {
 }
 
 #[test]
+fn all_pairs_of_five_obligation_subsets_match_direct_search() {
+    // Charging one unit per index ties exact covers, including noncontiguous ones.
+    let bundle = |id: &str, mask: usize| {
+        let covers: Vec<_> = (0..5).filter(|i| mask & (1 << i) != 0).collect();
+        let product = if mask % 2 == 0 { "A" } else { "Z" };
+        action(
+            id,
+            product,
+            as_u32(mask % 3),
+            "rule",
+            as_i64(covers.len()),
+            &covers,
+        )
+    };
+    for left in 1..32 {
+        for right in 1..32 {
+            let mut candidates = vec![bundle("z", left), bundle("a", right)];
+            candidates.extend((0..5).map(|i| action(&format!("s{i}"), "M", 1, "rule", 1, &[i])));
+            let input = request(5, candidates);
+            assert_eq!(
+                select_by_coverage(&input),
+                select(&input),
+                "{left}, {right}"
+            );
+        }
+    }
+}
+
+#[test]
 fn coverage_frontier_shares_prefixes_through_the_high_bit() {
     for n in [64, 128] {
         let windows = (0..n)
