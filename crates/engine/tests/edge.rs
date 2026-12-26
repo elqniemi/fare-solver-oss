@@ -167,6 +167,37 @@ fn boarding_requests_fail_closed() -> Result<()> {
 }
 
 #[test]
+fn raw_solves_require_the_same_fare_evidence_as_boarding_requests() -> Result<()> {
+    let (policy, request) = fixture(CAP)?;
+    let mut event = request["events"][0].clone();
+    let solve =
+        |event: &Value| policy.solve_values(std::slice::from_ref(event), "2026-06-11T00:00:00Z");
+    solve(&event)?;
+    for service in [
+        json!({"mode":"bus"}),
+        json!({"zone_refs":[]}),
+        json!({"zone_refs":["A", 4]}),
+        json!({"zone_refs":["A","A"]}),
+        json!({"zone_refs":["B","A"]}),
+    ] {
+        event["service"] = service;
+        assert_eq!(
+            solve(&event).err().ok_or("missing evidence")?.code(),
+            "EVENT_INVALID"
+        );
+    }
+    let (flat, mut request) = fixture("CF-P01/flat-single")?;
+    let event = &mut request["events"][0];
+    event["service"] = json!({"operator_ref":"test"});
+    let error = flat
+        .solve_values(std::slice::from_ref(event), "2026-03-10T12:00:00Z")
+        .err()
+        .ok_or("missing mode")?;
+    assert_eq!(error.code(), "EVENT_INVALID");
+    Ok(())
+}
+
+#[test]
 fn repeated_passes_progress_and_flat_debits_keep_causal_ids() -> Result<()> {
     for (case, daily, grants) in [
         ("CF-P01/flat-single", 300, 0),

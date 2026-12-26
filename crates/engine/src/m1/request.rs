@@ -30,74 +30,51 @@ fn unsupported(message: &str) -> EngineError {
 }
 
 // Resolve policy restrictions once, including for direct users who skip warmup.
-#[derive(Clone, Debug)]
-pub(super) struct Profile {
-    zones: bool,
-    modes: bool,
-}
-
-impl Profile {
-    fn new(policy: &IrPolicy) -> Result<Self, EngineError> {
-        EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
-        if policy.windows.len() > 1
-            || policy
-                .windows
-                .iter()
-                .any(|w| w.straddle_rule != "obligation_start" || w.grace_seconds != 0)
-        {
-            return Err(unsupported("expected at most one unextended service day"));
-        }
-        for window in &policy.windows {
-            super::service_calendar(policy, &window.id)?;
-        }
-        if policy.transfers.len() > 1 || policy.transfers.iter().any(|t| !t.unrestricted_free()) {
-            return Err(unsupported("expected one unrestricted free transfer rule"));
-        }
-        for product in &policy.products {
-            let supported = match (product.kind.as_str(), product.charging_basis.as_str()) {
-                ("single", "boarding") => product.validity_window_id.is_none(),
-                ("pass", "journey") => policy
-                    .windows
-                    .first()
-                    .is_some_and(|window| product.validity_window_id.as_ref() == Some(&window.id)),
-                _ => false,
-            };
-            if !supported || !product.eligibility.product_ids.is_empty() {
-                return Err(unsupported("unsupported boarding product"));
-            }
-        }
-        if !policy.caps.is_empty() {
-            capped::Offer::new(policy)?;
-        }
-        Ok(Self {
-            zones: policy.price_schedules.iter().any(|p| p.base.kind == "zone")
-                || policy
-                    .products
-                    .iter()
-                    .any(|p| !p.eligibility.zone_ids.is_empty()),
-            modes: policy
-                .products
-                .iter()
-                .any(|p| !p.eligibility.mode_ids.is_empty()),
-        })
+fn validate_profile(policy: &IrPolicy) -> Result<(), EngineError> {
+    EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
+    if policy.windows.len() > 1
+        || policy
+            .windows
+            .iter()
+            .any(|w| w.straddle_rule != "obligation_start" || w.grace_seconds != 0)
+    {
+        return Err(unsupported("expected at most one unextended service day"));
     }
+    for window in &policy.windows {
+        super::service_calendar(policy, &window.id)?;
+    }
+    if policy.transfers.len() > 1 || policy.transfers.iter().any(|t| !t.unrestricted_free()) {
+        return Err(unsupported("expected one unrestricted free transfer rule"));
+    }
+    for product in &policy.products {
+        let supported = match (product.kind.as_str(), product.charging_basis.as_str()) {
+            ("single", "boarding") => product.validity_window_id.is_none(),
+            ("pass", "journey") => policy
+                .windows
+                .first()
+                .is_some_and(|window| product.validity_window_id.as_ref() == Some(&window.id)),
+            _ => false,
+        };
+        if !supported || !product.eligibility.product_ids.is_empty() {
+            return Err(unsupported("unsupported boarding product"));
+        }
+    }
+    if !policy.caps.is_empty() {
+        capped::Offer::new(policy)?;
+    }
+    Ok(())
 }
 
 impl PreparedPolicy {
-    fn boarding_profile(&self) -> Result<&Profile, EngineError> {
-        self.boarding
-            .get_or_init(|| Profile::new(&self.policy))
-            .as_ref()
-            .map_err(Clone::clone)
-    }
-
     /// Initialize immutable edge resources before a worker reports readiness.
     ///
     /// # Errors
     ///
     /// Returns a typed failure if any rule, calendar or schema cannot serve boarding quotes.
     pub fn prepare_requests(&self) -> Result<(), EngineError> {
-        self.boarding_profile().map(|_| ())
+        self.boarding
+            .get_or_init(|| validate_profile(&self.policy))
+            .clone()
     }
 
     /// Validate and evaluate a complete stateless boarding request (see `spec/edge.md`).
@@ -136,7 +113,8 @@ impl PreparedPolicy {
         let events = request["events"]
             .as_array()
             .ok_or_else(|| invalid("expected events array"))?;
-        self.boarding_profile()?.validate_boardings(events)?;
+        self.prepare_requests()?;
+        validate_boardings(events)?;
         let evaluation = validate_time(at)?;
         let accepted = canonical_events(events.iter().map(Input::Json))?;
         if accepted
@@ -152,46 +130,21 @@ impl PreparedPolicy {
     }
 }
 
-impl Profile {
-    fn validate_boardings(&self, events: &[Value]) -> Result<(), EngineError> {
-        if !(1..=MAX_EVENTS).contains(&events.len()) {
-            return Err(EngineError::new(
-                "OUT_OF_PROFILE",
-                "expected 1 to 128 events",
-            ));
-        }
-        let schema = EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
-        for event in events {
-            if !schema.is_valid(event) {
-                return Err(invalid("invalid FareEvent"));
-            }
-            if event["event_type"] != "validate"
-                || event.get("quoted_price").is_some()
-                || event.get("rider_slot_refs").is_some()
-            {
-                return Err(EngineError::new(
-                    "OUT_OF_PROFILE",
-                    "expected an unquoted single-rider validation",
-                ));
-            }
-            let service = &event["service"];
-            if service.get("distance").is_some() || service.get("stop_sequence").is_some() {
-                return Err(unsupported("unsupported distance or stop observation"));
-            }
-            if (self.zones && !service["zone_refs"].is_array())
-                || (self.modes && !service["mode"].is_string())
-            {
-                return Err(invalid(
-                    "missing service attributes required by this policy",
-                ));
-            }
-            if service["zone_refs"].as_array().is_some_and(|ids| {
-                !ids.windows(2)
-                    .all(|pair| pair[0].as_str() < pair[1].as_str())
-            }) {
-                return Err(invalid("zone_refs must be sorted and unique"));
-            }
-        }
-        Ok(())
+fn validate_boardings(events: &[Value]) -> Result<(), EngineError> {
+    if !(1..=MAX_EVENTS).contains(&events.len()) {
+        return Err(EngineError::new(
+            "OUT_OF_PROFILE",
+            "expected 1 to 128 events",
+        ));
     }
+    let schema = EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
+    for event in events {
+        if !schema.is_valid(event) {
+            return Err(invalid("invalid FareEvent"));
+        }
+        if event["event_type"] != "validate" {
+            return Err(unsupported("expected a single-tap validation"));
+        }
+    }
+    Ok(())
 }

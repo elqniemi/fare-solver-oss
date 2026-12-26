@@ -84,6 +84,26 @@ fn instant(at: &str) -> Result<Instant, EngineError> {
     Instant::parse_rfc3339(at).map_err(|error| invalid(error.to_string()))
 }
 
+fn json_zones(value: Option<&Value>) -> Result<Vec<&str>, EngineError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let bad = || invalid("zone_refs must be a nonempty ordered set of identifiers");
+    let ids = value
+        .as_array()
+        .filter(|ids| !ids.is_empty())
+        .ok_or_else(bad)?;
+    let mut zones = Vec::with_capacity(ids.len());
+    for value in ids {
+        let id = value.as_str().filter(|s| !s.is_empty()).ok_or_else(bad)?;
+        if zones.last().is_some_and(|prev| *prev >= id) {
+            return Err(bad());
+        }
+        zones.push(id);
+    }
+    Ok(zones)
+}
+
 impl<'a> Input<'a> {
     fn parse(self, event_id: &'a str) -> Result<Event<'a>, EngineError> {
         let unsupported = || EngineError::new("OUT_OF_PROFILE", "expected a single-tap M1 event");
@@ -99,7 +119,14 @@ impl<'a> Input<'a> {
                 let source = value
                     .get("source")
                     .ok_or_else(|| invalid("event source is required"))?;
-                let service = |key: &str| value.get("service")?.get(key);
+                let service = &value["service"];
+                if value.get("quoted_price").is_some()
+                    || (kind != "imported_entitlement" && value.get("rider_slot_refs").is_some())
+                    || service.get("distance").is_some()
+                    || service.get("stop_sequence").is_some()
+                {
+                    return Err(unsupported());
+                }
                 Ok(Event {
                     input: self,
                     id: event_id,
@@ -116,14 +143,9 @@ impl<'a> Input<'a> {
                         .get("source_sequence")
                         .and_then(Value::as_u64)
                         .ok_or_else(|| invalid("source_sequence must be an integer"))?,
-                    zones: service("zone_refs")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .collect(),
-                    mode: service("mode").and_then(Value::as_str),
-                    route: service("route_ref").and_then(Value::as_str),
+                    zones: json_zones(service.get("zone_refs"))?,
+                    mode: service["mode"].as_str(),
+                    route: service["route_ref"].as_str(),
                 })
             }
             Self::Protobuf(event) => {
@@ -132,6 +154,13 @@ impl<'a> Input<'a> {
                     .as_ref()
                     .ok_or_else(|| invalid("event source is required"))?;
                 let service = event.service.as_ref();
+                if event.quoted_price.is_some()
+                    || (!event.rider_slot_refs.is_empty()
+                        && !matches!(event.detail, Some(Detail::ImportedEntitlement(_))))
+                    || service.is_some_and(|s| s.distance.is_some() || s.stop_sequence.is_some())
+                {
+                    return Err(unsupported());
+                }
                 Ok(Event {
                     input: self,
                     id: event_id,

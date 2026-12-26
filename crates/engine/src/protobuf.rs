@@ -261,11 +261,10 @@ fn validate_event(event: &FareEvent) -> Result<(), ResponseError> {
             "event source is required",
         ));
     }
-    if event
-        .service
-        .as_ref()
-        .is_some_and(|service| !service.zone_refs.windows(2).all(|pair| pair[0] < pair[1]))
-    {
+    if event.service.as_ref().is_some_and(|service| {
+        service.zone_refs.first().is_some_and(String::is_empty)
+            || !service.zone_refs.windows(2).all(|pair| pair[0] < pair[1])
+    }) {
         return Err(ResponseError::new(
             FareErrorCode::EventInvalid,
             "service zone_refs must be sorted and unique",

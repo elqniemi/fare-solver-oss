@@ -47,6 +47,12 @@ After deduplicating retries, each source sequence must identify a single
 event on the account. See [event identity](events.md#deduplication-and-quarantine)
 and [independent reversals](ledger.md).
 
+Every boarding must include the complete ordered, nonempty zone set when
+zone prices or zone eligibility apply, and a mode when mode eligibility
+applies. Missing data cannot establish coverage. M1 rejects quotes tied to
+external prices, rider slots on boardings, distance observations and stop
+counts because it cannot apply their pricing rules.
+
 The event-only J-01 operation accepts one distinct imported entitlement with a
 nonempty [half-open validity interval](events.md). Retries of the same event
 are idempotent. Multiple distinct imports or a mix of imports and other events

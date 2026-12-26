@@ -92,6 +92,11 @@ J-01 facts. Passing them to the M1 solver raises `EventError`. See the
 [supported operations](../spec/policy-ir.md#m1-semantic-profile) for reversals
 and imported entitlements.
 
+Provide all traversed zones in sorted order for zone-based policies and a
+mode for mode-restricted products. Missing or malformed fare inputs raise
+`EventError` on solve. Do not attach quoted prices, rider slots, distance
+observations or stop counts to a single-tap boarding.
+
 ### Stateless boarding quotes
 
 `fs.solve_request(policy: Policy, request: bytes) -> bytes` validates an

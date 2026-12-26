@@ -84,6 +84,10 @@ pub(super) struct IrPolicy {
     caps: Vec<Cap>,
     transfers: Vec<Transfer>,
     resource_certificate: ResourceCertificate,
+    #[serde(skip)]
+    requires_zones: bool,
+    #[serde(skip)]
+    requires_mode: bool,
 }
 
 fn currency_code<'de, D: serde::Deserializer<'de>>(source: D) -> Result<CurrencyCode, D::Error> {
@@ -261,7 +265,7 @@ struct ActivePeriod<'a> {
 #[derive(Clone, Debug)]
 pub struct PreparedPolicy {
     policy: IrPolicy,
-    boarding: OnceLock<Result<request::Profile, EngineError>>,
+    boarding: OnceLock<Result<(), EngineError>>,
     compiled_ir_digest: String,
 }
 
@@ -558,7 +562,10 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
             "unsupported compiled cap terms",
         ));
     }
+    policy.requires_zones = policy.resource_certificate.zone_price_entry_count() > 0;
     for product in &mut policy.products {
+        policy.requires_zones |= !product.eligibility.zone_ids.is_empty();
+        policy.requires_mode |= !product.eligibility.mode_ids.is_empty();
         product.schedule = policy
             .price_schedules
             .binary_search_by(|s| s.id.cmp(&product.price_schedule_id))
@@ -598,7 +605,17 @@ fn evaluate(
     let mut fare_events = Vec::with_capacity(accepted.len());
     for event in accepted {
         match event.kind {
-            Kind::Fare => fare_events.push(event),
+            Kind::Fare => {
+                if (policy.requires_zones && event.zones.is_empty())
+                    || (policy.requires_mode && event.mode.is_none_or(str::is_empty))
+                {
+                    return Err(EngineError::new(
+                        "EVENT_INVALID",
+                        "missing service attributes required by this policy",
+                    ));
+                }
+                fare_events.push(event);
+            }
             Kind::Imported => return imported_entitlement_decision(identity, accepted),
             Kind::Reversal(_) => {}
         }
