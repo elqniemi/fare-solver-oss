@@ -568,6 +568,7 @@ fn evaluate(
         accepted,
         &fare_events,
         selected.into_iter().map(|index| &request.candidates[index]),
+        transfers.on_purchase,
         identity,
     )
 }
@@ -728,12 +729,35 @@ fn price(
 }
 
 impl<'a> ActivePeriod<'a> {
-    fn accrue(&mut self, charged: i64, event: &'a Event<'a>) -> Result<(), EngineError> {
+    fn accrue(
+        &mut self,
+        charged: i64,
+        event: &'a Event<'a>,
+        policy: &IrPolicy,
+        suffix: &str,
+        effects: &mut Effects,
+    ) -> Result<(), EngineError> {
         self.accumulated = self
             .accumulated
             .checked_add(charged)
             .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "cap accumulator"))?;
         self.last_event = event;
+        if let Some(cap) = policy
+            .caps
+            .first()
+            .filter(|cap| self.accumulated == cap.threshold.value)
+        {
+            self.reached = true;
+            effects
+                .ledger
+                .push(self.entry(cap, suffix, effects.periods.len()));
+            effects.grant(
+                format!("entry_{suffix}_grant"),
+                "rule_daily_cap_grant",
+                event,
+                entitlement(policy, suffix, &cap.on_reach.product_id, event, self.date)?,
+            );
+        }
         Ok(())
     }
 
@@ -779,6 +803,7 @@ fn assemble_decision<'a>(
     accepted: &[Event<'_>],
     fare_events: &[&Event<'_>],
     selected: impl Iterator<Item = &'a CandidateAction>,
+    transfer: Option<&Transfer>,
     identity: Identity<'_>,
 ) -> Result<Outcome, EngineError> {
     let passes = policy.pass_ids();
@@ -790,6 +815,7 @@ fn assemble_decision<'a>(
     let mut effects = Effects::default();
     let mut plan: Vec<_> = (0..fare_events.len()).map(|_| None).collect();
     let mut debit_count = 0_usize;
+    let mut anchor: Option<usize> = None;
 
     for action in selected {
         let first = action.covers[0];
@@ -808,6 +834,14 @@ fn assemble_decision<'a>(
                 &action.rule_id,
             ));
         };
+        if let (Some(rule), Some(start)) = (transfer, anchor) {
+            if first - start <= rule.maximum_transfers as usize
+                && rule.contains(fare_events[start], event)?
+            {
+                step(first, format!("reuse:{}", transfer_action_name(policy)));
+                continue;
+            }
+        }
         // Selected actions are in chronological order. Finish progress before
         // emitting the next day's first debit, retaining only the active period.
         if let Some(previous) = active.take_if(|previous| previous.date != date) {
@@ -835,6 +869,7 @@ fn assemble_decision<'a>(
             }
         }
 
+        anchor = Some(first);
         debit_count += 1;
         let is_pass = passes.contains(&action.product_id);
         record_purchase(
@@ -855,21 +890,7 @@ fn assemble_decision<'a>(
             );
         }
         if let Some(state) = active.as_mut().filter(|_| accrues) {
-            state.accrue(charged, event)?;
-            if let Some(cap) = cap {
-                if !state.reached && state.accumulated == cap.threshold.value {
-                    state.reached = true;
-                    effects
-                        .ledger
-                        .push(state.entry(cap, &suffix, effects.periods.len()));
-                    effects.grant(
-                        format!("entry_{suffix}_grant"),
-                        "rule_daily_cap_grant",
-                        event,
-                        entitlement(policy, &suffix, &cap.on_reach.product_id, event, date)?,
-                    );
-                }
-            }
+            state.accrue(charged, event, policy, &suffix, &mut effects)?;
         }
     }
 

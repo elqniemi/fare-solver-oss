@@ -197,6 +197,7 @@ fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
             json!(true),
         ),
         ("/windows/0/grace_seconds", json!(180)),
+        ("/products/0/eligibility/zone_ids", json!(["A", "B", "C"])),
         (
             "/caps/0/eligibility/accrual_scope",
             json!({"mode_ids":["tram"]}),
@@ -230,5 +231,20 @@ fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
             "{pointer}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_purchased_single_can_cross_the_service_day_boundary() -> Result<()> {
+    let (policy, mut request, _) = fixture("CF-SYS-HSL/ab-transfer")?;
+    request["events"][0]["occurred_at"] = json!("2026-06-10T04:00:00+03:00");
+    request["events"][1]["occurred_at"] = json!("2026-06-10T04:45:00+03:00");
+    let bytes = policy.solve_request(&serde_json::to_vec(&request)?)?;
+    let decision: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(
+        decision["settlement_instruction"]["amount"]["minor_units"],
+        320
+    );
+    assert_eq!(decision["plan"][1]["action"], "reuse:HSL_TRANSFER");
     Ok(())
 }

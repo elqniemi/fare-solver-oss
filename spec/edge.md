@@ -52,3 +52,9 @@ A capped policy uses one paid single and one day pass. Accrual, benefit and pass
 eligibility must include the paid single's scope.
 An uncovered journey is a rejected boarding request. When the exact search budget
 is exhausted, no price is issued.
+
+When a paid single triggers a grant, the single retains its own transfer window.
+Using an existing day grant does not purchase a single and cannot start or renew a
+transfer window. The grant expires at the exclusive service-day boundary. A genuine
+paid transfer can remain valid past that boundary. In this profile each purchasable
+pass and each capped single with transfers must have one price over its eligible zones.

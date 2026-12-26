@@ -38,6 +38,36 @@ pub(super) struct Profile {
     modes: bool,
 }
 
+// A purchase priced once for the entire period must not hide a cheaper
+// zone choice. Broader rows cannot set the price of an eligible subset.
+fn one_price(policy: &IrPolicy, product: &super::Product) -> bool {
+    let Some(schedule) = policy
+        .price_schedules
+        .iter()
+        .find(|p| p.id == product.price_schedule_id)
+    else {
+        return false;
+    };
+    if schedule.base.kind == "flat" {
+        return true;
+    }
+    let allowed = &product.eligibility.zone_ids;
+    let rows = &schedule.base.zone_prices;
+    let Some(full) = rows
+        .iter()
+        .filter(|row| allowed.iter().all(|id| row.zone_ids.contains(id)))
+        .min_by_key(|row| row.zone_ids.len())
+    else {
+        return false;
+    };
+    rows.iter().all(|row| {
+        row.price.amount_minor == full.price.amount_minor
+            || (!allowed.is_empty()
+                && (row.zone_ids.len() > full.zone_ids.len()
+                    || row.zone_ids.iter().all(|id| !allowed.contains(id))))
+    })
+}
+
 impl Profile {
     fn new(policy: &IrPolicy) -> Result<Self, EngineError> {
         EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
@@ -95,6 +125,7 @@ impl Profile {
                 || single.kind != "single"
                 || grant.kind != "pass"
                 || grant.validity_window_id.as_ref() != Some(&cap.window_id)
+                || (!policy.transfers.is_empty() && !one_price(policy, single))
                 || !covers(&cap.eligibility.accrual_scope)
                 || !covers(&cap.eligibility.benefit_scope)
                 || !covers(&grant.eligibility)
@@ -103,6 +134,12 @@ impl Profile {
                     "expected a single spend cap with full day coverage",
                 ));
             }
+        } else if policy
+            .products
+            .iter()
+            .any(|product| product.kind == "pass" && !one_price(policy, product))
+        {
+            return Err(unsupported("expected a fixed price per purchasable pass"));
         }
         Ok(Self {
             zones: policy.price_schedules.iter().any(|p| p.base.kind == "zone")

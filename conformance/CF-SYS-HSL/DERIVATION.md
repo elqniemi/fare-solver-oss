@@ -70,16 +70,18 @@ Taxonomy: C-05, J-03, P-02, W-01. Canonical event order is the order in `events.
 
 C-05, J-03, P-02 and W-01 use the same policy and frozen IR as `adversarial-cap-grant`.
 
-1. The repeated event 1 counts once. Ordering by occurrence restores 1–3 on June 10 and
-   4–6 on June 11, regardless of which device reconnected first.
-2. On each date, 08:00, 10:00 and 12:00 are separated by 120 minutes, beyond the
+1. The repeated event 1 counts once. Ordering by occurrence restores 1–3 on June 10,
+   the overnight boarding at 04:00 on June 11, then events 4–6 on June 11.
+2. On the first day, 08:00, 10:00 and 12:00 are separated by 120 minutes, beyond the
    90-minute transfer window. The AB row costs 320. The remaining cap after two singles
    is 800 − 320 − 320 = 160. Clip only the third debit each day.
 3. At noon each cap reaches 800 and grants DAY_COVERAGE until the next Helsinki 04:30.
-   The first grant expires before event 4. The second cap, grant and entitlement carry
-   ordinal 2 and cite event 6.
+   At 04:00 the grant covers the ride without buying a single. No 90-minute window
+   opens, so at 04:45 the passenger needs a new AB_SINGLE. The following boardings at
+   10:00 and 12:00 are far enough apart for two more purchases. The second cap, grant
+   and entitlement carry ordinal 2 and cite event 6.
 4. The two independent service-day totals are 800 and 800. The provisional settlement
-   is 1600 EUR minor units over six accepted facts and ten ledger entries.
+   is 1600 EUR minor units over seven accepted facts and ten ledger entries.
 
 ## `overlapping-zone-transfers`
 
