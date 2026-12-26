@@ -40,3 +40,14 @@ Under the same J-03 policy as `free-transfer-within-window`, the interval from
 validation precedes the exclusive expiry by 800 milliseconds. The first SINGLE covers
 both rides, so the sole debit and settlement are 300 EUR minor units. No cap applies.
 Ignoring fractions on both timestamps would incorrectly charge a second 300.
+
+## `earliest-renewal`
+
+J-03 uses the same SINGLE as `free-transfer-within-window`. The 06:00 and
+08:00 validations are two hours apart, beyond the 90-minute window. At
+least two tickets are necessary. Buying at 06:00 and 07:00 covers all three
+rides for 300 + 300 = 600 EUR minor units, as does buying at 06:00 and
+08:00. Both plans tie on total, charge count, priorities, product IDs and
+rule IDs. The 07:00 purchase has the earlier action ID. The 08:00 boarding
+reuses that ticket. The two debits therefore belong to the first two
+validations. There are no grants or cap periods.

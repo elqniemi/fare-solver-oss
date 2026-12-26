@@ -93,6 +93,24 @@ impl<'a> Transfers<'a> {
         let Some(rule) = self.rule else {
             return eligible.iter().try_for_each(|&i| add(vec![i]));
         };
+        // Uniform tickets form consecutive groups. The longest suffix gives
+        // the earliest possible last renewal, recursively (spec/policy-ir.md).
+        if !self.overlap && !rule.route_change_required {
+            let mut end = eligible.len();
+            while end > 0 {
+                let mut start = end - 1;
+                let last = events[eligible[start]];
+                while start > 0
+                    && end - start <= rule.maximum_transfers as usize
+                    && rule.contains(events[eligible[start - 1]], last)?
+                {
+                    start -= 1;
+                }
+                add(eligible[start..end].to_vec())?;
+                end = start;
+            }
+            return Ok(());
+        }
         let mut windows = BTreeSet::new();
         let mut emit = |indices: &[usize]| {
             let mut rest = indices;

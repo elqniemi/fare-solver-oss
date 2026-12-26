@@ -81,6 +81,16 @@ at the transfer limit or the exclusive time boundary. A shorter equal-price pref
 cannot improve coverage. Different products, lower zone rows and later starts can
 improve the full-history optimum. Passes still cover their own service days.
 
+For a single uniform ticket with an unrestricted free transfer, take the
+longest eligible suffix ending at the last boarding, then repeat on the
+remaining prefix. Time and count limits both permit every shorter suffix.
+No ticket covering the last boarding can start earlier. Removing this suffix
+therefore leaves the smallest possible prefix for the other purchases. By
+induction this minimizes ticket count and gives the earliest start sequence
+among tied plans. The same ticket ID, rule and priority occur at every start,
+so the earlier action IDs break the tie. See
+[`earliest-renewal`](../conformance/CF-J03/DERIVATION.md#earliest-renewal).
+
 The FSIR product bound counts products per boarding. When expanding transfer states
 into kernel candidates, a boarding can belong to at most `maximum_transfers + 1`
 windows per product and applicable zone row. A covering start must be among that many

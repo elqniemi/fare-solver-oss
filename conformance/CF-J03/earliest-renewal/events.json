@@ -1,0 +1,23 @@
+[
+  {
+    "schema_version": "1", "event_id": "evt_renew_1", "account_ref": "acct_test_renew",
+    "event_type": "validate", "occurred_at": "2026-03-10T06:00:00Z",
+    "source": {"source_id": "validator-test", "source_sequence": 1},
+    "event_data": {"kind": "validate", "validator_ref": "validator-test"},
+    "service": {"operator_ref": "operator-test", "mode": "bus", "route_ref": "route-1"}
+  },
+  {
+    "schema_version": "1", "event_id": "evt_renew_2", "account_ref": "acct_test_renew",
+    "event_type": "validate", "occurred_at": "2026-03-10T07:00:00Z",
+    "source": {"source_id": "validator-test", "source_sequence": 2},
+    "event_data": {"kind": "validate", "validator_ref": "validator-test"},
+    "service": {"operator_ref": "operator-test", "mode": "bus", "route_ref": "route-2"}
+  },
+  {
+    "schema_version": "1", "event_id": "evt_renew_3", "account_ref": "acct_test_renew",
+    "event_type": "validate", "occurred_at": "2026-03-10T08:00:00Z",
+    "source": {"source_id": "validator-test", "source_sequence": 3},
+    "event_data": {"kind": "validate", "validator_ref": "validator-test"},
+    "service": {"operator_ref": "operator-test", "mode": "bus", "route_ref": "route-3"}
+  }
+]
