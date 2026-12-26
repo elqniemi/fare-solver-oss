@@ -231,11 +231,21 @@ pub fn solve(request: &SolveRequest) -> Result<SolveResult, SolveError> {
 ///
 /// Reports the same failures as [`solve`], including committed ledger-prefix conflicts.
 pub fn select(request: &SolveRequest) -> Result<Vec<usize>, SolveError> {
+    select_with_fuel(request).map(|(indices, _)| indices)
+}
+
+/// Return the same canonical indices as [`select`] and the number of search nodes consumed.
+/// This lets callers budget independent problems without projecting a ledger.
+///
+/// # Errors
+///
+/// Reports the same failures as [`select`].
+pub fn select_with_fuel(request: &SolveRequest) -> Result<(Vec<usize>, u64), SolveError> {
     let plan = search(request)?;
     if !request.committed_ledger_prefix.is_empty() {
         project_ledger(request, &plan.indices)?;
     }
-    Ok(plan.indices)
+    Ok((plan.indices, plan.fuel_consumed))
 }
 
 struct Plan {

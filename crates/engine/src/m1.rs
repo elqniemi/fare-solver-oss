@@ -1,3 +1,4 @@
+mod components;
 #[cfg(feature = "compiler")]
 mod request;
 
@@ -554,8 +555,12 @@ fn evaluate(
         committed_ledger_prefix: Vec::new(),
         fuel: 1_000_000,
     };
-    let mut selected = solver::select(&request)
-        .map_err(|error| EngineError::new(error.code(), error.to_string()))?;
+    let mut selected = if policy.caps.is_empty() {
+        components::select(&request)
+    } else {
+        solver::select(&request)
+    }
+    .map_err(|error| EngineError::new(error.code(), error.to_string()))?;
     // The solver returns canonical ID order. Keep it as the tie-break for coincident actions.
     selected.sort_by_key(|&index| request.candidates[index].covers[0]);
     assemble_decision(
