@@ -50,6 +50,20 @@ class TransitTests(unittest.TestCase):
             self.assertEqual([r["mode"] for r in rows], ["bus", "metro"])
             self.assertEqual([r["occurred_at"] for r in rows],
                              ["2026-06-10T05:00:00Z", "2026-06-10T06:00:00Z"])
+            self.assertEqual([r["alighted_at"] for r in rows],
+                             ["2026-06-10T05:45:00Z", "2026-06-10T06:25:00Z"])
+
+    def test_coverage_distinguishes_two_visits_to_the_same_stop(self) -> None:
+        # A loop can reach the same destination again after crossing another zone.
+        self.net["legs"][3]["arrival_s"] -= 300
+        self.legs[2]["end"]["scheduledTime"] = "2026-06-10T09:20:00+03:00"
+        for provider, data in zip(PROVIDERS, (self.http, self.digi)):
+            coverage = example(f"coverage-{provider}")
+            with self.assertRaisesRegex(ValueError, "boarding 2 field alighted_at"):
+                quote_events(provider, data, coverage)
+            del coverage["legs"][1]["alighted_at"]
+            with self.assertRaisesRegex(ValueError, "alighted_at"):
+                quote_events(provider, data, coverage)
 
     def test_netweevil_rejects_missing_or_mismatched_feed(self) -> None:
         with self.assertRaisesRegex(ValueError, "feed_id"):
@@ -120,11 +134,13 @@ class TransitTests(unittest.TestCase):
             leg["arrival_s"] += 86400
         first = boardings("netweevil", self.http)[0]
         self.assertEqual(first["occurred_at"], "2026-06-11T05:00:00Z")
+        self.assertEqual(first["alighted_at"], "2026-06-11T05:45:00Z")
         del self.legs[1:]
         self.legs[0]["start"]["scheduledTime"] = "2026-10-25T03:50:00+03:00"
         self.legs[0]["end"]["scheduledTime"] = "2026-10-25T03:05:00+02:00"
         first = boardings("digitransit", self.digi)[0]
         self.assertEqual(first["occurred_at"], "2026-10-25T00:50:00Z")
+        self.assertEqual(first["alighted_at"], "2026-10-25T01:05:00Z")
 
     def test_digitransit_whole_seconds_survive_iso_serialization(self) -> None:
         coverage = example("coverage-digitransit")

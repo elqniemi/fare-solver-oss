@@ -53,9 +53,15 @@ for your own quote.
    coverage or policy changes. Use [FareEvent identifiers](../../spec/fare-event.schema.json)
    that fit the 128-character limit including prefixes. Keep personal and payment data out.
 4. Pass `--coverage coverage.json` with the original planner response. Each row must match
-   the boarding’s feed, route, trip, stops, mapped mode and UTC departure exactly. Duplicate
-   JSON keys in either input, missing or mismatched coverage, unsupported legs and invalid
-   timestamps fail with a diagnostic on stderr and no events on stdout.
+   the feed, route, trip, stops, mapped mode and both UTC times exactly. The scheduled
+   departure (`occurred_at`) identifies the boarding. The arrival (`alighted_at`) distinguishes
+   visits to the same destination on a loop. Only the departure becomes a fare event.
+   Duplicate JSON keys, mismatched coverage, unsupported legs and invalid timestamps fail
+   with a diagnostic on stderr and no events on stdout.
+
+For coverage files missing `alighted_at`, rerun `--boardings` on the saved response and
+confirm the complete zone list for each segment before quoting. Always use coverage for
+the exact schedule revision. A feed can reuse both identifiers and times after a reroute.
 
 The event source is `quote:<provider>:<quote_id>:<itinerary>`. Each event ID appends
 `:<source_sequence>`, starting at 1. Route and stop IDs are prefixed with `route:` and
@@ -110,8 +116,8 @@ json.dump({"feed_id": sys.argv[1], "request": json.load(sys.stdin)}, sys.stdout)
 Index 0 selects the primary [route result][net-result]. Index 1 selects the first
 [alternative][net-alt], and so on. Only `leg_type: transit` creates an event. Each
 [leg][net-legs] supplies its own route ID. The top-level `route_id` identifies the
-request. The UTC instant is [`time_context.time_origin_unix_s + departure_s`][net-time]
-even for offsets beyond 24 hours.
+request. Add [`departure_s` and `arrival_s` to `time_context.time_origin_unix_s`][net-time]
+to obtain the UTC instants, even for offsets beyond 24 hours.
 
 ### HSL Digitransit / OpenTripPlanner 2
 

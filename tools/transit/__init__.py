@@ -65,7 +65,7 @@ def _scheduled(leg: dict[str, Any], key: str) -> datetime:
 
 def _legs(
     itinerary: object, origin: int | None = None
-) -> Iterator[tuple[dict[str, Any], datetime]]:
+) -> Iterator[tuple[dict[str, Any], datetime, datetime]]:
     previous = None
     for leg in _field(itinerary, "legs", list):
         if origin is None:
@@ -75,13 +75,19 @@ def _legs(
         if end < start or (previous is not None and start < previous):
             raise ValueError("itinerary legs overlap or run backwards")
         previous = end
-        yield leg, start
+        yield leg, start, end
 
 
-def _boarding(start: datetime, mode: str | None, ids: dict[str, str]) -> dict[str, str]:
+def _utc(instant: datetime) -> str:
+    return instant.isoformat().replace("+00:00", "Z")
+
+
+def _boarding(
+    start: datetime, end: datetime, mode: str | None, ids: dict[str, str]
+) -> dict[str, str]:
     if mode is None:
         raise ValueError("unsupported transit mode")
-    return {**ids, "mode": mode, "occurred_at": start.isoformat().replace("+00:00", "Z")}
+    return {**ids, "mode": mode, "occurred_at": _utc(start), "alighted_at": _utc(end)}
 
 
 def _netweevil(
@@ -114,7 +120,7 @@ def _netweevil(
             raise ValueError("unexpected NetWeevil alternative_index")
 
     rides = []
-    for leg, start in _legs(result, origin):
+    for leg, start, end in _legs(result, origin):
         kind = _field(leg, "leg_type", str)
         if kind in ("access", "transfer", "egress", "indoor"):
             if leg.get("street_mode", "walk") != "walk" or leg.get("mode") is not None:
@@ -124,7 +130,7 @@ def _netweevil(
             raise ValueError("expected a scheduled single-feed transit leg")
         ids = {key: _field(leg, key, str) for key in _IDS}
         ids["feed_id"] = feed_id
-        rides.append(_boarding(start, _MODES.get(_field(leg, "mode", str)), ids))
+        rides.append(_boarding(start, end, _MODES.get(_field(leg, "mode", str)), ids))
     if _field(result, "summary.boarding_count", int) != len(rides):
         raise ValueError("NetWeevil boarding_count does not match the transit legs")
     return rides
@@ -140,7 +146,7 @@ def _digitransit(response: dict[str, Any], index: int) -> list[dict[str, str]]:
     if index >= len(edges):
         raise ValueError("Digitransit itinerary out of range")
     rides = []
-    for leg, start in _legs(_field(edges[index], "node", dict)):
+    for leg, start, end in _legs(_field(edges[index], "node", dict)):
         mode = _field(leg, "mode", str)
         if not _field(leg, "transitLeg", bool):
             if mode != "WALK":
@@ -156,7 +162,7 @@ def _digitransit(response: dict[str, Any], index: int) -> list[dict[str, str]]:
             "from_id": _field(leg, "from.stop.gtfsId", str),
             "to_id": _field(leg, "to.stop.gtfsId", str),
         }
-        rides.append(_boarding(start, _DIGITRANSIT_MODES.get(mode), ids))
+        rides.append(_boarding(start, end, _DIGITRANSIT_MODES.get(mode), ids))
     return rides
 
 
@@ -202,8 +208,11 @@ def quote_events(
     source = f"quote:{provider}:{quote}:{itinerary}"
     events = []
     for seq, (ride, row) in enumerate(zip(rides, rows), 1):
-        if not isinstance(row, dict) or any(row.get(k) != v for k, v in ride.items()):
-            raise ValueError(f"coverage does not match boarding {seq}")
+        if not isinstance(row, dict):
+            raise ValueError(f"coverage row {seq} must be an object")
+        for key, value in ride.items():
+            if row.get(key) != value:
+                raise ValueError(f"coverage does not match boarding {seq} field {key}")
         zones = [_identifier(z, "zone") for z in _field(row, "zone_refs", list)]
         if not zones or len(set(zones)) != len(zones):
             raise ValueError(f"boarding {seq} requires nonempty, unique zone_refs")
