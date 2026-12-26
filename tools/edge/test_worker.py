@@ -188,6 +188,20 @@ class WorkerTests(unittest.TestCase):
         with patch.object(sys, "argv", command), redirect_stdout(StringIO()):
             return client.main()
 
+    def test_replica_deadline_limits_the_complete_response(self) -> None:
+        # A partial response can outlive a per-read timeout. Leave the peer
+        # open so only the exchange deadline can interrupt the client.
+        for prefix in [b"HTTP/1.1 200", b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na"]:
+            local, peer = socket.socketpair()
+            with local, peer, closing(HTTPConnection("127.0.0.1")) as connection:
+                local.settimeout(3)
+                connection.sock = local
+                peer.sendall(prefix)
+                with patch.object(client, "_ATTEMPT_SECONDS", 0.05):
+                    with self.assertRaisesRegex(TimeoutError, "deadline"):
+                        client._attempt(connection, self.request)
+                self.assertEqual(local.gettimeout(), 3)
+
     def test_cli_retention(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -227,7 +241,7 @@ class WorkerTests(unittest.TestCase):
             with (
                 self.replica(root, self.package) as active,
                 self.replica(root, bundle.sign(other.read_text(encoding="utf-8"), self.key)) as wrong,
-                patch.object(client, "post", wraps=client.post) as post,
+                patch.object(client, "_attempt", wraps=client._attempt) as post,
             ):
                 with self.assertRaisesRegex(OSError, "409"):
                     self.run_client(root, "replay", "--port", str(wrong))

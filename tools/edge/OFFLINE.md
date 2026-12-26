@@ -35,8 +35,9 @@ for investigation and back off between retries. A crash or expired lease can cau
 delivery. The endpoint must support idempotent retries. A superseded worker raises `LeaseLost`
 on attempted acknowledgement. Reconciliation never settles a fare.
 
-The CLI can use a second local gateway as a backup. A connection failure, socket
-timeout or HTTP 409, 502, 503 or 504 permits one attempt with the same bytes on
+The CLI allows five seconds for each complete exchange with a local gateway,
+including the headers and body. A connection failure, timeout or HTTP 409,
+502, 503 or 504 permits one attempt with the same bytes on
 the other port. A successful backup becomes the first choice for the rest of that
 run. Without a backup the first failure stops replay. A rejected input, malformed
 reply or decision mismatch stops replay even with a backup. Only a complete,
