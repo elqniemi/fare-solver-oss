@@ -220,6 +220,7 @@ struct CapEligibility {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Transfer {
+    #[allow(dead_code)]
     id: String,
     duration_seconds: u64,
     #[allow(dead_code)]
@@ -254,26 +255,9 @@ struct FareEvent {
     event_id: String,
     occurred_at: String,
     instant: Instant,
-    zones: BTreeSet<String>,
+    zones: Vec<String>,
     mode: Option<String>,
     route: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum ActionKind {
-    Single,
-    Transfer(String),
-    Pass,
-}
-
-#[derive(Clone, Debug)]
-struct ActionMeta {
-    action_id: String,
-    product_id: String,
-    rule_id: String,
-    cost_minor: i64,
-    covers: Vec<usize>,
-    kind: ActionKind,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -596,9 +580,9 @@ fn evaluate(
     let fare_events = fare_events(accepted)?;
     let currency = CurrencyCode::new(policy.currency.clone())
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
-    let actions = build_actions(policy, &fare_events)?;
+    let candidates = build_actions(policy, &fare_events, &currency)?;
     let request = solver::SolveRequest {
-        currency: currency.clone(),
+        currency,
         obligations: fare_events
             .iter()
             .enumerate()
@@ -606,21 +590,7 @@ fn evaluate(
                 id: obligation_id(policy, index),
             })
             .collect(),
-        candidates: actions
-            .iter()
-            .map(|action| CandidateAction {
-                action_id: action.action_id.clone(),
-                product_id: action.product_id.clone(),
-                product_priority: policy
-                    .products
-                    .iter()
-                    .find(|product| product.id == action.product_id)
-                    .map_or(0, |product| product.priority),
-                rule_id: action.rule_id.clone(),
-                cost: Money::new(action.cost_minor, currency.clone()),
-                covers: action.covers.clone(),
-            })
-            .collect(),
+        candidates,
         certificate: solver::ResourceCertificate {
             max_candidates_per_obligation: usize::try_from(
                 policy.resource_certificate.max_candidates_per_obligation,
@@ -630,24 +600,15 @@ fn evaluate(
         committed_ledger_prefix: Vec::new(),
         fuel: 1_000_000,
     };
-    let solved = solver::solve(&request)
+    let mut selected = solver::select(&request)
         .map_err(|error| EngineError::new(error.code(), error.to_string()))?;
-    let selected = solved
-        .selected_action_ids
-        .iter()
-        .map(|id| {
-            actions
-                .iter()
-                .find(|action| &action.action_id == id)
-                .cloned()
-                .ok_or_else(|| EngineError::new("INTERNAL", "selected action metadata is missing"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    // The solver returns canonical ID order. Keep it as the tie-break for coincident actions.
+    selected.sort_by_key(|&index| request.candidates[index].covers[0]);
     assemble_decision(
         policy,
         accepted,
         &fare_events,
-        selected,
+        selected.into_iter().map(|index| &request.candidates[index]),
         authored_policy_digest,
         compiled_ir_digest,
     )
@@ -675,7 +636,7 @@ fn fare_events(accepted: &[AcceptedEvent]) -> Result<Vec<FareEvent>, EngineError
             let zones = service
                 .and_then(|value| value.get("zone_refs"))
                 .and_then(Value::as_array)
-                .map_or_else(BTreeSet::new, |values| {
+                .map_or_else(Vec::new, |values| {
                     values
                         .iter()
                         .filter_map(Value::as_str)
@@ -701,25 +662,62 @@ fn fare_events(accepted: &[AcceptedEvent]) -> Result<Vec<FareEvent>, EngineError
         .collect()
 }
 
-fn build_actions(policy: &IrPolicy, events: &[FareEvent]) -> Result<Vec<ActionMeta>, EngineError> {
-    let granted_products = policy
+fn build_actions(
+    policy: &IrPolicy,
+    events: &[FareEvent],
+    currency: &CurrencyCode,
+) -> Result<Vec<CandidateAction>, EngineError> {
+    let granted: BTreeSet<_> = policy
         .caps
         .iter()
-        .map(|cap| cap.on_reach.product_id.as_str())
-        .collect::<BTreeSet<_>>();
+        .map(|cap| &cap.on_reach.product_id)
+        .collect();
     let mut actions = Vec::new();
     for product in &policy.products {
-        if granted_products.contains(product.id.as_str()) {
+        if granted.contains(&product.id) {
             continue;
         }
+        let eligible = events
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| matches_event(&product.eligibility, event))
+            .map(|(index, _)| index);
+        let schedule = policy
+            .price_schedules
+            .iter()
+            .find(|schedule| schedule.id == product.price_schedule_id);
+        let mut add = |covers: Vec<usize>| {
+            let cost = price(policy, schedule, events, &covers)?;
+            actions.push(CandidateAction {
+                action_id: format!("action:{}:{:08}", product.id, covers[0]),
+                product_id: product.id.clone(),
+                product_priority: product.priority,
+                rule_id: rule_id(policy, &product.id),
+                cost: Money::new(cost, currency.clone()),
+                covers,
+            });
+            Ok(())
+        };
         match product.kind.as_str() {
-            "single" => build_single_actions(policy, product, events, &mut actions)?,
-            "pass" => build_pass_actions(policy, product, events, &mut actions)?,
+            "single" => build_single_actions(policy, events, &eligible.collect::<Vec<_>>(), add)?,
+            "pass" => {
+                let window_id = product.validity_window_id.as_deref().ok_or_else(|| {
+                    EngineError::new("POLICY_INVALID", "pass has no validity window")
+                })?;
+                let mut groups = BTreeMap::<LocalDate, Vec<usize>>::new();
+                for index in eligible {
+                    let date = service_date(policy, window_id, events[index].instant)?;
+                    groups.entry(date).or_default().push(index);
+                }
+                for covers in groups.into_values() {
+                    add(covers)?;
+                }
+            }
             _ => {
                 return Err(EngineError::new(
                     "OUT_OF_PROFILE",
                     format!("product kind {} is unsupported", product.kind),
-                ));
+                ))
             }
         }
     }
@@ -728,16 +726,10 @@ fn build_actions(policy: &IrPolicy, events: &[FareEvent]) -> Result<Vec<ActionMe
 
 fn build_single_actions(
     policy: &IrPolicy,
-    product: &Product,
     events: &[FareEvent],
-    actions: &mut Vec<ActionMeta>,
+    eligible: &[usize],
+    mut add: impl FnMut(Vec<usize>) -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
-    let eligible = events
-        .iter()
-        .enumerate()
-        .filter(|(_, event)| matches_event(&product.eligibility, event))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
     let transfer = policy
         .transfers
         .first()
@@ -760,79 +752,24 @@ fn build_single_actions(
                 {
                     break;
                 }
-                if rule.route_change_required
-                    && events[*index].value_route() == events[start].value_route()
-                {
+                if rule.route_change_required && events[*index].route == events[start].route {
                     continue;
                 }
                 covers.push(*index);
             }
         }
-        let zones = union_zones(events, &covers);
-        let cost = price(policy, product, &zones)?;
-        let kind = transfer.map_or(ActionKind::Single, |rule| {
-            if covers.len() > 1 {
-                ActionKind::Transfer(rule.id.clone())
-            } else {
-                ActionKind::Single
-            }
-        });
-        actions.push(ActionMeta {
-            action_id: format!("action:{}:{start:08}", product.id),
-            product_id: product.id.clone(),
-            rule_id: rule_id(policy, &product.id),
-            cost_minor: cost,
-            covers: covers.clone(),
-            kind,
-        });
         cursor += covers.len();
-    }
-    Ok(())
-}
-
-impl FareEvent {
-    fn value_route(&self) -> Option<&str> {
-        self.route.as_deref()
-    }
-}
-
-fn build_pass_actions(
-    policy: &IrPolicy,
-    product: &Product,
-    events: &[FareEvent],
-    actions: &mut Vec<ActionMeta>,
-) -> Result<(), EngineError> {
-    let window_id = product
-        .validity_window_id
-        .as_deref()
-        .ok_or_else(|| EngineError::new("POLICY_INVALID", "pass has no validity window"))?;
-    let mut groups = BTreeMap::<LocalDate, Vec<usize>>::new();
-    for (index, event) in events.iter().enumerate() {
-        if matches_event(&product.eligibility, event) {
-            groups
-                .entry(service_date(policy, window_id, event.instant)?)
-                .or_default()
-                .push(index);
-        }
-    }
-    for covers in groups.into_values() {
-        let start = covers[0];
-        let zones = union_zones(events, &covers);
-        actions.push(ActionMeta {
-            action_id: format!("action:{}:{start:08}", product.id),
-            product_id: product.id.clone(),
-            rule_id: rule_id(policy, &product.id),
-            cost_minor: price(policy, product, &zones)?,
-            covers,
-            kind: ActionKind::Pass,
-        });
+        add(covers)?;
     }
     Ok(())
 }
 
 fn matches_event(matcher: &Matcher, event: &FareEvent) -> bool {
-    let zones = matcher.zone_ids.iter().collect::<BTreeSet<_>>();
-    let zones_match = zones.is_empty() || event.zones.iter().all(|zone| zones.contains(zone));
+    let zones_match = matcher.zone_ids.is_empty()
+        || event
+            .zones
+            .iter()
+            .all(|zone| matcher.zone_ids.contains(zone));
     let mode_match = matcher.mode_ids.is_empty()
         || event
             .mode
@@ -841,23 +778,14 @@ fn matches_event(matcher: &Matcher, event: &FareEvent) -> bool {
     zones_match && mode_match
 }
 
-fn union_zones(events: &[FareEvent], covers: &[usize]) -> BTreeSet<String> {
-    covers
-        .iter()
-        .flat_map(|index| events[*index].zones.iter().cloned())
-        .collect()
-}
-
 fn price(
     policy: &IrPolicy,
-    product: &Product,
-    zones: &BTreeSet<String>,
+    schedule: Option<&PriceSchedule>,
+    events: &[FareEvent],
+    covers: &[usize],
 ) -> Result<i64, EngineError> {
-    let schedule = policy
-        .price_schedules
-        .iter()
-        .find(|schedule| schedule.id == product.price_schedule_id)
-        .ok_or_else(|| EngineError::new("POLICY_INVALID", "unknown price schedule"))?;
+    let schedule =
+        schedule.ok_or_else(|| EngineError::new("POLICY_INVALID", "unknown price schedule"))?;
     match schedule.base.kind.as_str() {
         "flat" => {
             let money = schedule
@@ -880,27 +808,25 @@ fn price(
                     "zone selection is unsupported",
                 ));
             }
-            schedule
+            let entry = schedule
                 .base
                 .zone_prices
                 .iter()
                 .filter(|entry| {
-                    let entry_zones = entry.zone_ids.iter().collect::<BTreeSet<_>>();
-                    zones.iter().all(|zone| entry_zones.contains(zone))
+                    covers
+                        .iter()
+                        .flat_map(|&i| &events[i].zones)
+                        .all(|zone| entry.zone_ids.contains(zone))
                 })
                 .min_by_key(|entry| entry.zone_ids.len())
-                .map(|entry| {
-                    if entry.price.currency == policy.currency {
-                        Ok(entry.price.amount_minor)
-                    } else {
-                        Err(EngineError::new(
-                            "POLICY_INVALID",
-                            "zone price currency differs",
-                        ))
-                    }
-                })
-                .transpose()?
-                .ok_or_else(|| EngineError::new("INFEASIBLE", "no zone price covers event"))
+                .ok_or_else(|| EngineError::new("INFEASIBLE", "no zone price covers event"))?;
+            if entry.price.currency != policy.currency {
+                return Err(EngineError::new(
+                    "POLICY_INVALID",
+                    "zone price currency differs",
+                ));
+            }
+            Ok(entry.price.amount_minor)
         }
         _ => Err(EngineError::new(
             "OUT_OF_PROFILE",
@@ -910,15 +836,20 @@ fn price(
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn assemble_decision(
+fn assemble_decision<'a>(
     policy: &IrPolicy,
     accepted: &[AcceptedEvent],
     fare_events: &[FareEvent],
-    mut selected: Vec<ActionMeta>,
+    selected: impl Iterator<Item = &'a CandidateAction>,
     authored_policy_digest: &str,
     compiled_ir_digest: &str,
 ) -> Result<Value, EngineError> {
-    selected.sort_by_key(|action| action.covers[0]);
+    let passes: BTreeSet<_> = policy
+        .products
+        .iter()
+        .filter(|p| p.kind == "pass")
+        .map(|p| &p.id)
+        .collect();
     let suffix = id_suffix(&policy.policy_id);
     let cap = policy.caps.first();
     let mut cap_states = BTreeMap::<LocalDate, CapState>::new();
@@ -948,7 +879,7 @@ fn assemble_decision(
         let state = cap_applies.then(|| cap_states.entry(service_date).or_default());
         if let (Some(cap), Some(state)) = (cap, state.as_ref()) {
             if state.reached {
-                for index in action.covers {
+                for &index in &action.covers {
                     let action_name = format!("use:{}", cap.on_reach.product_id);
                     plan[index] = plan_step(
                         policy,
@@ -962,7 +893,8 @@ fn assemble_decision(
             }
         }
 
-        let mut charged = action.cost_minor;
+        let is_pass = passes.contains(&action.product_id);
+        let mut charged = action.cost.amount_minor();
         let mut clipped = false;
         if let (Some(cap), Some(state)) = (cap, state.as_ref()) {
             let remaining = cap.threshold.value.saturating_sub(state.accumulated);
@@ -1001,12 +933,10 @@ fn assemble_decision(
             let verb = if position == 0 {
                 let suffix = if clipped { ":clipped" } else { "" };
                 format!("purchase:{}{suffix}", action.product_id)
+            } else if is_pass {
+                format!("use:{}", action.product_id)
             } else {
-                match &action.kind {
-                    ActionKind::Pass => format!("use:{}", action.product_id),
-                    ActionKind::Transfer(_) => format!("reuse:{}", transfer_action_name(policy)),
-                    ActionKind::Single => format!("purchase:{}", action.product_id),
-                }
+                format!("reuse:{}", transfer_action_name(policy))
             };
             plan[index] = plan_step(
                 policy,
@@ -1017,7 +947,7 @@ fn assemble_decision(
             );
         }
 
-        if action.kind == ActionKind::Pass {
+        if is_pass {
             let entitlement =
                 entitlement(policy, &suffix, &action.product_id, event, service_date)?;
             ledger.push(entitlement_ledger_entry(
