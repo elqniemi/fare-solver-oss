@@ -25,7 +25,7 @@ class QueueFull(RuntimeError):
 
 
 class QueueCorrupt(RuntimeError):
-    """The supplied key could not authenticate stored data."""
+    """The queue failed a storage or authentication check."""
 
 
 class DecisionMismatch(RuntimeError):
@@ -71,11 +71,18 @@ def _enable_wal(db: sqlite3.Connection) -> None:
             sleep(0.01)
 
 
+def _pristine(db: sqlite3.Connection) -> bool:
+    return db.execute("PRAGMA schema_version").fetchone()[0] == 0 and not db.execute(
+        "SELECT 1 FROM sqlite_master LIMIT 1"
+    ).fetchone()
+
+
 class OfflineQueue:
     """Share one local SQLite file and a dedicated 32-byte key across workers."""
 
     def __init__(
-        self, path: str | Path, key: bytes, *, capacity: int = 1000, lease_seconds: int = 30
+        self, path: str | Path, key: bytes, *, capacity: int = 1000, lease_seconds: int = 30,
+        create: bool = True,
     ) -> None:
         if not isinstance(key, bytes) or len(key) != 32:
             raise ValueError("expected a 32-byte key")
@@ -83,45 +90,72 @@ class OfflineQueue:
             raise ValueError("capacity and lease_seconds must be positive integers")
         if str(path) in ("", ":memory:"):
             raise ValueError("a durable database path is required")
-        self._path = Path(path).absolute()
+        self._uri = Path(path).absolute().as_uri()
         self._cipher = AESGCM(key)
         self._capacity = capacity
         self._lease_ns = lease_seconds * 1_000_000_000
-        with self._db(write=True, setup=True) as db:
-            # An authenticated empty record prevents mixing keys after a restart.
-            db.execute("CREATE TABLE IF NOT EXISTS queue_key (proof BLOB NOT NULL)")
-            proof = db.execute("SELECT proof FROM queue_key").fetchone()
-            if proof is None:
-                db.execute("INSERT INTO queue_key VALUES (?)", (self._seal("", b"", b""),))
-            else:
-                self._open("", proof[0])
-            # Claims and retries must never rewrite large encrypted decisions.
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS requests (
-                    request_id TEXT PRIMARY KEY NOT NULL,
-                    sealed BLOB NOT NULL
-                )
-            """)
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS deliveries (
-                    turn INTEGER PRIMARY KEY,
-                    request_id TEXT UNIQUE NOT NULL REFERENCES requests ON DELETE CASCADE,
-                    reconciled INTEGER NOT NULL DEFAULT 0,
-                    lease_until INTEGER NOT NULL DEFAULT 0,
-                    claim BLOB
-                )
-            """)
-            db.execute("CREATE INDEX IF NOT EXISTS delivery_order ON deliveries(reconciled, turn)")
+        self._proof: bytes | None = None
+        with self._db(write=True, create=create) as db:
+            # Recheck under the write lock in case another opener initialized first.
+            if create and _pristine(db):
+                self._initialize(db)
+            for table, columns in (
+                ("queue_key", ("proof",)),
+                ("requests", ("request_id", "sealed")),
+                ("deliveries", ("turn", "request_id", "reconciled", "lease_until", "claim")),
+            ):
+                if tuple(r[1] for r in db.execute(f"PRAGMA table_info({table})")) != columns:
+                    raise QueueCorrupt("incomplete queue schema")
+            proofs = db.execute("SELECT proof FROM queue_key LIMIT 2").fetchall()
+            if len(proofs) != 1 or self._open("", proofs[0][0]) != (b"", b""):
+                raise QueueCorrupt("invalid queue key proof")
+            self._proof = proofs[0][0]
+            requests, deliveries, valid_pairs = db.execute("""
+                SELECT (SELECT count(*) FROM requests), (SELECT count(*) FROM deliveries),
+                       (SELECT count(*) FROM requests JOIN deliveries USING(request_id)
+                        WHERE reconciled IN (0, 1))
+            """).fetchone()
+            if not requests == deliveries == valid_pairs:
+                raise QueueCorrupt("inconsistent delivery records")
+
+    def _initialize(self, db: sqlite3.Connection) -> None:
+        db.execute("CREATE TABLE queue_key (proof BLOB NOT NULL)")
+        db.execute("INSERT INTO queue_key VALUES (?)", (self._seal("", b"", b""),))
+        # Claims and retries must never rewrite large encrypted decisions.
+        db.execute("""
+            CREATE TABLE requests (
+                request_id TEXT PRIMARY KEY NOT NULL,
+                sealed BLOB NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE TABLE deliveries (
+                turn INTEGER PRIMARY KEY,
+                request_id TEXT UNIQUE NOT NULL REFERENCES requests ON DELETE CASCADE,
+                reconciled INTEGER NOT NULL DEFAULT 0,
+                lease_until INTEGER NOT NULL DEFAULT 0,
+                claim BLOB
+            )
+        """)
+        db.execute("CREATE INDEX delivery_order ON deliveries(reconciled, turn)")
 
     @contextmanager
-    def _db(self, *, write: bool = False, setup: bool = False) -> Iterator[sqlite3.Connection]:
-        with closing(sqlite3.connect(self._path, isolation_level=None)) as db:
-            if setup:
+    def _db(self, *, write: bool = False, create: bool = False) -> Iterator[sqlite3.Connection]:
+        uri = self._uri + ("?mode=rwc" if create else "?mode=rw")
+        with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
+            if create and _pristine(db):
                 _enable_wal(db)
+            elif db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                raise QueueCorrupt("expected a WAL queue")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             with db:
+                # Do not write to a different queue restored at the same path.
+                if self._proof is not None and db.execute(
+                    "SELECT proof FROM queue_key LIMIT 2"
+                ).fetchall() != [(self._proof,)]:
+                    raise QueueCorrupt("queue replaced while open")
                 yield db
 
     def _seal(self, request_id: str, request: bytes, decision: bytes) -> bytes:
@@ -136,7 +170,7 @@ class OfflineQueue:
             request, decision = data.split(b"\0", 1)
             return request, decision
         except (InvalidTag, TypeError, ValueError) as error:
-            raise QueueCorrupt(request_id) from error
+            raise QueueCorrupt(request_id or "invalid queue key proof") from error
 
     def _existing(self, db: sqlite3.Connection, request_id: str, data: bytes) -> bytes | None:
         row = db.execute("SELECT sealed FROM requests WHERE request_id=?", (request_id,)).fetchone()

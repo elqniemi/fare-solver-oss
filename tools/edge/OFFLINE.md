@@ -13,7 +13,8 @@ queue = OfflineQueue("spool.db", device_key, capacity=1000, lease_seconds=30)
 decision = queue.submit(request, lambda data: fs.solve_request(policy, data))
 
 # Run independently when connectivity returns.
-request_id = queue.replay_one(send)
+existing = OfflineQueue("spool.db", device_key, create=False)
+request_id = existing.replay_one(send)
 ```
 
 `request` is the exact [UTF-8 JSON body](../../spec/edge.md) for `POST /v1/solve`,
@@ -54,6 +55,12 @@ python -m tools.edge.client --database spool.db --key device.key prune --keep 10
 
 AES-256-GCM encrypts the request and decision together under a fresh random nonce and
 authenticates the ID. Keep travel details out of IDs and logs. IDs, sizes, order and dispatch
-state remain visible. `QueueCorrupt` indicates a failed authentication check. Preserve the
-database, WAL and key for recovery. Restrict access to all three. Local storage must guard
-against deletion or rollback and the device clock must support lease expiry.
+state remain visible. Restrict access to the database, WAL and key. Local storage must
+guard against deletion or rollback and the device clock must support lease expiry.
+
+Use `create=False` for replay, pruning and any device that expects an existing queue.
+The CLI uses it for replay and pruning. With the default `create=True`, submission can
+initialize a new queue. Opening a queue checks the schema, key proof and pairing of
+requests with deliveries. On `QueueCorrupt` or a SQLite error, stop admission and
+preserve the database, WAL and key for recovery. Stop workers before restoring a
+consistent backup and reopen the queue before resuming.

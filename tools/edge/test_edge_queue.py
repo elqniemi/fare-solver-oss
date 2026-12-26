@@ -74,6 +74,67 @@ class OfflineTests(unittest.TestCase):
                 _enable_wal(second)
             self.assertEqual(second.execute("PRAGMA journal_mode").fetchone()[0], "wal")
 
+    def test_simultaneous_first_opens_share_one_queue(self) -> None:
+        path = self.path.with_name("new ?#1.db")
+        start = Barrier(4, timeout=10)
+
+        def first_open(i: int) -> bytes:
+            start.wait()
+            return OfflineQueue(path, self.key).submit(request(str(i)), solve)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            self.assertEqual(list(pool.map(first_open, range(4))), [DECISION] * 4)
+        self.assertEqual(OfflineQueue(path, self.key, create=False).pending_count(), 4)
+
+    def test_recovery_never_creates_a_missing_or_empty_queue(self) -> None:
+        self.path.rename(self.path.with_suffix(".backup"))
+        with self.assertRaises(sqlite3.OperationalError):
+            OfflineQueue(self.path, self.key, create=False)
+        with self.assertRaises(sqlite3.OperationalError):
+            self.queue.submit(request(), unexpected)
+        self.assertFalse(self.path.exists())
+        self.path.touch()
+        with self.assertRaises(QueueCorrupt):
+            OfflineQueue(self.path, self.key, create=False)
+        self.assertEqual(self.path.read_bytes(), b"")
+
+    def test_open_never_repairs_or_rekeys_a_damaged_or_unrelated_database(self) -> None:
+        self.queue.submit(request(), solve)
+        original = self.path.read_bytes()
+        for i, sql in enumerate((
+            "CREATE TABLE unrelated (id INTEGER PRIMARY KEY)",
+            "DROP TABLE requests",
+            "DROP TABLE deliveries",
+            "DROP TABLE queue_key",
+            "DELETE FROM queue_key",
+            "INSERT INTO queue_key SELECT proof FROM queue_key",
+            "UPDATE queue_key SET proof=X'00'",
+            "DELETE FROM deliveries",
+            "DELETE FROM requests",
+            "UPDATE deliveries SET request_id='other'",
+            "UPDATE deliveries SET reconciled=2",
+        )):
+            path = self.path.with_name(f"restore-{i}.db")
+            if i:
+                path.write_bytes(original)
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute(sql)
+            before = path.read_bytes()
+            for create in (False, True):
+                with self.subTest(sql=sql, create=create):
+                    with self.assertRaises(QueueCorrupt):
+                        OfflineQueue(path, self.key, create=create)
+                    self.assertEqual(path.read_bytes(), before)
+
+    def test_replaced_database_requires_a_new_queue_handle(self) -> None:
+        replacement = self.path.with_name("other.db")
+        other_key = os.urandom(32)
+        OfflineQueue(replacement, other_key)
+        replacement.replace(self.path)
+        with self.assertRaises(QueueCorrupt):
+            self.queue.submit(request(), unexpected)
+        self.assertEqual(OfflineQueue(self.path, other_key, create=False).pending_count(), 0)
+
     def test_submit_and_reopen_without_network(self) -> None:
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
