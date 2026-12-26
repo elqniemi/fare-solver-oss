@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 use serde_json::Value;
 
 use super::{
-    canonical_events, capped, evaluate, validate_time, EngineError, Input, IrPolicy, PreparedPolicy,
+    canonical_events, capped, evaluate, unsupported, validate_time, EngineError, Input,
+    PreparedPolicy,
 };
 
 const MAX_REQUEST: usize = 128 * 1024;
@@ -25,46 +26,6 @@ static EVENT_SCHEMA: LazyLock<Result<jsonschema::Validator, EngineError>> = Lazy
         .map_err(|_| EngineError::new("INTERNAL", "cannot compile embedded event schema"))
 });
 
-fn unsupported(message: &str) -> EngineError {
-    EngineError::new("OUT_OF_PROFILE", message)
-}
-
-// Resolve policy restrictions once, including for direct users who skip warmup.
-fn validate_profile(policy: &IrPolicy) -> Result<(), EngineError> {
-    EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
-    if policy.windows.len() > 1
-        || policy
-            .windows
-            .iter()
-            .any(|w| w.straddle_rule != "obligation_start" || w.grace_seconds != 0)
-    {
-        return Err(unsupported("expected at most one unextended service day"));
-    }
-    for window in &policy.windows {
-        super::service_calendar(policy, &window.id)?;
-    }
-    if policy.transfers.len() > 1 || policy.transfers.iter().any(|t| !t.unrestricted_free()) {
-        return Err(unsupported("expected one unrestricted free transfer rule"));
-    }
-    for product in &policy.products {
-        let supported = match (product.kind.as_str(), product.charging_basis.as_str()) {
-            ("single", "boarding") => product.validity_window_id.is_none(),
-            ("pass", "journey") => policy
-                .windows
-                .first()
-                .is_some_and(|window| product.validity_window_id.as_ref() == Some(&window.id)),
-            _ => false,
-        };
-        if !supported || !product.eligibility.product_ids.is_empty() {
-            return Err(unsupported("unsupported boarding product"));
-        }
-    }
-    if !policy.caps.is_empty() {
-        capped::Offer::new(policy)?;
-    }
-    Ok(())
-}
-
 impl PreparedPolicy {
     /// Initialize immutable edge resources before a worker reports readiness.
     ///
@@ -72,9 +33,12 @@ impl PreparedPolicy {
     ///
     /// Returns a typed failure if any rule, calendar or schema cannot serve boarding quotes.
     pub fn prepare_requests(&self) -> Result<(), EngineError> {
-        self.boarding
-            .get_or_init(|| validate_profile(&self.policy))
-            .clone()
+        EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
+        self.policy.check_execution()?;
+        if !self.policy.caps.is_empty() {
+            capped::Offer::new(&self.policy)?;
+        }
+        Ok(())
     }
 
     /// Validate and evaluate a complete stateless boarding request (see `spec/edge.md`).
@@ -113,7 +77,6 @@ impl PreparedPolicy {
         let events = request["events"]
             .as_array()
             .ok_or_else(|| invalid("expected events array"))?;
-        self.prepare_requests()?;
         validate_boardings(events)?;
         let evaluation = validate_time(at)?;
         let accepted = canonical_events(events.iter().map(Input::Json))?;

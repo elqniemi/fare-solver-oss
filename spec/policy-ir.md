@@ -22,6 +22,15 @@ pointer, and the relevant taxonomy ID. The compiler never drops or approximates 
 Malformed values and semantic reference failures use stable issue codes and JSON pointers. All
 issues are returned in pointer/code order.
 
+The M1 solver checks executable terms before pricing any boarding, including
+for direct JSON, protobuf and Python calls. A compiled policy can describe
+more than the solver can execute. A boarding policy can have at most one
+unextended service day and one unrestricted free transfer rule. Paid transfers,
+return-trip restrictions and route-change requirements return `OUT_OF_PROFILE`.
+For example, charging a second 300-unit single when a transfer costs 100
+would overstate the two-ride total by 200. No decision is issued in that case.
+See the [boarding profile](edge.md#applicable-times-and-policy-support).
+
 Candidate product priority is compared as an ascending integer: a lower value wins. Equal priority
 continues to the canonical-ID component of the solver objective.
 

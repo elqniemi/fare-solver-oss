@@ -88,6 +88,8 @@ pub(super) struct IrPolicy {
     requires_zones: bool,
     #[serde(skip)]
     requires_mode: bool,
+    #[serde(skip)]
+    execution: OnceLock<Result<(), EngineError>>,
 }
 
 fn currency_code<'de, D: serde::Deserializer<'de>>(source: D) -> Result<CurrencyCode, D::Error> {
@@ -164,7 +166,6 @@ struct Product {
     price_schedule_id: String,
     #[serde(skip)]
     schedule: usize,
-    #[allow(dead_code)]
     charging_basis: String,
     priority: u32,
     eligibility: Matcher,
@@ -181,11 +182,9 @@ struct Window {
     start_local_time: String,
     #[serde(skip)]
     calendar: OnceLock<Result<ServiceDayCalendar, EngineError>>,
-    #[allow(dead_code)]
     straddle_rule: String,
     #[allow(dead_code)]
     finalization_lateness_seconds: u64,
-    #[allow(dead_code)]
     grace_seconds: u64,
 }
 
@@ -265,7 +264,6 @@ struct ActivePeriod<'a> {
 #[derive(Clone, Debug)]
 pub struct PreparedPolicy {
     policy: IrPolicy,
-    boarding: OnceLock<Result<(), EngineError>>,
     compiled_ir_digest: String,
 }
 
@@ -279,7 +277,6 @@ impl PreparedPolicy {
     pub fn new(compiled: &CompiledPolicy) -> Result<Self, EngineError> {
         Ok(Self {
             policy: decode_ir(compiled.ir())?,
-            boarding: OnceLock::new(),
             compiled_ir_digest: compiled.compiled_ir_digest().to_owned(),
         })
     }
@@ -333,6 +330,12 @@ fn serialization_error(error: &serde_json::Error) -> EngineError {
 }
 
 impl IrPolicy {
+    fn check_execution(&self) -> Result<(), EngineError> {
+        self.execution
+            .get_or_init(|| validate_profile(self))
+            .clone()
+    }
+
     fn solve_events(
         &self,
         events_json: &[u8],
@@ -591,6 +594,42 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
     Ok(policy)
 }
 
+fn unsupported(message: &str) -> EngineError {
+    EngineError::new("OUT_OF_PROFILE", message)
+}
+
+// Resolve policy restrictions once, including for direct users who skip warmup.
+fn validate_profile(policy: &IrPolicy) -> Result<(), EngineError> {
+    if policy.windows.len() > 1
+        || policy
+            .windows
+            .iter()
+            .any(|w| w.straddle_rule != "obligation_start" || w.grace_seconds != 0)
+    {
+        return Err(unsupported("expected at most one unextended service day"));
+    }
+    for window in &policy.windows {
+        service_calendar(policy, &window.id)?;
+    }
+    if policy.transfers.len() > 1 || policy.transfers.iter().any(|t| !t.unrestricted_free()) {
+        return Err(unsupported("expected one unrestricted free transfer rule"));
+    }
+    for product in &policy.products {
+        let supported = match (product.kind.as_str(), product.charging_basis.as_str()) {
+            ("single", "boarding") => product.validity_window_id.is_none(),
+            ("pass", "journey") => policy
+                .windows
+                .first()
+                .is_some_and(|window| product.validity_window_id.as_ref() == Some(&window.id)),
+            _ => false,
+        };
+        if !supported || !product.eligibility.product_ids.is_empty() {
+            return Err(unsupported("unsupported boarding product"));
+        }
+    }
+    Ok(())
+}
+
 fn evaluate(
     policy: &IrPolicy,
     accepted: &[Event<'_>],
@@ -602,6 +641,7 @@ fn evaluate(
         authored: &policy.authored_policy_digest,
         compiled: compiled_ir_digest,
     };
+    policy.check_execution()?;
     let mut fare_events = Vec::with_capacity(accepted.len());
     for event in accepted {
         match event.kind {

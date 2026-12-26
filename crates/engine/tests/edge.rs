@@ -245,6 +245,20 @@ fn repeated_passes_progress_and_flat_debits_keep_causal_ids() -> Result<()> {
 }
 
 #[test]
+fn direct_solves_never_replace_a_paid_transfer_with_a_second_full_fare() -> Result<()> {
+    let (mut source, request) = inputs("CF-J03/free-transfer-within-window")?;
+    source["journey_rules"]["transfers"][0]["discount"]["price"]["amount_minor"] = json!(100);
+    let policy = policy_core::compile_json(&serde_json::to_vec(&source)?)?;
+    let events = serde_json::to_vec(&request["events"])?;
+    let at = request["evaluation_time"].as_str().ok_or("time")?;
+    let error = fare_solver_engine::solve_json(&policy, &events, at)
+        .err()
+        .ok_or("charged two full fares")?;
+    assert_eq!(error.code(), "OUT_OF_PROFILE");
+    Ok(())
+}
+
+#[test]
 fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
     let (source, mut request) = inputs(CAP)?;
     for (pointer, value) in [
@@ -273,6 +287,18 @@ fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
         let (parent, name) = pointer.rsplit_once('/').ok_or("missing pointer")?;
         policy.pointer_mut(parent).ok_or("missing policy field")?[name] = value;
         let prepared = prepare(&policy, &mut request)?;
+        assert_eq!(
+            prepared
+                .solve_values(
+                    request["events"].as_array().ok_or("events")?,
+                    request["evaluation_time"].as_str().ok_or("time")?,
+                )
+                .err()
+                .ok_or("unsupported direct quote")?
+                .code(),
+            "OUT_OF_PROFILE",
+            "{pointer}"
+        );
         assert_eq!(
             prepared
                 .prepare_requests()

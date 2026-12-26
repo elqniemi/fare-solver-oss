@@ -147,12 +147,10 @@ impl<'a> Offer<'a> {
         {
             return Err(unsupported());
         }
-        let transfer = match policy.transfers.as_slice() {
-            [] => None,
-            [t] if t.maximum_transfers == 0 => None,
-            [t] if t.unrestricted_free() && one_price(policy, single) => Some(t),
-            _ => return Err(unsupported()),
-        };
+        let transfer = Transfer::active(policy);
+        if transfer.is_some() && !one_price(policy, single) {
+            return Err(unsupported());
+        }
         Ok(Self {
             cap,
             single,

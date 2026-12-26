@@ -31,7 +31,6 @@ pub(super) struct Event<'a> {
     source_sequence: u64,
     pub zones: Vec<&'a str>,
     pub mode: Option<&'a str>,
-    pub route: Option<&'a str>,
 }
 
 impl Event<'_> {
@@ -145,7 +144,6 @@ impl<'a> Input<'a> {
                         .ok_or_else(|| invalid("source_sequence must be an integer"))?,
                     zones: json_zones(service.get("zone_refs"))?,
                     mode: service["mode"].as_str(),
-                    route: service["route_ref"].as_str(),
                 })
             }
             Self::Protobuf(event) => {
@@ -180,7 +178,6 @@ impl<'a> Input<'a> {
                         .map(String::as_str)
                         .collect(),
                     mode: service.and_then(|s| s.mode.as_deref()),
-                    route: service.and_then(|s| s.route_ref.as_deref()),
                 })
             }
         }
