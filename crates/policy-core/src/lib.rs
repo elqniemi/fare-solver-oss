@@ -14,7 +14,7 @@ use jsonschema::error::ValidationErrorKind;
 use jsonschema::Draft;
 use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Map, Number, Value};
+use serde_json::{map::Entry, Map, Number, Value};
 use sha2::{Digest, Sha256};
 use timebase::{Instant, TimeZoneDatabase, UtcOffset};
 use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
@@ -381,29 +381,13 @@ pub fn compile(source: &[u8], format: SourceFormat) -> Result<CompiledPolicy, Co
             None,
         ))
     })?;
-    validate_policy(&mut policy)?;
+    validate_and_normalize(&mut policy)?;
     let certificate = derive_certificate(&policy)?;
     let authored_policy_digest = digest_bytes(
         &serde_json::to_vec(&Canonical(&value)).map_err(|error| serialization_error(&error))?,
     );
 
-    let body = serde_json::json!({
-        "ir_version": "1",
-        "profile": certificate.profile,
-        "policy_id": policy.policy_id,
-        "authored_policy_digest": authored_policy_digest,
-        "resource_certificate": certificate,
-        "currency": policy.currency,
-        "timezone": policy.timezone,
-        "tzdb_version": policy.tzdb_version,
-        "price_schedules": policy.price_schedules,
-        "products": policy.products,
-        "windows": policy.windows,
-        "caps": policy.caps,
-        "transfers": policy.journey_rules.transfers,
-    });
-    let mut ir = Vec::from(IR_PREFIX.as_slice());
-    serde_json::to_writer(&mut ir, &Canonical(&body))
+    let ir = write_ir(&policy, &certificate, &authored_policy_digest)
         .map_err(|error| serialization_error(&error))?;
     let compiled_ir_digest = digest_bytes(&ir);
     Ok(CompiledPolicy {
@@ -412,6 +396,38 @@ pub fn compile(source: &[u8], format: SourceFormat) -> Result<CompiledPolicy, Co
         compiled_ir_digest,
         certificate,
     })
+}
+
+// FSIR keys are fixed ASCII names. The root and each rule below emit fields in JCS order.
+// ResourceCertificate also has a public metadata representation with its own field order.
+fn write_ir(
+    policy: &AuthoredPolicy,
+    certificate: &ResourceCertificate,
+    authored_digest: &str,
+) -> Result<Vec<u8>, serde_json::Error> {
+    use serde::ser::SerializeMap;
+
+    let mut ir = Vec::from(IR_PREFIX.as_slice());
+    let mut serializer = serde_json::Serializer::new(&mut ir);
+    let mut body = serializer.serialize_map(None)?;
+    body.serialize_entry("authored_policy_digest", authored_digest)?;
+    body.serialize_entry("caps", &policy.caps)?;
+    body.serialize_entry("currency", &policy.currency)?;
+    body.serialize_entry("ir_version", "1")?;
+    body.serialize_entry("policy_id", &policy.policy_id)?;
+    body.serialize_entry("price_schedules", &policy.price_schedules)?;
+    body.serialize_entry("products", &policy.products)?;
+    body.serialize_entry("profile", &certificate.profile)?;
+    body.serialize_entry(
+        "resource_certificate",
+        &Canonical(&serde_json::to_value(certificate)?),
+    )?;
+    body.serialize_entry("timezone", &policy.timezone)?;
+    body.serialize_entry("transfers", &policy.journey_rules.transfers)?;
+    body.serialize_entry("tzdb_version", &policy.tzdb_version)?;
+    body.serialize_entry("windows", &policy.windows)?;
+    body.end()?;
+    Ok(ir)
 }
 
 fn parse_source(source: &[u8], format: SourceFormat) -> Result<Value, CompileError> {
@@ -671,18 +687,21 @@ impl<'de> Visitor<'de> for StrictValueVisitor {
     {
         let mut values = Map::new();
         while let Some(key) = mapping.next_key::<String>()? {
-            if values.contains_key(&key) {
-                return Err(de::Error::custom(format!("duplicate object name {key:?}")));
+            match values.entry(key) {
+                Entry::Vacant(slot) => {
+                    slot.insert(mapping.next_value::<StrictValue>()?.0);
+                }
+                Entry::Occupied(slot) => {
+                    let key = slot.key();
+                    return Err(de::Error::custom(format!("duplicate object name {key:?}")));
+                }
             }
-            let value = mapping.next_value::<StrictValue>()?;
-            values.insert(key, value.0);
         }
         Ok(StrictValue(Value::Object(values)))
     }
 }
 
-// Only schema-valid inputs reach this model. The serializer projects supported rules into
-// FSIR, leaving authored metadata and profile checks out of the executable policy.
+// Only schema-valid inputs reach this model. Keep serialized fields in canonical key order.
 type ExtraFields = BTreeMap<String, Value>;
 
 #[derive(Deserialize)]
@@ -708,8 +727,8 @@ struct AuthoredPolicy {
 
 #[derive(Deserialize, Serialize)]
 struct PriceScheduleInput {
-    id: String,
     base: BasePriceInput,
+    id: String,
     #[serde(rename = "composition_precedence", skip_serializing)]
     _composition_precedence: IgnoredAny,
     #[serde(flatten, skip_serializing)]
@@ -721,10 +740,10 @@ struct BasePriceInput {
     kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     price: Option<MoneyInput>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    zone_selection: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     zone_prices: Vec<ZonePriceInput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    zone_selection: Option<String>,
     #[serde(flatten, skip_serializing)]
     extra: ExtraFields,
 }
@@ -745,12 +764,12 @@ struct ZonePriceInput {
 
 #[derive(Deserialize, Serialize)]
 struct ProductInput {
+    charging_basis: String,
+    eligibility: MatcherInput,
     id: String,
     kind: String,
     price_schedule_id: String,
-    charging_basis: String,
     priority: u64,
-    eligibility: MatcherInput,
     #[serde(skip_serializing_if = "Option::is_none")]
     validity_window_id: Option<String>,
     #[serde(flatten, skip_serializing)]
@@ -760,9 +779,9 @@ struct ProductInput {
 #[derive(Deserialize, Serialize)]
 struct MatcherInput {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    product_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mode_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    product_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     zone_ids: Vec<String>,
     #[serde(flatten, skip_serializing)]
@@ -779,13 +798,13 @@ impl MatcherInput {
 
 #[derive(Deserialize, Serialize)]
 struct WindowInput {
-    id: String,
-    #[serde(rename = "type")]
-    kind: String,
-    start_local_time: Option<String>,
-    straddle_rule: String,
     finalization_lateness_seconds: u64,
     grace_seconds: u64,
+    id: String,
+    start_local_time: Option<String>,
+    straddle_rule: String,
+    #[serde(rename = "type")]
+    kind: String,
     #[serde(flatten, skip_serializing)]
     extra: ExtraFields,
 }
@@ -793,20 +812,20 @@ struct WindowInput {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct CapInput {
+    accrual_basis: AccrualBasisInput,
+    eligibility: CapEligibilityInput,
     id: String,
+    metric: String,
+    on_reach: OnReachInput,
+    precedence: u64,
+    reversal_mode: String,
+    scope: ScopeInput,
+    threshold: ThresholdInput,
+    window_id: String,
     #[serde(skip_serializing)]
     kind: String,
-    window_id: String,
-    metric: String,
-    accrual_basis: AccrualBasisInput,
-    scope: ScopeInput,
     #[serde(skip_serializing)]
     nested_accumulation: Vec<IgnoredAny>,
-    threshold: ThresholdInput,
-    on_reach: OnReachInput,
-    eligibility: CapEligibilityInput,
-    reversal_mode: String,
-    precedence: u64,
     #[serde(skip_serializing)]
     stacking: StackingInput,
 }
@@ -828,9 +847,9 @@ struct ScopeInput {
 
 #[derive(Deserialize, Serialize)]
 struct ThresholdInput {
+    currency: Option<String>,
     kind: String,
     value: Option<i64>,
-    currency: Option<String>,
     #[serde(flatten, skip_serializing)]
     extra: ExtraFields,
 }
@@ -880,12 +899,12 @@ struct LegReconstructionInput {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct TransferInput {
-    id: String,
-    duration_seconds: u64,
-    anchor: String,
-    maximum_transfers: u64,
-    discount: AdjustmentInput,
     allow_return_trip: bool,
+    anchor: String,
+    discount: AdjustmentInput,
+    duration_seconds: u64,
+    id: String,
+    maximum_transfers: u64,
     route_change_required: bool,
 }
 
@@ -914,7 +933,7 @@ struct StopoverInput {
     _on_exceed: IgnoredAny,
 }
 
-fn validate_policy(policy: &mut AuthoredPolicy) -> Result<(), CompileError> {
+fn validate_and_normalize(policy: &mut AuthoredPolicy) -> Result<(), CompileError> {
     let mut issues = Vec::new();
     validate_timezone(policy, &mut issues);
     unsupported_features(&policy.extra, "", &mut issues);
@@ -990,7 +1009,6 @@ fn validate_policy(policy: &mut AuthoredPolicy) -> Result<(), CompileError> {
 }
 
 fn order_zone_prices(prices: &mut Vec<ZonePriceInput>) -> Result<(), CompileError> {
-    // ZonePriceInput and MoneyInput fields are declared in canonical key order.
     // FSIR compares full entry bytes, including lexical price order.
     let mut keyed = prices
         .drain(..)

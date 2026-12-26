@@ -417,3 +417,26 @@ fn zone_prices_sort_by_canonical_entry_bytes_and_reject_duplicate_selectors() {
         "DUPLICATE_ZONE_PRICE"
     );
 }
+
+#[test]
+fn optional_matchers_keep_canonical_field_and_selector_order() {
+    let mut value: Value = ok(serde_json::from_str(HSL));
+    value["products"][0]["eligibility"] = json!({
+        "zone_ids": ["B", "A"],
+        "mode_ids": ["rail", "bus"],
+        "product_ids": ["DAY_COVERAGE", "AB_SINGLE"],
+    });
+    let policy = ok(compile_json(&ok(serde_json::to_vec(&value))));
+    let bytes = &policy.ir()[6..];
+    let ir: Value = ok(serde_json::from_slice(bytes));
+    assert_eq!(
+        ir["products"][0]["eligibility"],
+        json!({
+            "mode_ids": ["bus", "rail"],
+            "product_ids": ["AB_SINGLE", "DAY_COVERAGE"],
+            "zone_ids": ["A", "B"],
+        })
+    );
+    // All FSIR keys are ASCII, so serde_json's sorted map gives the JCS field order.
+    assert_eq!(ok(serde_json::to_vec(&ir)), bytes);
+}
