@@ -1,6 +1,7 @@
-"""Persist a local boarding quote or replay pending requests through a loopback gateway."""
+"""Persist, replay and prune local boarding quotes."""
 
 import argparse
+from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 import sys
@@ -17,9 +18,16 @@ def post(connection: HTTPConnection, request: bytes) -> bytes:
     with connection.getresponse() as response:
         if response.status != 200:
             raise OSError(f"solve rejected with HTTP {response.status}")
-        data = response.read(MAX_DECISION_BYTES + 1)
-        if len(data) > MAX_DECISION_BYTES:
-            raise ValueError("oversized decision")
+        # getheader joins duplicate values with a comma. Only one length is valid.
+        length = response.getheader("Content-Length") or ""
+        if "Transfer-Encoding" in response.headers or len(length) > 10 or not length.isdecimal():
+            raise OSError("expected a single fixed-length decision")
+        size = int(length)
+        if not 0 < size <= MAX_DECISION_BYTES:
+            raise ValueError("invalid decision size")
+        data = response.read(size)
+        if len(data) != size:
+            raise OSError("truncated decision")
         return data
 
 
@@ -34,7 +42,17 @@ def main() -> int:
     submit.add_argument("--public-key", type=Path, required=True)
     replay = actions.add_parser("replay", help="replay pending requests, stopping on failure")
     replay.add_argument("--port", type=int, default=8080)
+    prune = actions.add_parser("prune", help="remove older reconciled records")
+    prune.add_argument(
+        "--keep", type=int, required=True, metavar="N", help="retain the latest N reconciled records"
+    )
     args = parser.parse_args()
+    if args.action != "submit" and not args.database.is_file():
+        parser.error("replay and prune require an existing queue database")
+    if args.action == "replay" and not 1 <= args.port <= 65535:
+        parser.error("port must be in 1..65535")
+    if args.action == "prune" and args.keep < 0:
+        parser.error("keep must be nonnegative")
     queue = OfflineQueue(args.database, args.key.read_bytes(), capacity=args.capacity)
     if args.action == "submit":
         policy = bundle.load(args.bundle, args.public_key)
@@ -42,13 +60,13 @@ def main() -> int:
         decision = queue.submit(request, lambda raw: fs.solve_request(policy, raw))
         sys.stdout.buffer.write(decision)
         return 0
-    connection = HTTPConnection("127.0.0.1", args.port, timeout=5)
-    try:
+    if args.action == "prune":
+        print(f"{queue.prune(keep=args.keep)} reconciled records removed")
+        return 0
+    with closing(HTTPConnection("127.0.0.1", args.port, timeout=5)) as connection:
         for _ in range(queue.pending_count()):
             if queue.replay_one(lambda raw: post(connection, raw)) is None:
                 break
-    finally:
-        connection.close()
     remaining = queue.pending_count()
     print(f"{remaining} pending")
     return int(remaining > 0)

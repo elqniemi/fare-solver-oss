@@ -34,11 +34,23 @@ for investigation and back off between retries. A crash or expired lease can cau
 delivery. The endpoint must support idempotent retries. A superseded worker raises `LeaseLost`
 on attempted acknowledgement. Reconciliation never settles a fare.
 
+The CLI stops on the first failure. After a policy mismatch, route replay to a worker
+serving the original digest. Only a complete, fixed-length response can reconcile a trip.
+For example, to replay through the local gateway on port 8080, run
+
+```sh
+python -m tools.edge.client --database spool.db --key device.key replay --port 8080
+```
+
 `pending_count()` includes active leases. Use the same capacity setting on every worker.
-All retained rows count toward capacity. On
-`QueueFull`, stop admitting new work. Call `prune(keep=n)` only when your retry and audit
-retention rules allow deletion. It removes all but the latest `n` reconciled rows and returns
-the count deleted. Pending work stays intact. Pruned IDs lose local conflict protection.
+All retained rows count toward capacity, including successful replays. On `QueueFull`,
+stop admitting new work. When retention rules allow deletion, `prune(keep=n)` keeps the
+latest `n` reconciled rows and all pending work. Pruned IDs lose local conflict protection.
+To retain 100 reconciled rows, run
+
+```sh
+python -m tools.edge.client --database spool.db --key device.key prune --keep 100
+```
 
 AES-256-GCM encrypts the request and decision together under a fresh random nonce and
 authenticates the ID. Keep travel details out of IDs and logs. IDs, sizes, order and dispatch

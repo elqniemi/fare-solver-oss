@@ -1,9 +1,10 @@
 """Signed policy activation, admission and disconnected replay through a real worker."""
 
 import asyncio
-from contextlib import closing
-from http.client import HTTPConnection
-from io import BytesIO
+from collections.abc import Iterator
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
+from http.client import HTTPConnection, HTTPResponse
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import sys
 import tempfile
 from time import monotonic
 import unittest
+from unittest.mock import Mock, patch
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -20,7 +22,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 import fare_solver as fs
 from tools.edge import bundle, client, load, worker
-from tools.edge.edge_queue import MAX_REQUEST_BYTES, OfflineQueue
+from tools.edge.edge_queue import MAX_DECISION_BYTES, MAX_REQUEST_BYTES, OfflineQueue
 
 
 class WorkerTests(unittest.TestCase):
@@ -43,23 +45,34 @@ class WorkerTests(unittest.TestCase):
 
     def test_admission_does_not_return_partial_decisions(self) -> None:
         app = worker.application(self.policy.ir)
-        for expected, headers in [
+        request = json.loads(self.request)
+        request["events"][0]["service"]["zone_refs"] = ["outside-network"]
+        data = json.dumps(request).encode()
+        cases: list[tuple[int, dict[str, str | None]]] = [
             (405, {"REQUEST_METHOD": "GET"}),
             (404, {"PATH_INFO": "/wrong"}),
+            (415, {"CONTENT_TYPE": None}),
             (415, {"CONTENT_TYPE": "text/plain"}),
             (415, {"HTTP_CONTENT_ENCODING": "gzip"}),
+            (411, {}),
+            (411, {"CONTENT_LENGTH": None}),
             (411, {"CONTENT_LENGTH": ""}),
             (413, {"CONTENT_LENGTH": str(MAX_REQUEST_BYTES + 1)}),
-            (400, {"CONTENT_LENGTH": str(len(self.request) + 1)}),
+            (400, {"CONTENT_LENGTH": "0"}),
+            (400, {"CONTENT_LENGTH": str(len(data) + 1)}),
+            (400, {"CONTENT_LENGTH": str(len(data)), "HTTP_TRANSFER_ENCODING": "chunked"}),
             (422, {"CONTENT_LENGTH": "10"}),
-        ]:
-            env = dict(REQUEST_METHOD="POST", PATH_INFO="/v1/solve", CONTENT_TYPE="application/json")
-            env.update(headers)
+            (422, {"CONTENT_LENGTH": str(len(data))}),
+        ]
+        for expected, headers in cases:
+            env = {
+                "REQUEST_METHOD": "POST", "PATH_INFO": "/v1/solve",
+                "CONTENT_TYPE": "application/json", "wsgi.input": BytesIO(data), **headers,
+            }
             calls: list[int] = []
-            result = app({**env, "wsgi.input": BytesIO(self.request)},
-                         lambda status, _: calls.append(int(status[:3])))
+            result = app(env, lambda status, _: calls.append(int(status[:3])))
             self.assertEqual(calls, [expected])
-            self.assertNotIn("settlement_instruction", json.loads(result[0]))
+            self.assertEqual(json.loads(result[0]), {"code": 9} if expected == 422 else {})
 
     def test_pinned_boarding_corpus(self) -> None:
         for path in sorted((load.ROOT / "conformance").glob("CF-*/*/case.json")):
@@ -77,51 +90,106 @@ class WorkerTests(unittest.TestCase):
                 else:
                     self.assertEqual(fs.solve_request(policy, request), expected)
 
+    def test_client_rejects_bad_framing_even_if_the_received_bytes_match(self) -> None:
+        size = len(self.expected)
+        for headers in [
+            f"Content-Length: {size + 1}",
+            f"Content-Length: {MAX_DECISION_BYTES + 1}",
+            f"Content-Length: {size}\r\nContent-Length: {size}",
+            "Transfer-Encoding: chunked",
+            "Connection: close",
+        ]:
+            sock = Mock()
+            sock.makefile.return_value = BytesIO(
+                f"HTTP/1.1 200 OK\r\n{headers}\r\n\r\n".encode() + self.expected
+            )
+            response = HTTPResponse(sock)
+            response.begin()
+            connection = Mock(spec=HTTPConnection)
+            connection.getresponse.return_value = response
+            with self.subTest(headers=headers), self.assertRaises((OSError, ValueError)):
+                client.post(connection, self.request)
+
+    def run_client(self, root: Path, *args: str) -> int:
+        command = [
+            "client", "--database", str(root / "queue.db"), "--key", str(root / "device.key"), *args
+        ]
+        with patch.object(sys, "argv", command), redirect_stdout(StringIO()):
+            return client.main()
+
+    def test_cli_retention(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            key = os.urandom(32)
+            (root / "device.key").write_bytes(key)
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                self.run_client(root, "replay")
+            self.assertFalse((root / "queue.db").exists())
+            queue = OfflineQueue(root / "queue.db", key, capacity=2)
+            for trip in (b"trip-1", b"trip-2"):
+                queue.submit(self.request.replace(b"trip-1", trip), lambda _: self.expected)
+            self.assertEqual(queue.replay_one(lambda _: self.expected), "trip-1")
+            self.assertEqual(self.run_client(root, "prune", "--keep", "0"), 0)
+            self.assertEqual(queue.pending_count(), 1)
+            queue.submit(self.request.replace(b"trip-1", b"trip-3"), lambda _: self.expected)
+
     def test_restart_and_replay_over_http(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             spool, key = root / "queue.db", os.urandom(32)
+            (root / "device.key").write_bytes(key)
             queue = OfflineQueue(spool, key)
             actual = queue.submit(self.request, lambda raw: fs.solve_request(self.policy, raw))
             self.assertEqual(actual, self.expected)
             # Reserve a port without a listener to model a disconnected validator.
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
-                port = sock.getsockname()[1]
-                with closing(HTTPConnection("127.0.0.1", port, timeout=1)) as offline:
-                    with self.assertRaises(OSError):
-                        queue.replay_one(lambda raw: client.post(offline, raw))
+                with self.assertRaises(OSError):
+                    self.run_client(root, "replay", "--port", str(sock.getsockname()[1]))
             self.assertEqual(queue.pending_count(), 1)
-            package, public = root / "test.bundle", root / "public.pem"
-            package.write_bytes(self.package)
-            public.write_bytes(self.key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
-            process = subprocess.Popen([
-                sys.executable, "-m", "tools.edge.worker", str(package),
-                "--public-key", str(public), "--port", str(port), "--workers", "2",
-            ])
-            try:
-                self.await_ready(process, port)
-                reopened = OfflineQueue(spool, key)
-                with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as online:
-                    self.assertEqual(reopened.replay_one(lambda raw: client.post(online, raw)), "trip-1")
-                    self.assertEqual(reopened.pending_count(), 0)
-                    wrong = self.request.replace(self.policy.ir_digest.encode(), b"wrong")
-                    with self.assertRaisesRegex(OSError, "409"):
-                        client.post(online, wrong)
-                stats = asyncio.run(load.run([port], 128, 32, 15))
+            other = load.ROOT / "conformance/CF-P01/flat-single/policy.json"
+            with (
+                self.replica(root, self.package) as active,
+                self.replica(root, bundle.sign(other.read_text(encoding="utf-8"), self.key)) as wrong,
+                patch.object(client, "post", wraps=client.post) as post,
+            ):
+                with self.assertRaisesRegex(OSError, "409"):
+                    self.run_client(root, "replay", "--port", str(wrong))
+                self.assertEqual(queue.pending_count(), 1)
+                self.assertEqual(self.run_client(root, "replay", "--port", str(active)), 0)
+                self.assertEqual([call.args[1] for call in post.call_args_list], [self.request] * 2)
+                self.assertEqual(queue.pending_count(), 0)
+                stats = asyncio.run(load.run([active], 128, 32, 15))
                 self.assertEqual(stats["verified"], 128)
-            finally:
-                process.terminate()
-                process.wait(timeout=20)
 
-    def await_ready(self, process: subprocess.Popen[bytes], port: int) -> None:
+    @contextmanager
+    def replica(self, root: Path, signed: bytes) -> Iterator[int]:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        package, public = root / f"{port}.bundle", root / f"{port}.pem"
+        package.write_bytes(signed)
+        key = self.key.public_key()
+        public.write_bytes(key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        process = subprocess.Popen([
+            sys.executable, "-m", "tools.edge.worker", str(package),
+            "--public-key", str(public), "--port", str(port), "--workers", "2",
+        ])
+        try:
+            self.await_ready(process, port, bundle.verify(signed, key).ir_digest)
+            yield port
+        finally:
+            process.terminate()
+            process.wait(timeout=20)
+
+    def await_ready(self, process: subprocess.Popen[bytes], port: int, digest: str) -> None:
         deadline = monotonic() + 30
         while monotonic() < deadline and process.poll() is None:
             try:
                 with closing(HTTPConnection("127.0.0.1", port, timeout=1)) as connection:
                     connection.request("GET", "/healthz")
                     with connection.getresponse() as response:
-                        self.assertEqual(json.load(response)["compiled_ir_digest"], self.policy.ir_digest)
+                        self.assertEqual(json.load(response)["compiled_ir_digest"], digest)
                         return
             except OSError:
                 try:

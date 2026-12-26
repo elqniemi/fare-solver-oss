@@ -41,16 +41,23 @@ def application(verified_ir: bytes) -> Application:
             return respond(404)
         if env["REQUEST_METHOD"] != "POST":
             return respond(405)
-        media = env.get("CONTENT_TYPE", "").partition(";")[0].strip().lower()
-        if media != "application/json" or "HTTP_CONTENT_ENCODING" in env:
+        media = env.get("CONTENT_TYPE")
+        if (
+            not isinstance(media, str)
+            or media.partition(";")[0].strip().lower() != "application/json"
+            or "HTTP_CONTENT_ENCODING" in env
+        ):
             return respond(415)
-        length = env.get("CONTENT_LENGTH", "")
-        if not length.isdecimal() or len(length) > 10:
+        length = env.get("CONTENT_LENGTH")
+        if not isinstance(length, str) or len(length) > 10 or not length.isdecimal():
             return respond(411)
-        if int(length) > MAX_REQUEST_BYTES:
+        size = int(length)
+        if not size or "HTTP_TRANSFER_ENCODING" in env:
+            return respond(400)
+        if size > MAX_REQUEST_BYTES:
             return respond(413)
-        body = env["wsgi.input"].read(int(length))
-        if not body or len(body) != int(length):
+        body = env["wsgi.input"].read(size)
+        if not body or len(body) != size:
             return respond(400)
         try:
             return respond(200, fs.solve_request(policy, body))
@@ -68,7 +75,10 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--processes", type=int, default=1)
     parser.add_argument("--workers", type=int, default=4, help="native solve threads per process")
-    parser.add_argument("--capacity", type=int, default=4096, help="in-flight limit per process")
+    parser.add_argument(
+        "--capacity", type=int, default=4096,
+        help="open connections per process, including keep-alives and health checks",
+    )
     args = parser.parse_args()
     if args.processes < 1 or not 1 <= args.workers <= args.capacity or not 1 <= args.port <= 65535:
         parser.error("require a valid port, positive process count and 1 <= workers <= capacity")
