@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
@@ -13,6 +12,7 @@ use fare_solver_proto_smoke::v1::{
     LedgerEntryType, PeriodTotal, PlanStep, SettlementInstruction, SolveRequest, SolveResponse,
     SolverProfile,
 };
+use prost::encoding::{decode_key, DecodeContext, WireType};
 use prost::Message;
 
 /// Supported engine-boundary ABI major.
@@ -78,11 +78,8 @@ impl ResponseError {
 /// Returns [`BoundaryError::InvalidProtobuf`] for malformed or ambiguous wire bytes and
 /// [`BoundaryError::Serialization`] if the complete response cannot be encoded.
 pub fn solve(request_bytes: &[u8]) -> Result<Vec<u8>, BoundaryError> {
-    reject_duplicate_request_fields(request_bytes)?;
-    let request = SolveRequest::decode(request_bytes)
-        .map_err(|error| BoundaryError::InvalidProtobuf(error.to_string()))?;
-    let request_id = request.request_id.clone();
-    let outcome = match execute_request(request) {
+    let request = decode_request(request_bytes)?;
+    let outcome = match execute_request(&request) {
         Ok(decision) => solve_response::Outcome::Decision(decision),
         Err(error) => solve_response::Outcome::Error(ProtoEngineError {
             code: error.code.into(),
@@ -92,17 +89,13 @@ pub fn solve(request_bytes: &[u8]) -> Result<Vec<u8>, BoundaryError> {
     };
     let response = SolveResponse {
         schema_version: "1".to_owned(),
-        request_id,
+        request_id: request.request_id,
         outcome: Some(outcome),
     };
-    let mut output = Vec::with_capacity(response.encoded_len());
-    response
-        .encode(&mut output)
-        .map_err(|error| BoundaryError::Serialization(error.to_string()))?;
-    Ok(output)
+    Ok(response.encode_to_vec())
 }
 
-fn execute_request(request: SolveRequest) -> Result<Decision, ResponseError> {
+fn execute_request(request: &SolveRequest) -> Result<Decision, ResponseError> {
     if request.schema_version != "1" {
         return Err(ResponseError::new(
             FareErrorCode::UnsupportedSchemaVersion,
@@ -144,13 +137,13 @@ fn execute_request(request: SolveRequest) -> Result<Decision, ResponseError> {
         ));
     }
 
-    let policy = request.policy.ok_or_else(|| {
+    let policy = request.policy.as_ref().ok_or_else(|| {
         ResponseError::new(
             FareErrorCode::InvalidArgument,
             "compiled policy is required",
         )
     })?;
-    let ir = validate_policy_input(&policy)?;
+    let ir = validate_policy_input(policy)?;
     request.events.iter().try_for_each(validate_event)?;
     validate_time(&request.evaluation_time).map_err(|error| engine_response_error(&error))?;
     ir.check_digest(&policy.authored_policy_digest)
@@ -391,77 +384,35 @@ fn project_amount(value: decision::Amount) -> DecisionMoneyAmount {
     }
 }
 
-fn reject_duplicate_request_fields(bytes: &[u8]) -> Result<(), BoundaryError> {
-    let mut remaining = bytes;
-    let mut seen = BTreeSet::new();
-    while !remaining.is_empty() {
-        let key = take_varint(&mut remaining)?;
-        if key == 0 {
-            return Err(BoundaryError::InvalidProtobuf(
-                "protobuf field key is zero".to_owned(),
-            ));
-        }
-        let field = u32::try_from(key >> 3).map_err(|_| {
-            BoundaryError::InvalidProtobuf("protobuf field number overflows".to_owned())
-        })?;
-        if matches!(field, 1 | 2 | 3 | 4 | 5 | 7 | 8 | 10) && !seen.insert(field) {
+// Decode each field exactly once. Prost normally accepts repeated singular fields
+// with last-value-wins semantics, which the v1 SolveRequest contract forbids.
+fn decode_request(mut bytes: &[u8]) -> Result<SolveRequest, BoundaryError> {
+    let invalid = |e: prost::DecodeError| BoundaryError::InvalidProtobuf(e.to_string());
+    let mut request = SolveRequest::default();
+    let mut seen = 0_u16;
+    while !bytes.is_empty() {
+        let (tag, wire) = decode_key(&mut bytes).map_err(invalid)?;
+        if matches!(wire, WireType::StartGroup | WireType::EndGroup) {
             return Err(BoundaryError::InvalidProtobuf(format!(
-                "duplicate singular SolveRequest field {field}"
+                "unsupported protobuf wire type {}",
+                wire as u8
             )));
         }
-        skip_wire_value(&mut remaining, (key & 7) as u8)?;
+        // Events (6), epochs (9), and unknown fields may repeat.
+        if matches!(tag, 1..=5 | 7 | 8 | 10) {
+            let bit = 1 << tag;
+            if seen & bit != 0 {
+                return Err(BoundaryError::InvalidProtobuf(format!(
+                    "duplicate singular SolveRequest field {tag}"
+                )));
+            }
+            seen |= bit;
+        }
+        request
+            .merge_field(tag, wire, &mut bytes, DecodeContext::default())
+            .map_err(invalid)?;
     }
-    Ok(())
-}
-
-fn take_varint(bytes: &mut &[u8]) -> Result<u64, BoundaryError> {
-    let mut value = 0_u64;
-    for shift in (0..70).step_by(7) {
-        let Some((&byte, rest)) = bytes.split_first() else {
-            return Err(BoundaryError::InvalidProtobuf(
-                "truncated protobuf varint".to_owned(),
-            ));
-        };
-        *bytes = rest;
-        if shift == 63 && byte > 1 {
-            return Err(BoundaryError::InvalidProtobuf(
-                "protobuf varint overflows u64".to_owned(),
-            ));
-        }
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return Ok(value);
-        }
-    }
-    Err(BoundaryError::InvalidProtobuf(
-        "protobuf varint is too long".to_owned(),
-    ))
-}
-
-fn skip_wire_value(bytes: &mut &[u8], wire_type: u8) -> Result<(), BoundaryError> {
-    let length = match wire_type {
-        0 => {
-            take_varint(bytes)?;
-            return Ok(());
-        }
-        1 => 8,
-        2 => usize::try_from(take_varint(bytes)?).map_err(|_| {
-            BoundaryError::InvalidProtobuf("length-delimited field overflows usize".to_owned())
-        })?,
-        5 => 4,
-        _ => {
-            return Err(BoundaryError::InvalidProtobuf(format!(
-                "unsupported protobuf wire type {wire_type}"
-            )))
-        }
-    };
-    if bytes.len() < length {
-        return Err(BoundaryError::InvalidProtobuf(
-            "truncated protobuf field".to_owned(),
-        ));
-    }
-    *bytes = &bytes[length..];
-    Ok(())
+    Ok(request)
 }
 
 #[cfg(all(test, feature = "compiler"))]
@@ -609,14 +560,28 @@ mod tests {
 
     #[test]
     fn malformed_and_duplicate_singular_requests_are_rejected() {
-        assert!(matches!(
-            solve(&[0xff]),
-            Err(BoundaryError::InvalidProtobuf(_))
-        ));
-        assert!(matches!(
-            solve(&[0x08, 0x01, 0x08, 0x01]),
-            Err(BoundaryError::InvalidProtobuf(_))
-        ));
+        for bytes in [
+            &[0xff][..],
+            &[0x08, 0x01, 0x08, 0x01],
+            &[0x18, 1, 0x18, 1],
+            &[0x0a, 1, b'1', 0x0a, 1, b'1'],
+            &[0x0a, 3, 0],
+            &[0x5b, 0x5c],
+        ] {
+            assert!(
+                matches!(solve(bytes), Err(BoundaryError::InvalidProtobuf(_))),
+                "{bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_unknown_fields_do_not_change_the_response() -> Result<(), Box<dyn Error>> {
+        let mut bytes = request()?.encode_to_vec();
+        let response = solve(&bytes)?;
+        bytes.extend_from_slice(&[0x58, 1, 0x58, 2]);
+        assert_eq!(solve(&bytes)?, response);
+        Ok(())
     }
 
     #[test]
