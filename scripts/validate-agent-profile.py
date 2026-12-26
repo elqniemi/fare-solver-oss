@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Validate the complete FAIP catalog, schemas, and conformance corpus."""
+"""Validate FAIP catalog, schemas, and fixture relationships. See verify-agent-digests.py for bytes."""
 
 from __future__ import annotations
 
-import base64
+from functools import cache
 import json
 import re
 import sys
@@ -13,12 +13,12 @@ from typing import Any
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 
+from fixture_checks import schema_errors
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "spec"
 AGENT = SPEC / "agent"
 FIXTURES = ROOT / "conformance" / "agent"
-sys.path.insert(0, str(ROOT / "scripts"))
-from canonical_json import canonicalize, digest  # noqa: E402
 
 
 class ProfileError(RuntimeError):
@@ -30,6 +30,7 @@ def require(condition: bool, message: str) -> None:
         raise ProfileError(message)
 
 
+@cache
 def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -45,19 +46,10 @@ def registry_for(schemas: list[tuple[Path, dict[str, Any]]]) -> Registry:
 
 
 def validate(instance: Any, schema: dict[str, Any], registry: Registry, label: str) -> None:
-    errors = sorted(
-        Draft202012Validator(
-            schema,
-            registry=registry,
-            format_checker=FormatChecker(),
-        ).iter_errors(instance),
-        key=lambda error: tuple(str(item) for item in error.absolute_path),
-    )
+    validator = Draft202012Validator(schema, registry=registry, format_checker=FormatChecker())
+    errors = schema_errors(validator, instance, label)
     if errors:
-        details = "; ".join(
-            f"/{'/'.join(map(str, error.absolute_path))}: {error.message}" for error in errors
-        )
-        raise ProfileError(f"{label}: {details}")
+        raise ProfileError("\n".join(errors))
 
 
 def pointer(document: Any, fragment: str) -> Any:
@@ -71,22 +63,16 @@ def pointer(document: Any, fragment: str) -> Any:
     return current
 
 
+@cache
 def local_schema(ref: str) -> dict[str, Any]:
+    """Resolve a local schema and retain its base URI for validation."""
     filename, _, fragment = ref.partition("#")
     path = (AGENT / filename).resolve()
     require(path.is_relative_to(SPEC.resolve()), f"schema reference escapes spec/: {ref}")
     require(path.is_file(), f"schema reference does not resolve: {ref}")
-    value = pointer(read_json(path), fragment)
-    require(isinstance(value, dict), f"schema reference is not an object: {ref}")
-    return value
-
-
-def validation_schema(ref: str) -> dict[str, Any]:
-    """Build a validation root while preserving the referenced document's base URI."""
-    filename, _, fragment = ref.partition("#")
-    path = (AGENT / filename).resolve()
     document = read_json(path)
-    local_schema(ref)
+    value = pointer(document, fragment)
+    require(isinstance(value, dict), f"schema reference is not an object: {ref}")
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$ref": document["$id"] + ("#" + fragment if fragment else ""),
@@ -110,9 +96,13 @@ def validate_catalog(
     require(len({tool["domain_operation"] for tool in tools}) == len(tools),
             "each tool must map to one unique domain operation")
 
-    proto_text = "\n".join(
-        path.read_text(encoding="utf-8") for path in sorted((SPEC / "proto").rglob("*.proto"))
-    )
+    proto_types = set()
+    for path in sorted((SPEC / "proto").rglob("*.proto")):
+        text = path.read_text(encoding="utf-8")
+        package = re.search(r"^package\s+([\w.]+)\s*;", text, re.MULTILINE)
+        if package:
+            for name in re.findall(r"^message\s+(\w+)\b", text, re.MULTILINE):
+                proto_types.add(f"{package[1]}.{name}")
     error_codes = set(catalog["error_codes"])
     media_types = set(catalog["media_types"])
     by_tool = {tool["name"]: tool for tool in tools}
@@ -128,10 +118,7 @@ def validate_catalog(
         local_schema(tool["input_schema"])
         local_schema(tool["output_schema"])
         for proto_type in (tool["protobuf_input"], tool["protobuf_output"]):
-            package, message = proto_type.rsplit(".", 1)
-            require(f"package {package};" in proto_text and re.search(
-                rf"\bmessage\s+{re.escape(message)}\b", proto_text
-            ) is not None, f"{name}: protobuf type does not resolve: {proto_type}")
+            require(proto_type in proto_types, f"{name}: protobuf type does not resolve: {proto_type}")
 
         operation_class = tool["operation_class"]
         if operation_class in {"read", "compute"}:
@@ -205,10 +192,7 @@ def validate_catalog(
         if item["schema_ref"] is not None:
             local_schema(item["schema_ref"])
         if item["protobuf_type"] is not None:
-            package, message = item["protobuf_type"].rsplit(".", 1)
-            require(f"package {package};" in proto_text and re.search(
-                rf"\bmessage\s+{re.escape(message)}\b", proto_text
-            ) is not None, f"{item['name']}: protobuf type does not resolve")
+            require(item["protobuf_type"] in proto_types, f"{item['name']}: protobuf type does not resolve")
 
     forbidden_fields = {"minor_units", "currency", "ledger_delta", "event_type"}
     for path in sorted(AGENT.glob("*.schema.json")):
@@ -225,7 +209,6 @@ def validate_fixtures(catalog: dict[str, Any], registry: Registry) -> None:
 
     discovery_schema = read_json(AGENT / "discovery.schema.json")
     envelope_schema = read_json(AGENT / "envelope.schema.json")
-    a2a_schema = read_json(AGENT / "a2a-extension.schema.json")
     audit_schema = read_json(AGENT / "audit.schema.json")
 
     mcp = read_json(FIXTURES / "mcp-discovery.json")
@@ -250,33 +233,23 @@ def validate_fixtures(catalog: dict[str, Any], registry: Registry) -> None:
     tool_call = read_json(FIXTURES / "mcp-tool-call.json")
     arguments = tool_call["params"]["arguments"]
     outcome = tool_call["result"]["structuredContent"]
-    validate(arguments, validation_schema("operations.schema.json#/$defs/resourceLookupInput"),
-             registry, "MCP tool arguments")
+    lookup_schema = local_schema("operations.schema.json#/$defs/resourceLookupInput")
+    validate(arguments, lookup_schema, registry, "MCP tool arguments")
     validate(outcome, envelope_schema, registry, "MCP tool outcome")
-    require(digest(arguments) == outcome["request_digest"], "MCP request digest mismatch")
-    require(digest(outcome["payload"]) == outcome["result_digest"], "MCP result digest mismatch")
 
     mapping = read_json(FIXTURES / "a2a-task-artifact.json")
     validate(mapping["request_part"],
-             validation_schema("a2a-extension.schema.json#/$defs/typedDataPart"), registry,
+             local_schema("a2a-extension.schema.json#/$defs/typedDataPart"), registry,
              "A2A typed request")
     validate(mapping["completed_task"],
-             validation_schema("a2a-extension.schema.json#/$defs/completedTask"), registry,
+             local_schema("a2a-extension.schema.json#/$defs/completedTask"), registry,
              "A2A completed task")
-    artifact = mapping["completed_task"]["artifacts"][0]
-    raw = base64.b64decode(artifact["parts"][0]["raw"], validate=True)
-    require(raw == canonicalize(outcome["payload"]), "A2A artifact changed typed result bytes")
 
     validation = read_json(FIXTURES / "structured-validation.json")
-    errors = list(Draft202012Validator(
-        validation_schema("operations.schema.json#/$defs/resourceLookupInput"), registry=registry
-    ).iter_errors(validation["arguments"]))
-    require(bool(errors), "structured-validation input unexpectedly validates")
+    lookup = Draft202012Validator(lookup_schema, registry=registry)
+    require(not lookup.is_valid(validation["arguments"]),
+            "structured-validation input unexpectedly validates")
     validate(validation["outcome"], envelope_schema, registry, "structured validation outcome")
-    require(digest(validation["arguments"]) == validation["outcome"]["request_digest"],
-            "validation request digest mismatch")
-    require(digest(validation["outcome"]["error"]) == validation["outcome"]["result_digest"],
-            "validation error digest mismatch")
     require(validation["must_execute"] is False, "invalid request must execute")
 
     mismatch = read_json(FIXTURES / "version-mismatch.json")
@@ -294,8 +267,6 @@ def validate_fixtures(catalog: dict[str, Any], registry: Registry) -> None:
             "duplicate mutation was not rejected without append")
 
     hostile = read_json(FIXTURES / "hostile-metadata.json")
-    require(digest(hostile["typed_request"]["arguments"]) ==
-            hostile["expected"]["arguments_digest"], "hostile metadata changed typed arguments")
     require(hostile["expected"]["credential_tenant_hash"] ==
             hostile["credential_context"]["tenant_hash"], "metadata overrode credential tenant")
     require(hostile["expected"]["operation"] == hostile["typed_request"]["operation"],
@@ -306,15 +277,6 @@ def validate_fixtures(catalog: dict[str, Any], registry: Registry) -> None:
             "hostile metadata was granted authority")
 
     byte_fixture = read_json(FIXTURES / "byte-preserving-decision.json")
-    source = read_json(ROOT / byte_fixture["source"])
-    expected = canonicalize(source)
-    require(byte_fixture["canonical_digest"] == digest(source), "decision digest mismatch")
-    require(base64.b64decode(byte_fixture["canonical_base64"], validate=True) == expected,
-            "canonical decision bytes mismatch")
-    require(base64.b64decode(byte_fixture["mcp_resource"]["blob"], validate=True) == expected,
-            "MCP resource changed decision bytes")
-    require(base64.b64decode(byte_fixture["a2a_artifact_part"]["raw"], validate=True) == expected,
-            "A2A artifact changed decision bytes")
     read_fixture = read_json(FIXTURES / "mcp-resource-read.json")
     require(read_fixture["source"] == byte_fixture["source"]
             and read_fixture["expected_byte_equality"] is True,

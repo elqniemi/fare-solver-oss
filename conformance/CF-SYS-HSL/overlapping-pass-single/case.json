@@ -1,0 +1,9 @@
+{
+  "format_version": "1",
+  "family": "CF-SYS-HSL",
+  "case": "overlapping-pass-single",
+  "taxonomy_ids": ["J-03", "P-02", "P-17", "W-01"],
+  "description": "A day pass and an overlapping single each need a purchase step linked to their own debit.",
+  "evaluation_at": "2026-06-10T15:00:00+03:00",
+  "expected_decision_digest": "sha256:fd006408e54e2291566e05b40e85574df53c45290d67b7a76a5b858d0dc2a797"
+}

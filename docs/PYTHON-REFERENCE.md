@@ -325,6 +325,14 @@ Property.
 def ir(self) -> bytes
 ```
 
+### `Policy.prepare_requests`
+
+Method.
+
+```python
+def prepare_requests(self) -> None
+```
+
 ### `Policy.save_ir`
 
 Method.
@@ -679,6 +687,12 @@ def to_dict(self) -> dict[str, Any]
 
 ```python
 def solve(policy: Policy, events: Sequence[Event], *, at: str | datetime, snapshot: bytes | None=..., price_epochs: Sequence[object]=...) -> Decision
+```
+
+## `solve_request`
+
+```python
+def solve_request(policy: Policy, request: bytes) -> bytes
 ```
 
 ## `simulate`

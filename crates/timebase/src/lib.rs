@@ -6,10 +6,11 @@
 #![forbid(unsafe_code)]
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::hash::{Hash, Hasher};
+use std::sync::{LazyLock, OnceLock};
 
 const SECONDS_PER_DAY: i64 = 86_400;
 
@@ -486,190 +487,162 @@ struct Transition {
     offset_after: i32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ZoneData<'a> {
-    name: &'a str,
+struct ZoneData {
+    name: &'static str,
     initial_offset: i32,
-    transitions: &'a [u8],
-    transition_count: u32,
     valid_from_utc: i64,
     valid_until_utc: i64,
+    packed: &'static [u8],
+    rules: OnceLock<ZoneRules>,
 }
 
-impl<'a> ZoneData<'a> {
-    fn transitions(self) -> Result<TransitionIter<'a>, TimeError> {
-        let expected_length = usize::try_from(self.transition_count)
-            .map_err(|_| TimeError::InvalidEmbeddedTzdb)?
-            .checked_mul(12)
-            .ok_or(TimeError::InvalidEmbeddedTzdb)?;
-        if self.transitions.len() != expected_length {
-            return Err(TimeError::InvalidEmbeddedTzdb);
-        }
-        Ok(TransitionIter {
-            chunks: self.transitions.chunks_exact(12),
+struct ZoneRules {
+    transitions: Vec<Transition>,
+    offsets: Vec<i32>,
+}
+
+impl ZoneData {
+    // Decode only the zones used by the policy. Each pack record is exactly 12 bytes.
+    fn rules(&self) -> &ZoneRules {
+        self.rules.get_or_init(|| {
+            let mut offsets = vec![self.initial_offset];
+            let transitions = self
+                .packed
+                .chunks_exact(12)
+                .map(|bytes| {
+                    let at_utc = i64::from_be_bytes([
+                        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6],
+                        bytes[7],
+                    ]);
+                    let offset_after =
+                        i32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+                    if !offsets.contains(&offset_after) {
+                        offsets.push(offset_after);
+                    }
+                    Transition {
+                        at_utc,
+                        offset_after,
+                    }
+                })
+                .collect();
+            offsets.sort_unstable();
+            ZoneRules {
+                transitions,
+                offsets,
+            }
         })
     }
-}
 
-struct TransitionIter<'a> {
-    chunks: std::slice::ChunksExact<'a, u8>,
-}
-
-impl Iterator for TransitionIter<'_> {
-    type Item = Transition;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let bytes = self.chunks.next()?;
-        // `chunks_exact(12)` proves every indexed byte exists.
-        let at_utc = i64::from_be_bytes([
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-        ]);
-        let offset_after = i32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
-        Some(Transition {
-            at_utc,
-            offset_after,
-        })
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.chunks.size_hint()
+    fn offset_at(&self, instant: Instant) -> Result<UtcOffset, TimeError> {
+        let seconds = instant.unix_seconds();
+        ensure_in_horizon(self, seconds)?;
+        let transitions = &self.rules().transitions;
+        let end = transitions.partition_point(|transition| transition.at_utc <= seconds);
+        let offset = transitions[..end]
+            .last()
+            .map_or(self.initial_offset, |t| t.offset_after);
+        UtcOffset::from_seconds(offset)
     }
 }
 
-impl ExactSizeIterator for TransitionIter<'_> {}
+struct PackCursor(&'static [u8]);
 
-struct PackCursor<'a> {
-    bytes: &'a [u8],
-    position: usize,
-}
-
-impl<'a> PackCursor<'a> {
-    const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, position: 0 }
-    }
-
-    fn take(&mut self, length: usize) -> Result<&'a [u8], TimeError> {
-        let end = self
-            .position
-            .checked_add(length)
+impl PackCursor {
+    fn take(&mut self, length: usize) -> Result<&'static [u8], TimeError> {
+        let (bytes, rest) = self
+            .0
+            .split_at_checked(length)
             .ok_or(TimeError::InvalidEmbeddedTzdb)?;
-        let result = self
-            .bytes
-            .get(self.position..end)
-            .ok_or(TimeError::InvalidEmbeddedTzdb)?;
-        self.position = end;
-        Ok(result)
+        self.0 = rest;
+        Ok(bytes)
     }
 
-    fn read_u8(&mut self) -> Result<u8, TimeError> {
-        self.take(1)?
-            .first()
-            .copied()
-            .ok_or(TimeError::InvalidEmbeddedTzdb)
+    fn read<const N: usize>(&mut self) -> Result<[u8; N], TimeError> {
+        self.take(N)?
+            .try_into()
+            .map_err(|_| TimeError::InvalidEmbeddedTzdb)
     }
 
-    fn read_u16(&mut self) -> Result<u16, TimeError> {
-        Ok(u16::from_be_bytes(
-            self.take(2)?
-                .try_into()
-                .map_err(|_| TimeError::InvalidEmbeddedTzdb)?,
-        ))
-    }
-
-    fn read_u32(&mut self) -> Result<u32, TimeError> {
-        Ok(u32::from_be_bytes(
-            self.take(4)?
-                .try_into()
-                .map_err(|_| TimeError::InvalidEmbeddedTzdb)?,
-        ))
-    }
-
-    fn read_i32(&mut self) -> Result<i32, TimeError> {
-        Ok(i32::from_be_bytes(
-            self.take(4)?
-                .try_into()
-                .map_err(|_| TimeError::InvalidEmbeddedTzdb)?,
-        ))
-    }
-
-    fn read_i64(&mut self) -> Result<i64, TimeError> {
-        Ok(i64::from_be_bytes(
-            self.take(8)?
-                .try_into()
-                .map_err(|_| TimeError::InvalidEmbeddedTzdb)?,
-        ))
-    }
-
-    fn read_string(&mut self) -> Result<&'a str, TimeError> {
-        let length = usize::from(self.read_u16()?);
+    fn read_string(&mut self) -> Result<&'static str, TimeError> {
+        let length = usize::from(u16::from_be_bytes(self.read()?));
         std::str::from_utf8(self.take(length)?).map_err(|_| TimeError::InvalidEmbeddedTzdb)
     }
 }
 
-fn lookup_zone(
-    pack: &'static [u8],
-    requested_zone: &str,
-    alias_depth: u8,
-) -> Result<ZoneData<'static>, TimeError> {
-    if alias_depth > 16 {
+enum ZoneEntry {
+    Zone(ZoneData),
+    Alias(&'static str),
+}
+
+type ZoneIndex = BTreeMap<&'static str, ZoneEntry>;
+
+fn index_pack(pack: &'static [u8]) -> Result<ZoneIndex, TimeError> {
+    let mut cursor = PackCursor(pack);
+    if cursor.read()? != *b"FSTZDB1\0" {
         return Err(TimeError::InvalidEmbeddedTzdb);
     }
-    let mut cursor = PackCursor::new(pack);
-    if cursor.take(PACK_MAGIC.len())? != PACK_MAGIC {
-        return Err(TimeError::InvalidEmbeddedTzdb);
-    }
-    let entry_count = cursor.read_u32()?;
-    for _ in 0..entry_count {
+    let mut zones = ZoneIndex::new();
+    for _ in 0..u32::from_be_bytes(cursor.read()?) {
         let name = cursor.read_string()?;
-        match cursor.read_u8()? {
-            0 => {
-                let initial_offset = cursor.read_i32()?;
-                let valid_from_utc = cursor.read_i64()?;
-                let valid_until_utc = cursor.read_i64()?;
-                let transition_count = cursor.read_u32()?;
-                let transition_length = usize::try_from(transition_count)
+        let entry = match cursor.read()? {
+            [0] => {
+                let initial_offset = i32::from_be_bytes(cursor.read()?);
+                let valid_from_utc = i64::from_be_bytes(cursor.read()?);
+                let valid_until_utc = i64::from_be_bytes(cursor.read()?);
+                if valid_from_utc >= valid_until_utc {
+                    return Err(TimeError::InvalidEmbeddedTzdb);
+                }
+                let length = usize::try_from(u32::from_be_bytes(cursor.read()?))
                     .map_err(|_| TimeError::InvalidEmbeddedTzdb)?
                     .checked_mul(12)
                     .ok_or(TimeError::InvalidEmbeddedTzdb)?;
-                let transitions = cursor.take(transition_length)?;
-                if name == requested_zone {
-                    if valid_from_utc >= valid_until_utc {
-                        return Err(TimeError::InvalidEmbeddedTzdb);
-                    }
-                    return Ok(ZoneData {
-                        name,
-                        initial_offset,
-                        transitions,
-                        transition_count,
-                        valid_from_utc,
-                        valid_until_utc,
-                    });
-                }
+                ZoneEntry::Zone(ZoneData {
+                    name,
+                    initial_offset,
+                    valid_from_utc,
+                    valid_until_utc,
+                    packed: cursor.take(length)?,
+                    rules: OnceLock::new(),
+                })
             }
-            1 => {
-                let target = cursor.read_string()?;
-                if name == requested_zone {
-                    return lookup_zone(pack, target, alias_depth + 1);
-                }
-            }
+            [1] => ZoneEntry::Alias(cursor.read_string()?),
             _ => return Err(TimeError::InvalidEmbeddedTzdb),
-        }
+        };
+        zones.insert(name, entry);
     }
-    Err(TimeError::UnknownTimeZone(requested_zone.to_owned()))
+    Ok(zones)
 }
 
-const PACK_MAGIC: &[u8; 8] = b"FSTZDB1\0";
-const TZDATA_2024A: &[u8] = include_bytes!("../tzdb/tzdata2024a.bin");
-const TZDATA_2026A: &[u8] = include_bytes!("../tzdb/tzdata2026a.bin");
+static TZDATA_2024A: LazyLock<Result<ZoneIndex, TimeError>> =
+    LazyLock::new(|| index_pack(include_bytes!("../tzdb/tzdata2024a.bin")));
+static TZDATA_2026A: LazyLock<Result<ZoneIndex, TimeError>> =
+    LazyLock::new(|| index_pack(include_bytes!("../tzdb/tzdata2026a.bin")));
 
 /// A selected immutable subset of an embedded timezone database release.
 ///
 /// Each zone carries an explicit exact-data horizon. Queries outside that horizon fail rather
 /// than extending the last known offset.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct TimeZoneDatabase {
     version: &'static str,
-    pack: &'static [u8],
+    zones: &'static ZoneIndex,
+}
+
+// Cache initialization is not part of a database's identity.
+impl PartialEq for TimeZoneDatabase {
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version
+    }
+}
+
+impl Eq for TimeZoneDatabase {}
+
+impl fmt::Debug for TimeZoneDatabase {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TimeZoneDatabase")
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TimeZoneDatabase {
@@ -682,11 +655,11 @@ impl TimeZoneDatabase {
         match version {
             "2024a" => Ok(Self {
                 version: "2024a",
-                pack: TZDATA_2024A,
+                zones: TZDATA_2024A.as_ref().map_err(Clone::clone)?,
             }),
             "2026a" => Ok(Self {
                 version: "2026a",
-                pack: TZDATA_2026A,
+                zones: TZDATA_2026A.as_ref().map_err(Clone::clone)?,
             }),
             _ => Err(TimeError::UnknownTzdbVersion(version.to_owned())),
         }
@@ -711,16 +684,7 @@ impl TimeZoneDatabase {
     /// Returns a typed error when the zone is absent, the instant is outside its exact-data
     /// horizon, or its stored offset is invalid.
     pub fn offset_at(self, zone: &str, instant: Instant) -> Result<UtcOffset, TimeError> {
-        let data = self.zone(zone)?;
-        ensure_in_horizon(data, instant.unix_seconds())?;
-        let mut offset = data.initial_offset;
-        for transition in data.transitions()? {
-            if instant.unix_seconds() < transition.at_utc {
-                break;
-            }
-            offset = transition.offset_after;
-        }
-        UtcOffset::from_seconds(offset)
+        self.zone(zone)?.offset_at(instant)
     }
 
     /// Convert an absolute instant to a local wall time using the selected tzdb release.
@@ -755,9 +719,8 @@ impl TimeZoneDatabase {
     ) -> Result<Instant, TimeError> {
         let data = self.zone(zone)?;
         let local_seconds = date_time_to_epoch(local)?;
-        let offsets = possible_offsets(data)?;
         let mut matches = Vec::new();
-        for offset_seconds in offsets {
+        for &offset_seconds in &data.rules().offsets {
             let unix_seconds = local_seconds
                 .checked_sub(i64::from(offset_seconds))
                 .ok_or(TimeError::ArithmeticOverflow)?;
@@ -767,7 +730,7 @@ impl TimeZoneDatabase {
                 local.time().nanosecond(),
                 source_offset,
             )?;
-            if self.offset_at(zone, candidate)? == source_offset {
+            if data.offset_at(candidate)? == source_offset {
                 matches.push(candidate);
             }
         }
@@ -784,8 +747,15 @@ impl TimeZoneDatabase {
         }
     }
 
-    fn zone(self, zone: &str) -> Result<ZoneData<'static>, TimeError> {
-        lookup_zone(self.pack, zone, 0)
+    fn zone(self, mut zone: &str) -> Result<&'static ZoneData, TimeError> {
+        for _ in 0..=16 {
+            match self.zones.get(zone) {
+                Some(ZoneEntry::Zone(data)) => return Ok(data),
+                Some(ZoneEntry::Alias(target)) => zone = target,
+                None => return Err(TimeError::UnknownTimeZone(zone.to_owned())),
+            }
+        }
+        Err(TimeError::InvalidEmbeddedTzdb)
     }
 }
 
@@ -937,18 +907,7 @@ pub fn add_years(
     add_months(date, months, clamping)
 }
 
-fn possible_offsets(zone: ZoneData<'_>) -> Result<Vec<i32>, TimeError> {
-    let mut offsets = vec![zone.initial_offset];
-    for transition in zone.transitions()? {
-        if !offsets.contains(&transition.offset_after) {
-            offsets.push(transition.offset_after);
-        }
-    }
-    offsets.sort_unstable();
-    Ok(offsets)
-}
-
-fn ensure_in_horizon(zone: ZoneData<'_>, unix_seconds: i64) -> Result<(), TimeError> {
+fn ensure_in_horizon(zone: &ZoneData, unix_seconds: i64) -> Result<(), TimeError> {
     let before_start = unix_seconds < zone.valid_from_utc;
     let at_or_after_end = unix_seconds >= zone.valid_until_utc;
     if before_start || at_or_after_end {
@@ -964,7 +923,7 @@ fn ensure_in_horizon(zone: ZoneData<'_>, unix_seconds: i64) -> Result<(), TimeEr
 }
 
 fn resolve_nonexistent(
-    zone: ZoneData<'_>,
+    zone: &ZoneData,
     local_seconds: i64,
     nanosecond: u32,
     resolution: LocalTimeResolution,
@@ -974,7 +933,7 @@ fn resolve_nonexistent(
     }
 
     let mut offset_before = zone.initial_offset;
-    for transition in zone.transitions()? {
+    for transition in &zone.rules().transitions {
         let offset_after = transition.offset_after;
         if offset_after > offset_before {
             let gap_start = transition
@@ -1450,6 +1409,34 @@ mod tests {
             later_calendar.service_date_at(inside_earlier_only)?,
             LocalDate::new(2026, 10, 24)?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn embedded_transitions_take_effect_at_the_exact_second() -> Result<(), TimeError> {
+        for &version in TimeZoneDatabase::embedded_versions() {
+            let db = TimeZoneDatabase::load(version)?;
+            for name in db.zones.keys() {
+                let zone = db.zone(name)?;
+                if zone.name != *name {
+                    continue;
+                }
+                let mut previous = zone.initial_offset;
+                for change in &zone.rules().transitions {
+                    let at = |second| {
+                        Instant::from_unix_timestamp(second, 0, UtcOffset::from_seconds(0)?)
+                    };
+                    if change.at_utc > zone.valid_from_utc {
+                        assert_eq!(zone.offset_at(at(change.at_utc - 1)?)?.seconds(), previous);
+                    }
+                    assert_eq!(
+                        zone.offset_at(at(change.at_utc)?)?.seconds(),
+                        change.offset_after
+                    );
+                    previous = change.offset_after;
+                }
+            }
+        }
         Ok(())
     }
 

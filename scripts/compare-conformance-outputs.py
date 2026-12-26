@@ -60,22 +60,17 @@ def mismatch(label: str, filename: str, expected: bytes, actual: bytes) -> NoRet
 def compare(corpus: Path, native_directory: Path, wasm_directory: Path) -> int:
     """Require expected, native, and Wasm outputs to be byte-identical."""
     expected = expected_outputs(corpus)
-    native = runner_outputs(native_directory)
-    wasm = runner_outputs(wasm_directory)
-    expected_names = set(expected)
-    for label, outputs in (("native", native), ("wasm", wasm)):
-        if set(outputs) != expected_names:
+    runs = (("native", runner_outputs(native_directory)), ("wasm", runner_outputs(wasm_directory)))
+    for label, outputs in runs:
+        if outputs.keys() != expected.keys():
             raise GateError(
-                f"{label}: output set differs; missing={sorted(expected_names - set(outputs))}, "
-                f"extra={sorted(set(outputs) - expected_names)}"
+                f"{label}: output set differs; missing={sorted(expected.keys() - outputs.keys())}, "
+                f"extra={sorted(outputs.keys() - expected.keys())}"
             )
-    for filename, expected_bytes in expected.items():
-        if native[filename] != expected_bytes:
-            mismatch("native", filename, expected_bytes, native[filename])
-        if wasm[filename] != expected_bytes:
-            mismatch("wasm", filename, expected_bytes, wasm[filename])
-        if native[filename] != wasm[filename]:
-            mismatch("native-vs-wasm", filename, native[filename], wasm[filename])
+    for filename, reference in expected.items():
+        for label, outputs in runs:
+            if outputs[filename] != reference:
+                mismatch(label, filename, reference, outputs[filename])
     return len(expected)
 
 

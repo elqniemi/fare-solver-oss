@@ -1,0 +1,11 @@
+{
+  "route_id": "demo-journey",
+  "origin": {"id": "origin", "lat": 60.170, "lon": 24.935},
+  "destination": {"id": "destination", "lat": 60.177, "lon": 24.832},
+  "time": {"datetime": "2026-06-10T07:50:00+03:00"},
+  "modes": {
+    "access": ["walk"],
+    "egress": ["walk"],
+    "transit": ["bus", "tram", "subway", "rail", "ferry"]
+  }
+}

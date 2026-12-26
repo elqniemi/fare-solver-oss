@@ -1,0 +1,27 @@
+query ScheduledJourney {
+  planConnection(
+    origin: {location: {coordinate: {latitude: 60.170, longitude: 24.935}}}
+    destination: {location: {coordinate: {latitude: 60.177, longitude: 24.832}}}
+    dateTime: {earliestDeparture: "2026-06-10T07:50:00+03:00"}
+    preferences: {transit: {timetable: {excludeRealTimeUpdates: true}}}
+    first: 1
+  ) {
+    routingErrors { code }
+    edges {
+      node {
+        legs {
+          mode
+          transitLeg
+          interlineWithPreviousLeg
+          tripOnServiceDate { realTimeTripState { canceled } }
+          route { gtfsId }
+          trip { gtfsId }
+          from { stop { gtfsId } }
+          to { stop { gtfsId } }
+          start { scheduledTime }
+          end { scheduledTime }
+        }
+      }
+    }
+  }
+}

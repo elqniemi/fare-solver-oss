@@ -85,6 +85,17 @@ fs.engine_version()        # "1.0.0"; fs.engine_artifact_digest() -> wasm-equiva
 fs.conformance.run("path/to/conformance")   # verify an install reproduces the corpus
 ```
 
+### Stateless boarding quotes
+
+`fs.solve_request(policy: Policy, request: bytes) -> bytes` validates an
+[edge request](../spec/edge.md) and returns canonical provisional Decision bytes.
+The Rust call releases the GIL and shares only the immutable policy. It raises
+`fs.Error` with the [numeric boundary code](../spec/ffi.md) on rejection.
+The caller owns persistence and replay. Network access is optional and external
+to the wheel. Call `policy.prepare_requests()` at worker startup to load the
+executable policy, service calendars and shared event validator before readiness.
+This operation is idempotent and reports setup failures as `fs.Error`.
+
 ### Exceptions
 
 ```text

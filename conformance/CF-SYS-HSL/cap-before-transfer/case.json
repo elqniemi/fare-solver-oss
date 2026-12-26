@@ -1,0 +1,9 @@
+{
+  "format_version": "1",
+  "family": "CF-SYS-HSL",
+  "case": "cap-before-transfer",
+  "taxonomy_ids": ["C-05", "J-03", "P-02", "W-01"],
+  "description": "A clipped purchase before the service-day cutoff can cover a later boarding at less cost.",
+  "evaluation_at": "2026-06-11T05:00:00+03:00",
+  "expected_decision_digest": "sha256:c0676211f5f5f924a9010ade6318afa1fd4ac5f2f9656db9d56897dbdeff063c"
+}

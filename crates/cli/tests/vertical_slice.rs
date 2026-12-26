@@ -36,49 +36,28 @@ fn help_lists_complete_command_surface() {
 }
 
 #[test]
-fn solve_and_explain_emit_exact_json() {
-    let common = [
-        case_file("policy.json"),
-        case_file("events.json"),
-        PathBuf::from("--at"),
-        PathBuf::from("2026-03-10T08:30:00+02:00"),
-    ];
-    let solved = match Command::new(env!("CARGO_BIN_EXE_fare"))
-        .arg("solve")
-        .args(&common)
-        .output()
-    {
-        Ok(output) => output,
-        Err(error) => panic!("fare solve failed: {error}"),
-    };
-    assert!(
-        solved.status.success(),
-        "{}",
-        String::from_utf8_lossy(&solved.stderr)
-    );
-    let decision: serde_json::Value = match serde_json::from_slice(&solved.stdout) {
-        Ok(value) => value,
-        Err(error) => panic!("solve output was not JSON: {error}"),
-    };
-    assert_eq!(
-        decision["settlement_instruction"]["amount"]["minor_units"],
-        300
-    );
-
-    let explained = match Command::new(env!("CARGO_BIN_EXE_fare"))
-        .arg("explain")
-        .args(&common)
-        .output()
-    {
-        Ok(output) => output,
-        Err(error) => panic!("fare explain failed: {error}"),
-    };
-    assert!(explained.status.success());
-    let explanation: serde_json::Value = match serde_json::from_slice(&explained.stdout) {
-        Ok(value) => value,
-        Err(error) => panic!("explain output was not JSON: {error}"),
-    };
-    assert_eq!(explanation, decision["explanation"]);
+fn solve_and_explain_emit_exact_json_from_file_or_stdin() -> Result<(), Box<dyn std::error::Error>>
+{
+    let expected: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(case_file("expected-decision.json"))?)?;
+    for (command, value) in [("solve", &expected), ("explain", &expected["explanation"])] {
+        for input in [case_file("events.json"), PathBuf::from("-")] {
+            let output = Command::new(env!("CARGO_BIN_EXE_fare"))
+                .arg(command)
+                .arg(case_file("policy.json"))
+                .arg(input)
+                .args(["--at", "2026-03-10T08:30:00+02:00"])
+                .stdin(std::fs::File::open(case_file("events.json"))?)
+                .output()?;
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(output.stdout, format!("{value}\n").as_bytes());
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -97,6 +76,9 @@ fn conformance_command_executes_complete_corpus() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "conformance: 30 cases passed\n"
+        format!(
+            "conformance: {} cases passed\n",
+            fare_solver_conformance::embedded_cases().len()
+        )
     );
 }

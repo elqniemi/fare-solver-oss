@@ -1,8 +1,10 @@
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
-use base64::Engine as _;
+use crate::decision::{self, EntryKind};
+use crate::events::Input;
+use crate::m1::{decode_ir, digest_bytes, validate_time, IrPolicy};
+use crate::EngineError;
 use fare_solver_proto_smoke::v1::{
     self, fare_event, solve_response, CompiledPolicyInput, CoverageStatus, Decision,
     DecisionEntitlement, DecisionMoneyAmount, EngineError as ProtoEngineError, EventType,
@@ -10,12 +12,8 @@ use fare_solver_proto_smoke::v1::{
     LedgerEntryType, PeriodTotal, PlanStep, SettlementInstruction, SolveRequest, SolveResponse,
     SolverProfile,
 };
+use prost::encoding::{decode_key, DecodeContext, WireType};
 use prost::Message;
-use serde::Deserialize;
-use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
-
-use crate::{solve_ir, EngineError};
 
 /// Supported engine-boundary ABI major.
 pub const ABI_MAJOR: u32 = 1;
@@ -80,11 +78,8 @@ impl ResponseError {
 /// Returns [`BoundaryError::InvalidProtobuf`] for malformed or ambiguous wire bytes and
 /// [`BoundaryError::Serialization`] if the complete response cannot be encoded.
 pub fn solve(request_bytes: &[u8]) -> Result<Vec<u8>, BoundaryError> {
-    reject_duplicate_request_fields(request_bytes)?;
-    let request = SolveRequest::decode(request_bytes)
-        .map_err(|error| BoundaryError::InvalidProtobuf(error.to_string()))?;
-    let request_id = request.request_id.clone();
-    let outcome = match execute_request(request) {
+    let request = decode_request(request_bytes)?;
+    let outcome = match execute_request(&request) {
         Ok(decision) => solve_response::Outcome::Decision(decision),
         Err(error) => solve_response::Outcome::Error(ProtoEngineError {
             code: error.code.into(),
@@ -94,17 +89,13 @@ pub fn solve(request_bytes: &[u8]) -> Result<Vec<u8>, BoundaryError> {
     };
     let response = SolveResponse {
         schema_version: "1".to_owned(),
-        request_id,
+        request_id: request.request_id,
         outcome: Some(outcome),
     };
-    let mut output = Vec::with_capacity(response.encoded_len());
-    response
-        .encode(&mut output)
-        .map_err(|error| BoundaryError::Serialization(error.to_string()))?;
-    Ok(output)
+    Ok(response.encode_to_vec())
 }
 
-fn execute_request(request: SolveRequest) -> Result<Decision, ResponseError> {
+fn execute_request(request: &SolveRequest) -> Result<Decision, ResponseError> {
     if request.schema_version != "1" {
         return Err(ResponseError::new(
             FareErrorCode::UnsupportedSchemaVersion,
@@ -146,31 +137,30 @@ fn execute_request(request: SolveRequest) -> Result<Decision, ResponseError> {
         ));
     }
 
-    let policy = request.policy.ok_or_else(|| {
+    let policy = request.policy.as_ref().ok_or_else(|| {
         ResponseError::new(
             FareErrorCode::InvalidArgument,
             "compiled policy is required",
         )
     })?;
-    validate_policy_input(&policy)?;
-    let events = request
-        .events
-        .into_iter()
-        .map(event_to_json)
-        .collect::<Result<Vec<_>, _>>()?;
-    let events_json = serde_json::to_vec(&events)
-        .map_err(|error| ResponseError::new(FareErrorCode::Internal, error.to_string()))?;
-    let decision_json = solve_ir(
-        &policy.compiled_ir,
-        &policy.authored_policy_digest,
-        &events_json,
-        &request.evaluation_time,
-    )
-    .map_err(|error| engine_response_error(&error))?;
-    decision_from_json(&decision_json)
+    validate_policy_identity(policy)?;
+    let ir = decode_ir(&policy.compiled_ir);
+    validate_header(policy, ir.as_ref().ok())?;
+    request.events.iter().try_for_each(validate_event)?;
+    validate_time(&request.evaluation_time).map_err(|error| engine_response_error(&error))?;
+    let ir = ir.map_err(|error| engine_response_error(&error))?;
+    ir.check_digest(&policy.authored_policy_digest)
+        .map_err(|error| engine_response_error(&error))?;
+    let decision = ir
+        .solve_inputs(
+            request.events.iter().map(Input::Protobuf),
+            &policy.compiled_ir_digest,
+        )
+        .map_err(|error| engine_response_error(&error))?;
+    project_decision(decision)
 }
 
-fn validate_policy_input(policy: &CompiledPolicyInput) -> Result<(), ResponseError> {
+fn validate_policy_identity(policy: &CompiledPolicyInput) -> Result<(), ResponseError> {
     if policy.policy_schema_version != "1.0" {
         return Err(ResponseError::new(
             FareErrorCode::UnsupportedSchemaVersion,
@@ -189,24 +179,34 @@ fn validate_policy_input(policy: &CompiledPolicyInput) -> Result<(), ResponseErr
             "compiled IR does not match compiled_ir_digest",
         ));
     }
-    let body = policy
-        .compiled_ir
-        .strip_prefix(b"FSIR\0\x01")
-        .ok_or_else(|| {
-            ResponseError::new(
-                FareErrorCode::PolicyInvalid,
-                "compiled IR prefix is invalid",
-            )
-        })?;
-    let ir: Value = serde_json::from_slice(body)
-        .map_err(|error| ResponseError::new(FareErrorCode::PolicyInvalid, error.to_string()))?;
-    if ir.get("profile").and_then(Value::as_str) != Some("real-time-m1") {
-        return Err(ResponseError::new(
-            FareErrorCode::OutOfProfile,
-            "compiled IR profile is not real-time-m1",
-        ));
-    }
-    if ir.get("tzdb_version").and_then(Value::as_str) != Some(policy.tzdb_version.as_str()) {
+    Ok(())
+}
+
+// The ABI classifies header failures before event and executable-body failures.
+// Only malformed or unsupported IR needs a separate look at the header.
+fn validate_header(
+    policy: &CompiledPolicyInput,
+    ir: Option<&IrPolicy>,
+) -> Result<(), ResponseError> {
+    let invalid = || ResponseError::new(FareErrorCode::PolicyInvalid, "invalid compiled IR");
+    let header: serde_json::Value;
+    let tzdb_version = if let Some(ir) = ir {
+        Some(ir.tzdb_version.as_str())
+    } else {
+        let body = policy
+            .compiled_ir
+            .strip_prefix(crate::m1::IR_PREFIX)
+            .ok_or_else(invalid)?;
+        header = serde_json::from_slice(body).map_err(|_| invalid())?;
+        if header["profile"] != "real-time-m1" {
+            return Err(ResponseError::new(
+                FareErrorCode::OutOfProfile,
+                "compiled IR profile is not real-time-m1",
+            ));
+        }
+        header["tzdb_version"].as_str()
+    };
+    if tzdb_version != Some(&policy.tzdb_version) {
         return Err(ResponseError::new(
             FareErrorCode::PolicyDigestMismatch,
             "compiled IR tzdb_version differs from policy input",
@@ -223,26 +223,28 @@ fn valid_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-fn digest_bytes(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    format!("sha256:{digest:x}")
+impl EngineError {
+    /// Stable numeric category shared with the C, WebAssembly and Python boundaries.
+    #[must_use]
+    pub fn boundary_code(&self) -> FareErrorCode {
+        match self.code() {
+            "POLICY_INVALID" => FareErrorCode::PolicyInvalid,
+            "POLICY_DIGEST_MISMATCH" => FareErrorCode::PolicyDigestMismatch,
+            "EVENT_INVALID" | "EVENT_ID_COLLISION" => FareErrorCode::EventInvalid,
+            "OUT_OF_PROFILE" => FareErrorCode::OutOfProfile,
+            "FUEL_EXHAUSTED" => FareErrorCode::FuelExhausted,
+            "ARITHMETIC_OVERFLOW" | "MONEY_OVERFLOW" => FareErrorCode::ArithmeticOverflow,
+            "INVALID_EVALUATION_TIME" | "INVALID_ARGUMENT" => FareErrorCode::InvalidArgument,
+            _ => FareErrorCode::Internal,
+        }
+    }
 }
 
 fn engine_response_error(error: &EngineError) -> ResponseError {
-    let code = match error.code() {
-        "POLICY_INVALID" => FareErrorCode::PolicyInvalid,
-        "POLICY_DIGEST_MISMATCH" => FareErrorCode::PolicyDigestMismatch,
-        "EVENT_INVALID" | "EVENT_ID_COLLISION" => FareErrorCode::EventInvalid,
-        "OUT_OF_PROFILE" => FareErrorCode::OutOfProfile,
-        "FUEL_EXHAUSTED" => FareErrorCode::FuelExhausted,
-        "ARITHMETIC_OVERFLOW" | "MONEY_OVERFLOW" => FareErrorCode::ArithmeticOverflow,
-        "INVALID_EVALUATION_TIME" | "INVALID_ARGUMENT" => FareErrorCode::InvalidArgument,
-        _ => FareErrorCode::Internal,
-    };
-    ResponseError::new(code, error.to_string())
+    ResponseError::new(error.boundary_code(), error.to_string())
 }
 
-fn event_to_json(event: FareEvent) -> Result<Value, ResponseError> {
+fn validate_event(event: &FareEvent) -> Result<(), ResponseError> {
     if event.schema_version != "1" {
         return Err(ResponseError::new(
             FareErrorCode::UnsupportedSchemaVersion,
@@ -251,98 +253,42 @@ fn event_to_json(event: FareEvent) -> Result<Value, ResponseError> {
     }
     let event_type = EventType::try_from(event.event_type)
         .map_err(|_| ResponseError::new(FareErrorCode::EventInvalid, "unknown event_type value"))?;
-    let detail = event.detail.ok_or_else(|| {
+    let detail = event.detail.as_ref().ok_or_else(|| {
         ResponseError::new(FareErrorCode::EventInvalid, "event detail is required")
     })?;
-    if detail_type(&detail) != event_type {
+    if detail_type(detail) != event_type {
         return Err(ResponseError::new(
             FareErrorCode::EventInvalid,
             "event_type does not match the populated detail arm",
         ));
     }
-    let source = event.source.ok_or_else(|| {
-        ResponseError::new(FareErrorCode::EventInvalid, "event source is required")
-    })?;
-    let mut object = Map::new();
-    object.insert("schema_version".to_owned(), json!(event.schema_version));
-    object.insert("event_id".to_owned(), json!(event.event_id));
-    object.insert("account_ref".to_owned(), json!(event.account_ref));
-    insert_option(&mut object, "credential_ref", event.credential_ref);
-    if !event.rider_slot_refs.is_empty() {
-        object.insert("rider_slot_refs".to_owned(), json!(event.rider_slot_refs));
+    if event.source.is_none() {
+        return Err(ResponseError::new(
+            FareErrorCode::EventInvalid,
+            "event source is required",
+        ));
     }
-    object.insert("event_type".to_owned(), json!(event_type_name(event_type)));
-    object.insert("occurred_at".to_owned(), json!(event.occurred_at));
-    object.insert(
-        "source".to_owned(),
-        json!({
-            "source_id": source.source_id,
-            "source_sequence": source.source_sequence
-        }),
-    );
-    if let Some(service) = event.service {
-        if !is_sorted_unique(&service.zone_refs) {
-            return Err(ResponseError::new(
-                FareErrorCode::EventInvalid,
-                "service zone_refs must be sorted and unique",
-            ));
-        }
-        let mut value = Map::new();
-        insert_option(&mut value, "operator_ref", service.operator_ref);
-        insert_option(&mut value, "network_ref", service.network_ref);
-        insert_option(&mut value, "mode", service.mode);
-        insert_option(&mut value, "route_ref", service.route_ref);
-        insert_option(&mut value, "service_class", service.service_class);
-        insert_option(&mut value, "direction", service.direction);
-        insert_option(&mut value, "stop_ref", service.stop_ref);
-        insert_option(&mut value, "origin_stop_ref", service.origin_stop_ref);
-        insert_option(
-            &mut value,
-            "destination_stop_ref",
-            service.destination_stop_ref,
-        );
-        if !service.zone_refs.is_empty() {
-            value.insert("zone_refs".to_owned(), json!(service.zone_refs));
-        }
-        if let Some(distance) = service.distance {
-            value.insert(
-                "distance".to_owned(),
-                json!({"value": distance.value, "unit": distance.unit, "source": distance.source}),
-            );
-        }
-        if let Some(stops) = service.stop_sequence {
-            value.insert(
-                "stop_sequence".to_owned(),
-                json!({
-                    "origin_sequence": stops.origin_sequence,
-                    "destination_sequence": stops.destination_sequence,
-                    "stops_travelled": stops.stops_travelled
-                }),
-            );
-        }
-        object.insert("service".to_owned(), Value::Object(value));
+    if event
+        .service
+        .as_ref()
+        .is_some_and(|service| !service.zone_refs.windows(2).all(|pair| pair[0] < pair[1]))
+    {
+        return Err(ResponseError::new(
+            FareErrorCode::EventInvalid,
+            "service zone_refs must be sorted and unique",
+        ));
     }
-    if let Some(quote) = event.quoted_price {
-        let amount = quote.amount.ok_or_else(|| {
-            ResponseError::new(
-                FareErrorCode::EventInvalid,
-                "quoted price amount is required",
-            )
-        })?;
-        let mut value = Map::new();
-        value.insert("quote_ref".to_owned(), json!(quote.quote_ref));
-        value.insert(
-            "amount".to_owned(),
-            json!({"amount_minor": amount.minor_units, "currency": amount.currency}),
-        );
-        value.insert("valid_from".to_owned(), json!(quote.valid_from));
-        value.insert("valid_until".to_owned(), json!(quote.valid_until));
-        value.insert("product_ref".to_owned(), json!(quote.product_ref));
-        insert_option(&mut value, "price_epoch_digest", quote.price_epoch_digest);
-        object.insert("quoted_price".to_owned(), Value::Object(value));
+    if event
+        .quoted_price
+        .as_ref()
+        .is_some_and(|quote| quote.amount.is_none())
+    {
+        return Err(ResponseError::new(
+            FareErrorCode::EventInvalid,
+            "quoted price amount is required",
+        ));
     }
-    object.insert("event_data".to_owned(), detail_to_json(detail));
-    Ok(Value::Object(object))
+    Ok(())
 }
 
 fn detail_type(detail: &fare_event::Detail) -> EventType {
@@ -361,225 +307,28 @@ fn detail_type(detail: &fare_event::Detail) -> EventType {
     }
 }
 
-fn event_type_name(kind: EventType) -> &'static str {
-    match kind {
-        EventType::Unspecified => "unspecified",
-        EventType::TapIn => "tap_in",
-        EventType::TapOut => "tap_out",
-        EventType::Validate => "validate",
-        EventType::Inspection => "inspection",
-        EventType::PreselectedZonePurchase => "preselected_zone_purchase",
-        EventType::Purchase => "purchase",
-        EventType::Reversal => "reversal",
-        EventType::Correction => "correction",
-        EventType::ImportedEntitlement => "imported_entitlement",
-        EventType::CycleBoundary => "cycle_boundary",
-        EventType::PriceEpochReference => "price_epoch_reference",
-    }
-}
-
-#[allow(clippy::too_many_lines)]
-fn detail_to_json(detail: fare_event::Detail) -> Value {
-    match detail {
-        fare_event::Detail::TapIn(data) => {
-            optional_detail("tap_in", "validator_ref", data.validator_ref)
-        }
-        fare_event::Detail::TapOut(data) => {
-            optional_detail("tap_out", "validator_ref", data.validator_ref)
-        }
-        fare_event::Detail::Validate(data) => {
-            optional_detail("validate", "validator_ref", data.validator_ref)
-        }
-        fare_event::Detail::Inspection(data) => {
-            let mut value = Map::new();
-            value.insert("kind".to_owned(), json!("inspection"));
-            value.insert("outcome".to_owned(), json!(data.outcome));
-            insert_option(&mut value, "inspection_ref", data.inspection_ref);
-            Value::Object(value)
-        }
-        fare_event::Detail::PreselectedZonePurchase(data) => json!({
-            "kind": "preselected_zone_purchase",
-            "product_ref": data.product_ref,
-            "selected_zone_refs": data.selected_zone_refs,
-            "quantity": data.quantity
-        }),
-        fare_event::Detail::Purchase(data) => json!({
-            "kind": "purchase", "product_ref": data.product_ref, "quantity": data.quantity
-        }),
-        fare_event::Detail::Reversal(data) => json!({
-            "kind": "reversal",
-            "target_event_id": data.target_event_id,
-            "reason_code": data.reason_code
-        }),
-        fare_event::Detail::Correction(data) => json!({
-            "kind": "correction",
-            "target_event_id": data.target_event_id,
-            "replacement_event_id": data.replacement_event_id,
-            "reason_code": data.reason_code
-        }),
-        fare_event::Detail::ImportedEntitlement(data) => {
-            let mut value = Map::new();
-            value.insert("kind".to_owned(), json!("imported_entitlement"));
-            value.insert("entitlement_ref".to_owned(), json!(data.entitlement_ref));
-            value.insert("product_ref".to_owned(), json!(data.product_ref));
-            value.insert("valid_from".to_owned(), json!(data.valid_from));
-            value.insert("valid_until".to_owned(), json!(data.valid_until));
-            if let Some(uses) = data.remaining_uses {
-                value.insert("remaining_uses".to_owned(), json!(uses));
-            }
-            Value::Object(value)
-        }
-        fare_event::Detail::CycleBoundary(data) => json!({
-            "kind": "cycle_boundary", "cycle_ref": data.cycle_ref, "boundary": data.boundary
-        }),
-        fare_event::Detail::PriceEpochReference(data) => json!({
-            "kind": "price_epoch_reference", "price_epoch_digest": data.price_epoch_digest
-        }),
-    }
-}
-
-fn optional_detail(kind: &str, name: &str, value: Option<String>) -> Value {
-    let mut object = Map::new();
-    object.insert("kind".to_owned(), json!(kind));
-    insert_option(&mut object, name, value);
-    Value::Object(object)
-}
-
-fn insert_option(object: &mut Map<String, Value>, name: &str, value: Option<String>) {
-    if let Some(value) = value {
-        object.insert(name.to_owned(), Value::String(value));
-    }
-}
-
-fn is_sorted_unique(values: &[String]) -> bool {
-    values.windows(2).all(|pair| pair[0] < pair[1])
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DecisionJson {
-    schema_version: String,
-    decision_id: String,
-    account_version: u64,
-    coverage_status: String,
-    finality: String,
-    ledger_delta: Vec<LedgerJson>,
-    period_totals: Vec<PeriodJson>,
-    settlement_instruction: SettlementJson,
-    entitlements: Vec<EntitlementJson>,
-    plan: Vec<PlanJson>,
-    explanation: ExplanationJson,
-    authored_policy_digest: String,
-    compiled_ir_digest: String,
-    policy_schema_version: String,
-    tzdb_version: String,
-    solver_version: String,
-    solver_profile: String,
-    engine_artifact: String,
-    price_epoch_digests: Vec<String>,
-    snapshot: String,
-}
-
-#[derive(Deserialize)]
-struct MoneyJson {
-    minor_units: i64,
-    currency: String,
-}
-
-#[derive(Deserialize)]
-struct LedgerJson {
-    entry_id: String,
-    #[serde(rename = "type")]
-    kind: String,
-    effective_at: String,
-    amount: Option<MoneyJson>,
-    rule_ids: Vec<String>,
-    event_ids: Vec<String>,
-    product_ref: Option<String>,
-    accumulator_ref: Option<String>,
-    details: Value,
-}
-
-#[derive(Deserialize)]
-struct PeriodJson {
-    period_ref: String,
-    total: MoneyJson,
-}
-
-#[derive(Deserialize)]
-struct SettlementJson {
-    action: String,
-    amount: MoneyJson,
-}
-
-#[derive(Deserialize)]
-struct EntitlementJson {
-    entitlement_ref: String,
-    product_ref: String,
-    valid_from: String,
-    valid_until: String,
-}
-
-#[derive(Deserialize)]
-struct PlanJson {
-    obligation_ref: String,
-    action: String,
-    rule_ids: Vec<String>,
-    event_ids: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct ExplanationJson {
-    root_node_id: String,
-    nodes: Vec<NodeJson>,
-}
-
-#[derive(Deserialize)]
-struct NodeJson {
-    node_id: String,
-    code: String,
-    child_node_ids: Vec<String>,
-    rule_ids: Vec<String>,
-    event_ids: Vec<String>,
-    ledger_entry_ids: Vec<String>,
-}
-
-fn decision_from_json(bytes: &[u8]) -> Result<Decision, ResponseError> {
-    let value: DecisionJson = serde_json::from_slice(bytes)
-        .map_err(|error| ResponseError::new(FareErrorCode::Internal, error.to_string()))?;
-    let coverage_status = match value.coverage_status.as_str() {
-        "covered" => CoverageStatus::Covered,
-        "not_covered" => CoverageStatus::NotCovered,
-        "incomplete" => CoverageStatus::Incomplete,
-        _ => return Err(invalid_decision("unknown coverage_status")),
-    };
-    let finality = match value.finality.as_str() {
-        "provisional" => Finality::Provisional,
-        "finalized" => Finality::Finalized,
-        "revised" => Finality::Revised,
-        _ => return Err(invalid_decision("unknown finality")),
-    };
-    let solver_profile = match value.solver_profile.as_str() {
-        "real-time" => SolverProfile::RealTime,
-        "extended-reconciliation" => SolverProfile::ExtendedReconciliation,
-        _ => return Err(invalid_decision("unknown solver_profile")),
-    };
+fn project_decision(value: decision::Outcome) -> Result<Decision, ResponseError> {
     let ledger_delta = value
         .ledger_delta
         .into_iter()
-        .map(ledger_from_json)
+        .map(project_entry)
         .collect::<Result<Vec<_>, _>>()?;
     let period_totals = value
         .period_totals
         .into_iter()
         .map(|period| PeriodTotal {
             period_ref: period.period_ref,
-            total: Some(money_from_json(period.total)),
+            total: Some(project_amount(period.total)),
         })
         .collect();
     let settlement_instruction = Some(SettlementInstruction {
-        action: settlement_action(&value.settlement_instruction.action)?.into(),
-        amount: Some(money_from_json(value.settlement_instruction.amount)),
+        action: if value.settlement_instruction.amount.minor_units == 0 {
+            v1::settlement_instruction::Action::None
+        } else {
+            v1::settlement_instruction::Action::Collect
+        }
+        .into(),
+        amount: Some(project_amount(value.settlement_instruction.amount)),
     });
     let entitlements = value
         .entitlements
@@ -597,35 +346,32 @@ fn decision_from_json(bytes: &[u8]) -> Result<Decision, ResponseError> {
         .map(|step| PlanStep {
             obligation_ref: step.obligation_ref,
             action: step.action,
-            rule_ids: step.rule_ids,
-            event_ids: step.event_ids,
+            rule_ids: step.rule_ids.into(),
+            event_ids: step.event_ids.into(),
         })
         .collect();
     let explanation = Some(ExplanationGraph {
-        root_node_id: value.explanation.root_node_id,
+        root_node_id: value.explanation.root_node_id().to_owned(),
         nodes: value
             .explanation
-            .nodes
-            .into_iter()
+            .nodes()
+            .iter()
             .map(|node| ExplanationNode {
-                node_id: node.node_id,
-                code: node.code,
-                child_node_ids: node.child_node_ids,
-                rule_ids: node.rule_ids,
-                event_ids: node.event_ids,
-                ledger_entry_ids: node.ledger_entry_ids,
+                node_id: node.node_id().to_owned(),
+                code: node.code().to_owned(),
+                child_node_ids: node.child_node_ids().to_vec(),
+                rule_ids: node.rule_ids().to_vec(),
+                event_ids: node.event_ids().to_vec(),
+                ledger_entry_ids: node.ledger_entry_ids().to_vec(),
             })
             .collect(),
     });
-    let snapshot = base64::engine::general_purpose::STANDARD
-        .decode(value.snapshot)
-        .map_err(|error| invalid_decision(error.to_string()))?;
     Ok(Decision {
-        schema_version: value.schema_version,
+        schema_version: value.schema_version.to_owned(),
         decision_id: value.decision_id,
         account_version: value.account_version,
-        coverage_status: coverage_status.into(),
-        finality: finality.into(),
+        coverage_status: CoverageStatus::Covered.into(),
+        finality: Finality::Provisional.into(),
         ledger_delta,
         period_totals,
         settlement_instruction,
@@ -634,152 +380,89 @@ fn decision_from_json(bytes: &[u8]) -> Result<Decision, ResponseError> {
         explanation,
         authored_policy_digest: value.authored_policy_digest,
         compiled_ir_digest: value.compiled_ir_digest,
-        policy_schema_version: value.policy_schema_version,
+        policy_schema_version: value.policy_schema_version.to_owned(),
         tzdb_version: value.tzdb_version,
-        solver_version: value.solver_version,
-        solver_profile: solver_profile.into(),
-        engine_artifact: value.engine_artifact,
+        solver_version: value.solver_version.to_owned(),
+        solver_profile: SolverProfile::RealTime.into(),
+        engine_artifact: value.engine_artifact.to_owned(),
         price_epoch_digests: value.price_epoch_digests,
-        snapshot,
+        snapshot: vec![0],
     })
 }
 
-fn ledger_from_json(value: LedgerJson) -> Result<LedgerEntry, ResponseError> {
-    let kind = match value.kind.as_str() {
-        "debit" => LedgerEntryType::Debit,
-        "credit" => LedgerEntryType::Credit,
-        "entitlement_grant" => LedgerEntryType::EntitlementGrant,
-        "entitlement_expiry" => LedgerEntryType::EntitlementExpiry,
-        "cap_progress" => LedgerEntryType::CapProgress,
-        "cap_reached" => LedgerEntryType::CapReached,
-        "product_replacement" => LedgerEntryType::ProductReplacement,
-        "incomplete_journey" => LedgerEntryType::IncompleteJourney,
-        "manual_adjustment" => LedgerEntryType::ManualAdjustment,
-        "clearing_allocation" => LedgerEntryType::ClearingAllocation,
-        "period_finalization" => LedgerEntryType::PeriodFinalization,
-        "period_revision" => LedgerEntryType::PeriodRevision,
-        "tier_discount" => LedgerEntryType::TierDiscount,
-        "deductible_progress" => LedgerEntryType::DeductibleProgress,
-        _ => return Err(invalid_decision("unknown ledger entry type")),
+fn project_entry(value: decision::LedgerItem) -> Result<LedgerEntry, ResponseError> {
+    let kind = match value.kind {
+        EntryKind::Debit => LedgerEntryType::Debit,
+        EntryKind::Credit => LedgerEntryType::Credit,
+        EntryKind::EntitlementGrant => LedgerEntryType::EntitlementGrant,
+        EntryKind::CapProgress => LedgerEntryType::CapProgress,
+        EntryKind::CapReached => LedgerEntryType::CapReached,
     };
-    let canonical_details_json =
-        serde_json::to_vec(&value.details).map_err(|error| invalid_decision(error.to_string()))?;
+    let canonical_details_json = serde_json::to_vec(&value.details)
+        .map_err(|error| ResponseError::new(FareErrorCode::Internal, error.to_string()))?;
     Ok(LedgerEntry {
         entry_id: value.entry_id,
         r#type: kind.into(),
         effective_at: value.effective_at,
-        amount: value.amount.map(money_from_json),
-        rule_ids: value.rule_ids,
-        event_ids: value.event_ids,
+        amount: value.amount.map(project_amount),
+        rule_ids: value.rule_ids.into(),
+        event_ids: value.event_ids.into(),
         product_ref: value.product_ref,
         accumulator_ref: value.accumulator_ref,
         canonical_details_json,
     })
 }
 
-fn money_from_json(value: MoneyJson) -> DecisionMoneyAmount {
+fn project_amount(value: decision::Amount) -> DecisionMoneyAmount {
     DecisionMoneyAmount {
         minor_units: value.minor_units,
         currency: value.currency,
     }
 }
 
-fn settlement_action(action: &str) -> Result<v1::settlement_instruction::Action, ResponseError> {
-    match action {
-        "collect" => Ok(v1::settlement_instruction::Action::Collect),
-        "refund" => Ok(v1::settlement_instruction::Action::Refund),
-        "none" => Ok(v1::settlement_instruction::Action::None),
-        _ => Err(invalid_decision("unknown settlement action")),
-    }
-}
-
-fn invalid_decision(message: impl Into<String>) -> ResponseError {
-    ResponseError::new(FareErrorCode::Internal, message)
-}
-
-fn reject_duplicate_request_fields(bytes: &[u8]) -> Result<(), BoundaryError> {
-    let mut remaining = bytes;
-    let mut seen = BTreeSet::new();
-    while !remaining.is_empty() {
-        let key = take_varint(&mut remaining)?;
-        if key == 0 {
-            return Err(BoundaryError::InvalidProtobuf(
-                "protobuf field key is zero".to_owned(),
-            ));
-        }
-        let field = u32::try_from(key >> 3).map_err(|_| {
-            BoundaryError::InvalidProtobuf("protobuf field number overflows".to_owned())
-        })?;
-        if matches!(field, 1 | 2 | 3 | 4 | 5 | 7 | 8 | 10) && !seen.insert(field) {
+// Decode each field exactly once. Prost normally accepts repeated singular fields
+// with last-value-wins semantics, which the v1 SolveRequest contract forbids.
+fn decode_request(mut bytes: &[u8]) -> Result<SolveRequest, BoundaryError> {
+    let invalid = |e: prost::DecodeError| BoundaryError::InvalidProtobuf(e.to_string());
+    let mut request = SolveRequest::default();
+    let mut seen = 0_u16;
+    while !bytes.is_empty() {
+        let (tag, wire) = decode_key(&mut bytes).map_err(invalid)?;
+        if matches!(wire, WireType::StartGroup | WireType::EndGroup) {
             return Err(BoundaryError::InvalidProtobuf(format!(
-                "duplicate singular SolveRequest field {field}"
+                "unsupported protobuf wire type {}",
+                wire as u8
             )));
         }
-        skip_wire_value(&mut remaining, (key & 7) as u8)?;
+        // Events (6), epochs (9), and unknown fields may repeat.
+        if matches!(tag, 1..=5 | 7 | 8 | 10) {
+            let bit = 1 << tag;
+            if seen & bit != 0 {
+                return Err(BoundaryError::InvalidProtobuf(format!(
+                    "duplicate singular SolveRequest field {tag}"
+                )));
+            }
+            seen |= bit;
+        }
+        request
+            .merge_field(tag, wire, &mut bytes, DecodeContext::default())
+            .map_err(invalid)?;
     }
-    Ok(())
+    Ok(request)
 }
 
-fn take_varint(bytes: &mut &[u8]) -> Result<u64, BoundaryError> {
-    let mut value = 0_u64;
-    for shift in (0..70).step_by(7) {
-        let Some((&byte, rest)) = bytes.split_first() else {
-            return Err(BoundaryError::InvalidProtobuf(
-                "truncated protobuf varint".to_owned(),
-            ));
-        };
-        *bytes = rest;
-        if shift == 63 && byte > 1 {
-            return Err(BoundaryError::InvalidProtobuf(
-                "protobuf varint overflows u64".to_owned(),
-            ));
-        }
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return Ok(value);
-        }
-    }
-    Err(BoundaryError::InvalidProtobuf(
-        "protobuf varint is too long".to_owned(),
-    ))
-}
-
-fn skip_wire_value(bytes: &mut &[u8], wire_type: u8) -> Result<(), BoundaryError> {
-    let length = match wire_type {
-        0 => {
-            take_varint(bytes)?;
-            return Ok(());
-        }
-        1 => 8,
-        2 => usize::try_from(take_varint(bytes)?).map_err(|_| {
-            BoundaryError::InvalidProtobuf("length-delimited field overflows usize".to_owned())
-        })?,
-        5 => 4,
-        _ => {
-            return Err(BoundaryError::InvalidProtobuf(format!(
-                "unsupported protobuf wire type {wire_type}"
-            )))
-        }
-    };
-    if bytes.len() < length {
-        return Err(BoundaryError::InvalidProtobuf(
-            "truncated protobuf field".to_owned(),
-        ));
-    }
-    *bytes = &bytes[length..];
-    Ok(())
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "compiler"))]
 mod tests {
-    use super::{decision_from_json, solve, BoundaryError, ABI_MAJOR, ABI_MINOR};
+    use super::{solve, BoundaryError, ABI_MAJOR, ABI_MINOR};
+    use fare_solver_proto_smoke::v1::{self, CoverageStatus, Finality, LedgerEntryType};
     use fare_solver_proto_smoke::v1::{
         fare_event, solve_response, CompiledPolicyInput, EventSource, EventType, FareEvent,
         ServiceAttributes, SolveRequest, SolveResponse, SolverProfile, ValidateData,
     };
+    use serde_json::{json, Value};
+
     use policy_core::compile_json;
     use prost::Message;
-    use sha2::{Digest, Sha256};
     use std::error::Error;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -800,7 +483,7 @@ mod tests {
             policy: Some(CompiledPolicyInput {
                 compiled_ir: policy.ir().to_vec(),
                 authored_policy_digest: policy.authored_policy_digest().to_owned(),
-                compiled_ir_digest: format!("sha256:{:x}", Sha256::digest(policy.ir())),
+                compiled_ir_digest: policy.compiled_ir_digest().to_owned(),
                 policy_schema_version: "1.0".to_owned(),
                 tzdb_version: "2026a".to_owned(),
             }),
@@ -841,42 +524,169 @@ mod tests {
         let Some(solve_response::Outcome::Decision(actual)) = response.outcome else {
             return Err("expected successful Decision outcome".into());
         };
-        let expected = decision_from_json(&fs::read(
+        let expected: Value = serde_json::from_slice(&fs::read(
             repository().join("conformance/CF-P01/flat-single/expected-decision.json"),
-        )?)
-        .map_err(|error| error.message)?;
-        assert_eq!(actual, expected);
+        )?)?;
+        assert_eq!(actual.coverage_status(), CoverageStatus::Covered);
+        assert_eq!(actual.finality(), Finality::Provisional);
+        assert_eq!(actual.solver_profile(), SolverProfile::RealTime);
+        assert_eq!(actual.snapshot, [0]);
+        assert!(actual.entitlements.is_empty() && actual.period_totals.is_empty());
+        let [entry] = actual.ledger_delta.as_slice() else {
+            return Err("expected one debit".into());
+        };
+        let [step] = actual.plan.as_slice() else {
+            return Err("expected one plan step".into());
+        };
+        let graph = actual.explanation.as_ref().ok_or("missing graph")?;
+        let [node] = graph.nodes.as_slice() else {
+            return Err("expected one proof node".into());
+        };
+        let settlement = actual
+            .settlement_instruction
+            .as_ref()
+            .ok_or("missing settlement")?;
+        assert_eq!(
+            settlement.action(),
+            v1::settlement_instruction::Action::Collect
+        );
+        assert_eq!(entry.r#type(), LedgerEntryType::Debit);
+        assert_eq!(entry.amount, settlement.amount);
+        assert!(entry.product_ref.is_none() && entry.accumulator_ref.is_none());
+        let amount = entry.amount.as_ref().ok_or("missing debit amount")?;
+        assert_eq!(
+            entry.canonical_details_json,
+            serde_json::to_vec(&expected["ledger_delta"][0]["details"])?
+        );
+        let amount = json!({"minor_units": amount.minor_units, "currency": amount.currency});
+        let observed = json!({
+            "account_version": actual.account_version,
+            "decision_id": actual.decision_id,
+            "schema_version": actual.schema_version,
+            "policy_schema_version": actual.policy_schema_version,
+            "authored_policy_digest": actual.authored_policy_digest,
+            "compiled_ir_digest": actual.compiled_ir_digest,
+            "solver_version": actual.solver_version,
+            "tzdb_version": actual.tzdb_version,
+            "engine_artifact": actual.engine_artifact,
+            "price_epoch_digests": actual.price_epoch_digests,
+            "coverage_status": "covered", "finality": "provisional",
+            "solver_profile": "real-time", "snapshot": "AA==",
+            "entitlements": [], "period_totals": [],
+            "settlement_instruction": {"action": "collect", "amount": amount},
+            "ledger_delta": [{
+                "entry_id": entry.entry_id, "effective_at": entry.effective_at,
+                "rule_ids": entry.rule_ids, "event_ids": entry.event_ids,
+                "amount": amount, "type": "debit",
+                "details": serde_json::from_slice::<Value>(&entry.canonical_details_json)?
+            }],
+            "plan": [{
+                "action": step.action, "obligation_ref": step.obligation_ref,
+                "event_ids": step.event_ids, "rule_ids": step.rule_ids
+            }],
+            "explanation": {"root_node_id": graph.root_node_id, "nodes": [{
+                "node_id": node.node_id, "code": node.code, "child_node_ids": node.child_node_ids,
+                "event_ids": node.event_ids, "rule_ids": node.rule_ids,
+                "ledger_entry_ids": node.ledger_entry_ids
+            }]}
+        });
+        assert_eq!(observed, expected);
         Ok(())
     }
 
     #[test]
     fn malformed_and_duplicate_singular_requests_are_rejected() {
-        assert!(matches!(
-            solve(&[0xff]),
-            Err(BoundaryError::InvalidProtobuf(_))
-        ));
-        assert!(matches!(
-            solve(&[0x08, 0x01, 0x08, 0x01]),
-            Err(BoundaryError::InvalidProtobuf(_))
-        ));
+        for bytes in [
+            &[0xff][..],
+            &[0x08, 0x01, 0x08, 0x01],
+            &[0x18, 1, 0x18, 1],
+            &[0x0a, 1, b'1', 0x0a, 1, b'1'],
+            &[0x0a, 3, 0],
+            &[0x5b, 0x5c],
+        ] {
+            assert!(
+                matches!(solve(bytes), Err(BoundaryError::InvalidProtobuf(_))),
+                "{bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_unknown_fields_do_not_change_the_response() -> Result<(), Box<dyn Error>> {
+        let mut bytes = request()?.encode_to_vec();
+        let response = solve(&bytes)?;
+        bytes.extend_from_slice(&[0x58, 1, 0x58, 2]);
+        assert_eq!(solve(&bytes)?, response);
+        Ok(())
+    }
+
+    #[test]
+    fn protobuf_deduplication_keeps_unpriced_fields() -> Result<(), Box<dyn Error>> {
+        let mut request = request()?;
+        let single = solve(&request.encode_to_vec())?;
+        request.events.push(request.events[0].clone());
+        assert_eq!(single, solve(&request.encode_to_vec())?);
+        request.events[1].credential_ref = Some("cred_test_other".to_owned());
+        let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
+        let Some(solve_response::Outcome::Error(error)) = response.outcome else {
+            return Err("accepted conflicting duplicate".into());
+        };
+        assert_eq!(
+            error.code(),
+            fare_solver_proto_smoke::v1::FareErrorCode::EventInvalid
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_headers_keep_abi_error_categories() -> Result<(), Box<dyn Error>> {
+        use v1::FareErrorCode::{OutOfProfile, PolicyDigestMismatch, PolicyInvalid};
+        for (body, expected) in [
+            (json!([]), OutOfProfile),
+            (json!({"tzdb_version":"2026a"}), OutOfProfile),
+            (json!({"profile":"real-time-m1"}), PolicyDigestMismatch),
+            (
+                json!({"profile":"real-time-m1","tzdb_version":"2026a"}),
+                PolicyInvalid,
+            ),
+        ] {
+            let mut request = request()?;
+            let input = request.policy.as_mut().ok_or("missing policy")?;
+            input.compiled_ir = crate::m1::IR_PREFIX.to_vec();
+            serde_json::to_writer(&mut input.compiled_ir, &body)?;
+            input.compiled_ir_digest = crate::m1::digest_bytes(&input.compiled_ir);
+            let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
+            let Some(solve_response::Outcome::Error(error)) = response.outcome else {
+                return Err("accepted invalid header".into());
+            };
+            assert_eq!(error.code(), expected, "{body}");
+        }
+        Ok(())
     }
 
     #[test]
     fn digest_failure_is_a_typed_response_without_decision() -> Result<(), Box<dyn Error>> {
         let mut request = request()?;
-        request
-            .policy
-            .as_mut()
-            .ok_or("policy is absent")?
-            .compiled_ir_digest = format!("sha256:{}", "0".repeat(64));
-        let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
-        let Some(solve_response::Outcome::Error(error)) = response.outcome else {
-            return Err("expected error outcome".into());
-        };
-        assert_eq!(
-            error.code(),
-            fare_solver_proto_smoke::v1::FareErrorCode::PolicyDigestMismatch
-        );
+        for field in ["authored", "compiled", "tzdb"] {
+            let mut input = request.policy.clone().ok_or("policy is absent")?;
+            let wrong = format!("sha256:{}", "0".repeat(64));
+            match field {
+                "authored" => input.authored_policy_digest = wrong,
+                "compiled" => input.compiled_ir_digest = wrong,
+                _ => input.tzdb_version = "2024a".into(),
+            }
+            let original = request.policy.replace(input);
+            let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
+            let Some(solve_response::Outcome::Error(error)) = response.outcome else {
+                return Err("expected error outcome".into());
+            };
+            assert_eq!(
+                error.code(),
+                fare_solver_proto_smoke::v1::FareErrorCode::PolicyDigestMismatch,
+                "{field}"
+            );
+            request.policy = original;
+        }
         Ok(())
     }
 }

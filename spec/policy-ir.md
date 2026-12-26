@@ -56,3 +56,45 @@ The `real-time-m1` certificate is derived from the normalized policy and records
 
 All certificate arithmetic is checked. The certificate is embedded in IR and therefore covered
 by the compiled-IR digest.
+
+## Overlapping J-03 windows
+
+A free transfer is an option. It does not force the next boarding to consume the
+first available ticket. For uncapped singles with competing products or zone prices,
+consider the first validation of **each** potential ticket. Within each product and
+zone row, one ticket covers that boarding and the next eligible validations, stopping
+at the transfer limit or the exclusive time boundary. A shorter equal-price prefix
+cannot improve coverage. Different products, lower zone rows and later starts can
+improve the full-history optimum. Passes still cover their own service days.
+
+The FSIR product bound counts products per boarding. When expanding transfer states
+into kernel candidates, a boarding can belong to at most `maximum_transfers + 1`
+windows per product and applicable zone row. A covering start must be among that many
+consecutive eligible boardings, including the boarding itself. The kernel bound for
+this expansion is therefore the checked product of the certified product count,
+transfer-state count and zone-row count (each factor at least one for flat prices or
+no transfers). The FSIR fields and bytes remain unchanged. The kernel still checks
+every candidate against its supplied bound before searching.
+
+## Spend caps with single-ticket transfers
+
+For one paid single and one day grant (C-05), select purchases in canonical
+boarding order. A valid transfer is optional until the cap is reached. A paid
+single, including a clipped one, opens a new J-03 window. The day grant can
+cover additional zones within both its eligibility and the cap benefit scope.
+It expires at the service-day boundary, while a paid window can cross that
+boundary. Only validations eligible for the single count toward its transfer limit.
+
+Two prefixes at the same boarding have identical continuations when service-day
+spend, grant status and active single (anchor and remaining transfers) agree.
+Keep the cheaper prefix, then the one with fewer purchases, then the earliest
+purchase indices in canonical order. All purchases use the same product and
+rule. This implements the solver objective without retaining equal continuations.
+Every explored state consumes fuel. An exhausted budget issues no fare.
+
+When every validation qualifies for the single, purchasing one whenever the
+daily transfer window or count runs out gives an upper bound. Start a fresh
+ticket each service day. Reaching the cap can only reduce charges and the
+number of purchases in that day. Discard a prefix only if its cost and
+purchase count already lose to this bound. A grant-only ride disables the
+bound because the corresponding purchase sequence may be infeasible.

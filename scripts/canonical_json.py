@@ -68,40 +68,39 @@ def _validate(value: Any) -> None:
         return
     if isinstance(value, dict):
         for key, item in value.items():
+            if not isinstance(key, str):
+                raise CanonicalJsonError("object names must be strings")
             key.encode("utf-8", errors="strict")
             _validate(item)
         return
     raise CanonicalJsonError(f"unsupported JSON value: {type(value).__name__}")
 
 
-def _serialize(value: Any) -> str:
-    if value is None:
-        return "null"
-    if value is True:
-        return "true"
-    if value is False:
-        return "false"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    if isinstance(value, list):
-        return "[" + ",".join(_serialize(item) for item in value) + "]"
+def _ordered(value: Any) -> Any:
+    # ASCII sorts identically in Python and UTF-16. JCS requires UTF-16 for other names.
     if isinstance(value, dict):
-        keys = sorted(value, key=lambda key: key.encode("utf-16-be"))
-        return "{" + ",".join(
-            f"{_serialize(key)}:{_serialize(value[key])}" for key in keys
-        ) + "}"
-    raise CanonicalJsonError(f"unsupported JSON value: {type(value).__name__}")
+        if all(map(str.isascii, value)):
+            keys = sorted(value)
+        else:
+            keys = sorted(value, key=lambda key: key.encode("utf-16-be"))
+        return {key: _ordered(value[key]) for key in keys}
+    if isinstance(value, list):
+        return [_ordered(item) for item in value]
+    return value
 
 
 def canonicalize(value: Any) -> bytes:
     """Return canonical UTF-8 bytes for an already parsed JSON value."""
     _validate(value)
-    return _serialize(value).encode("utf-8")
+    return json.dumps(_ordered(value), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def digest_bytes(data: bytes) -> str:
+    """Hash exact bytes, including any binary IR framing."""
+    return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
 def digest(value: Any) -> str:
     """Return the lowercase labeled SHA-256 digest of canonical JSON bytes."""
-    return "sha256:" + hashlib.sha256(canonicalize(value)).hexdigest()
+    return digest_bytes(canonicalize(value))
 

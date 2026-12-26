@@ -32,3 +32,11 @@ Taxonomy: J-03. Canonical event order is the order in `events.json`.
 3. Ledger and settlement: Two 300-unit debits; settlement collects 600.
 4. Period totals: No cap period is created.
 5. Objective/adversarial check: Endpoint equality resolves to expiry, never grace.
+
+## `subsecond-expiry`
+
+Under the same J-03 policy as `free-transfer-within-window`, the interval from
+08:00:00.900Z to 09:30:00.100Z lasts 5,399 seconds plus 200 milliseconds. The second
+validation precedes the exclusive expiry by 800 milliseconds. The first SINGLE covers
+both rides, so the sole debit and settlement are 300 EUR minor units. No cap applies.
+Ignoring fractions on both timestamps would incorrectly charge a second 300.

@@ -4,28 +4,20 @@ use std::collections::BTreeSet;
 
 use money::{CurrencyCode, Money};
 use solver::{
-    solve, CandidateAction, LedgerEntry, Obligation, ResourceCertificate, SolveError, SolveRequest,
+    select, solve, CandidateAction, LedgerEntry, Obligation, ResourceCertificate, SolveError,
+    SolveRequest,
 };
 
-fn eur() -> CurrencyCode {
-    match CurrencyCode::new("EUR") {
-        Ok(currency) => currency,
-        Err(error) => panic!("fixture currency failed: {error}"),
-    }
+fn currency(code: &str) -> CurrencyCode {
+    CurrencyCode::new(code).unwrap_or_else(|error| panic!("fixture currency failed: {error}"))
 }
 
 fn as_u32(value: usize) -> u32 {
-    match u32::try_from(value) {
-        Ok(value) => value,
-        Err(error) => panic!("fixture u32 conversion failed: {error}"),
-    }
+    u32::try_from(value).unwrap_or_else(|error| panic!("fixture conversion failed: {error}"))
 }
 
 fn as_i64(value: usize) -> i64 {
-    match i64::try_from(value) {
-        Ok(value) => value,
-        Err(error) => panic!("fixture i64 conversion failed: {error}"),
-    }
+    i64::try_from(value).unwrap_or_else(|error| panic!("fixture conversion failed: {error}"))
 }
 
 fn action(
@@ -41,14 +33,14 @@ fn action(
         product_id: product_id.to_owned(),
         product_priority: priority,
         rule_id: rule_id.to_owned(),
-        cost: Money::new(amount_minor, eur()),
+        cost: Money::new(amount_minor, currency("EUR")),
         covers: covers.to_vec(),
     }
 }
 
 fn request(obligations: usize, candidates: Vec<CandidateAction>) -> SolveRequest {
     SolveRequest {
-        currency: eur(),
+        currency: currency("EUR"),
         obligations: (0..obligations)
             .map(|index| Obligation {
                 id: format!("obligation_{index}"),
@@ -63,11 +55,22 @@ fn request(obligations: usize, candidates: Vec<CandidateAction>) -> SolveRequest
     }
 }
 
+#[track_caller]
 fn solved(request: &SolveRequest) -> solver::SolveResult {
-    match solve(request) {
-        Ok(result) => result,
-        Err(error) => panic!("solve failed: {error:?}"),
-    }
+    let result = solve(request).unwrap_or_else(|error| panic!("solve failed: {error:?}"));
+    let indices = select(request).unwrap_or_else(|error| panic!("select failed: {error:?}"));
+    let ids: Vec<_> = indices
+        .iter()
+        .map(|&i| request.candidates[i].action_id.as_str())
+        .collect();
+    assert_eq!(ids, result.selected_action_ids);
+    result
+}
+
+#[track_caller]
+fn rejected(request: &SolveRequest, expected: SolveError) {
+    assert_eq!(solve(request), Err(expected.clone()));
+    assert_eq!(select(request), Err(expected));
 }
 
 #[test]
@@ -76,47 +79,38 @@ fn normative_objective_resolves_every_tie_component() {
         2,
         vec![
             action("single_1", "B_SINGLE", 11, "rule", 300, &[0]),
-            action("pass", "A_PASS", 10, "rule", 600, &[0, 1]),
+            action("pass", "Z_PASS", 20, "rule", 600, &[0, 1]),
             action("single_2", "B_SINGLE", 11, "rule", 300, &[1]),
         ],
     ));
     assert_eq!(fewer_charges.selected_action_ids, ["pass"]);
 
-    let priority = solved(&request(
-        1,
-        vec![
-            action("action_a", "B_PRODUCT", 20, "rule", 300, &[0]),
-            action("action_z", "Z_PRODUCT", 10, "rule", 300, &[0]),
-        ],
-    ));
-    assert_eq!(priority.selected_action_ids, ["action_z"]);
+    let baseline = action("a", "B", 10, "rule_b", 300, &[0]);
+    for (alternative, winner) in [
+        (action("z", "Z", 5, "rule_z", 300, &[0]), "z"),
+        (action("z", "A", 10, "rule_z", 300, &[0]), "z"),
+        (action("z", "B", 10, "rule_a", 300, &[0]), "z"),
+        (action("z", "B", 10, "rule_b", 300, &[0]), "a"),
+    ] {
+        let input = request(1, vec![alternative, baseline.clone()]);
+        assert_eq!(solved(&input).selected_action_ids, [winner], "{input:?}");
+    }
+}
 
-    let product_id = solved(&request(
+#[test]
+fn tie_breaks_follow_each_new_best_plan() {
+    let input = request(
         1,
         vec![
-            action("action_a", "B_PRODUCT", 10, "rule", 300, &[0]),
-            action("action_z", "A_PRODUCT", 10, "rule", 300, &[0]),
+            action("a", "A", 10, "a", 100, &[0]),
+            action("b", "A", 10, "a", 100, &[0]),
+            action("c", "Z", 5, "z", 100, &[0]),
+            action("d", "B", 5, "z", 100, &[0]),
+            action("e", "B", 5, "b", 100, &[0]),
+            action("f", "B", 5, "b", 100, &[0]),
         ],
-    ));
-    assert_eq!(product_id.selected_action_ids, ["action_z"]);
-
-    let rule_id = solved(&request(
-        1,
-        vec![
-            action("action_a", "PRODUCT", 10, "rule_b", 300, &[0]),
-            action("action_z", "PRODUCT", 10, "rule_a", 300, &[0]),
-        ],
-    ));
-    assert_eq!(rule_id.selected_action_ids, ["action_z"]);
-
-    let action_id = solved(&request(
-        1,
-        vec![
-            action("action_z", "PRODUCT", 10, "rule", 300, &[0]),
-            action("action_a", "PRODUCT", 10, "rule", 300, &[0]),
-        ],
-    ));
-    assert_eq!(action_id.selected_action_ids, ["action_a"]);
+    );
+    assert_eq!(solved(&input).selected_action_ids, ["e"]);
 }
 
 #[test]
@@ -173,14 +167,44 @@ fn fuel_exhaustion_discards_an_already_found_plan() {
         ],
     );
     input.fuel = 4;
-    assert_eq!(
-        solve(&input),
-        Err(SolveError::FuelExhausted { consumed: 4 })
-    );
+    rejected(&input, SolveError::FuelExhausted { consumed: 4 });
     input.fuel = 5;
     let result = solved(&input);
     assert_eq!(result.selected_action_ids, ["a_pass"]);
     assert_eq!(result.fuel_consumed, 5);
+}
+
+#[test]
+fn overlapping_free_actions_preserve_fuel_and_original_indices() {
+    let mut input = request(
+        2,
+        vec![
+            action("c", "C", 0, "rule", 0, &[1]),
+            action("d", "Z", 10, "rule", 100, &[0]),
+            action("a", "A", 10, "rule", 100, &[1, 0]),
+            action("b", "B", 0, "rule", 0, &[1]),
+        ],
+    );
+    // Root, four subsets under a, then d with a pruned and two free branches of two nodes.
+    input.fuel = 1 + 4 + (1 + 1 + 2 + 2);
+    let result = solved(&input);
+    assert_eq!(result.fuel_consumed, input.fuel);
+    assert_eq!(result.selected_action_ids, ["a", "b", "c"]);
+    assert_eq!(select(&input), Ok(vec![2, 3, 0]));
+    input.fuel -= 1;
+    rejected(&input, SolveError::FuelExhausted { consumed: 10 });
+}
+
+#[test]
+fn long_single_choice_history_uses_bounded_call_stack() {
+    let count = 16_384;
+    let candidates = (0..count)
+        .map(|index| action(&format!("{index:05}"), "SINGLE", 0, "rule", 1, &[index]))
+        .collect();
+    assert_eq!(
+        select(&request(count, candidates)),
+        Ok((0..count).collect())
+    );
 }
 
 #[test]
@@ -205,10 +229,7 @@ fn ledger_prefix_is_append_only_or_fails_loudly() {
         .candidates
         .push(action("all_replacement", "PASS", 1, "rule", 100, &[0, 1]));
     extended.certificate.max_candidates_per_obligation = extended.candidates.len();
-    assert_eq!(
-        solve(&extended),
-        Err(SolveError::LedgerPrefixMismatch { index: 0 })
-    );
+    rejected(&extended, SolveError::LedgerPrefixMismatch { index: 0 });
 }
 
 #[test]
@@ -269,33 +290,33 @@ fn ledger_projection_is_causal_and_omits_zero_cost_actions() {
 fn invalid_inputs_report_stable_typed_failures() {
     let mut input = request(1, vec![action("action", "PRODUCT", 10, "rule", 1, &[0])]);
     input.fuel = 0;
-    assert_eq!(solve(&input), Err(SolveError::ZeroFuel));
+    rejected(&input, SolveError::ZeroFuel);
 
     input.fuel = 1;
     input.candidates[0].covers = Vec::new();
-    assert_eq!(
-        solve(&input),
-        Err(SolveError::EmptyCoverage {
-            action_id: "action".to_owned()
-        })
+    rejected(
+        &input,
+        SolveError::EmptyCoverage {
+            action_id: "action".to_owned(),
+        },
     );
 
     input.candidates[0].covers = vec![0, 0];
-    assert_eq!(
-        solve(&input),
-        Err(SolveError::DuplicateCoverageIndex {
+    rejected(
+        &input,
+        SolveError::DuplicateCoverageIndex {
             action_id: "action".to_owned(),
-            obligation_index: 0
-        })
+            obligation_index: 0,
+        },
     );
 
     input.candidates[0].covers = vec![1];
-    assert_eq!(
-        solve(&input),
-        Err(SolveError::UnknownObligationIndex {
+    rejected(
+        &input,
+        SolveError::UnknownObligationIndex {
             action_id: "action".to_owned(),
-            obligation_index: 1
-        })
+            obligation_index: 1,
+        },
     );
 }
 
@@ -309,11 +330,11 @@ fn identity_currency_cost_and_feasibility_failures_are_typed() {
         ],
     );
     duplicate_obligation.obligations[1].id = "obligation_0".to_owned();
-    assert_eq!(
-        solve(&duplicate_obligation),
-        Err(SolveError::DuplicateObligationId {
-            obligation_id: "obligation_0".to_owned()
-        })
+    rejected(
+        &duplicate_obligation,
+        SolveError::DuplicateObligationId {
+            obligation_id: "obligation_0".to_owned(),
+        },
     );
 
     let duplicate_action = request(
@@ -323,43 +344,40 @@ fn identity_currency_cost_and_feasibility_failures_are_typed() {
             action("same", "B", 10, "rule", 1, &[0]),
         ],
     );
-    assert_eq!(
-        solve(&duplicate_action),
-        Err(SolveError::DuplicateActionId {
-            action_id: "same".to_owned()
-        })
+    rejected(
+        &duplicate_action,
+        SolveError::DuplicateActionId {
+            action_id: "same".to_owned(),
+        },
     );
 
-    let mut currency = request(1, vec![action("action", "A", 10, "rule", 1, &[0])]);
-    let usd = match CurrencyCode::new("USD") {
-        Ok(currency) => currency,
-        Err(error) => panic!("fixture currency failed: {error}"),
-    };
-    currency.candidates[0].cost = Money::new(1, usd.clone());
-    assert_eq!(
-        solve(&currency),
-        Err(SolveError::CurrencyMismatch {
+    let mut mismatched = request(1, vec![action("action", "A", 10, "rule", 1, &[0])]);
+    let usd = currency("USD");
+    mismatched.candidates[0].cost = Money::new(1, usd.clone());
+    rejected(
+        &mismatched,
+        SolveError::CurrencyMismatch {
             action_id: "action".to_owned(),
-            expected: eur(),
+            expected: currency("EUR"),
             actual: usd,
-        })
+        },
     );
 
     let negative = request(1, vec![action("action", "A", 10, "rule", -1, &[0])]);
-    assert_eq!(
-        solve(&negative),
-        Err(SolveError::NegativeCost {
+    rejected(
+        &negative,
+        SolveError::NegativeCost {
             action_id: "action".to_owned(),
             amount_minor: -1,
-        })
+        },
     );
 
     let infeasible = request(1, Vec::new());
-    assert_eq!(
-        solve(&infeasible),
-        Err(SolveError::Infeasible {
-            obligation_id: "obligation_0".to_owned()
-        })
+    rejected(
+        &infeasible,
+        SolveError::Infeasible {
+            obligation_id: "obligation_0".to_owned(),
+        },
     );
 
     let overflow = request(
@@ -369,34 +387,25 @@ fn identity_currency_cost_and_feasibility_failures_are_typed() {
             action("b", "B", 10, "rule", i64::MAX, &[1]),
         ],
     );
-    assert_eq!(solve(&overflow), Err(SolveError::MoneyOverflow));
+    rejected(&overflow, SolveError::MoneyOverflow);
 }
 
 #[test]
 fn shuffled_invalid_candidate_sets_choose_the_same_error() {
-    let usd = match CurrencyCode::new("USD") {
-        Ok(currency) => currency,
-        Err(error) => panic!("fixture currency failed: {error}"),
-    };
-    let bad_currency = CandidateAction {
-        action_id: "z_bad_currency".to_owned(),
-        product_id: "PRODUCT".to_owned(),
-        product_priority: 10,
-        rule_id: "rule".to_owned(),
-        cost: Money::new(1, usd),
-        covers: vec![0],
-    };
+    let mut bad_currency = action("z_bad_currency", "PRODUCT", 10, "rule", 1, &[0]);
+    bad_currency.cost = Money::new(1, currency("USD"));
     let bad_negative = action("a_bad_negative", "PRODUCT", 10, "rule", -1, &[0]);
     let forward = request(1, vec![bad_currency.clone(), bad_negative.clone()]);
     let reverse = request(1, vec![bad_negative, bad_currency]);
-    assert_eq!(solve(&forward), solve(&reverse));
-    assert_eq!(
-        solve(&forward),
-        Err(SolveError::NegativeCost {
-            action_id: "a_bad_negative".to_owned(),
-            amount_minor: -1,
-        })
-    );
+    for input in [forward, reverse] {
+        rejected(
+            &input,
+            SolveError::NegativeCost {
+                action_id: "a_bad_negative".to_owned(),
+                amount_minor: -1,
+            },
+        );
+    }
 }
 
 #[test]
@@ -409,73 +418,58 @@ fn certified_candidate_bound_is_enforced_before_search() {
         ],
     );
     input.certificate.max_candidates_per_obligation = 1;
-    assert_eq!(
-        solve(&input),
-        Err(SolveError::CandidateBoundExceeded {
+    rejected(
+        &input,
+        SolveError::CandidateBoundExceeded {
             obligation_index: 0,
             actual: 2,
-            certified: 1
-        })
+            certified: 1,
+        },
     );
 }
 
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
-struct OracleObjective {
+#[derive(Default, Eq, Ord, PartialEq, PartialOrd)]
+struct OracleObjective<'a> {
     total: u128,
     charge_count: usize,
     priorities: Vec<u32>,
-    products: Vec<String>,
-    rules: Vec<String>,
-    actions: Vec<String>,
+    products: Vec<&'a str>,
+    rules: Vec<&'a str>,
+    actions: Vec<&'a str>,
 }
 
 fn brute_force_oracle(obligations: usize, candidates: &[CandidateAction]) -> Option<Vec<String>> {
     assert!(obligations <= 8);
     assert!(candidates.len() < usize::BITS as usize);
-    let mut best: Option<(OracleObjective, Vec<String>)> = None;
+    let required = (0..obligations).collect::<BTreeSet<_>>();
+    let mut best = None;
     for mask in 0..(1_usize << candidates.len()) {
         let mut coverage = BTreeSet::new();
-        let mut total = 0_u128;
-        let mut priorities = Vec::new();
-        let mut products = Vec::new();
-        let mut rules = Vec::new();
-        let mut actions = Vec::new();
-        let mut charge_count = 0;
+        let mut objective = OracleObjective::default();
         for (index, candidate) in candidates.iter().enumerate() {
             if mask & (1 << index) == 0 {
                 continue;
             }
             coverage.extend(candidate.covers.iter().copied());
-            total += u128::from(candidate.cost.amount_minor().unsigned_abs());
-            charge_count += usize::from(candidate.cost.amount_minor() > 0);
-            priorities.push(candidate.product_priority);
-            products.push(candidate.product_id.clone());
-            rules.push(candidate.rule_id.clone());
-            actions.push(candidate.action_id.clone());
+            objective.total += u128::from(candidate.cost.amount_minor().unsigned_abs());
+            objective.charge_count += usize::from(candidate.cost.amount_minor() > 0);
+            objective.priorities.push(candidate.product_priority);
+            objective.products.push(&candidate.product_id);
+            objective.rules.push(&candidate.rule_id);
+            objective.actions.push(&candidate.action_id);
         }
-        if coverage != (0..obligations).collect() {
+        if coverage != required {
             continue;
         }
-        priorities.sort_unstable();
-        products.sort();
-        rules.sort();
-        actions.sort();
-        let objective = OracleObjective {
-            total,
-            charge_count,
-            priorities,
-            products,
-            rules,
-            actions: actions.clone(),
-        };
-        if best
-            .as_ref()
-            .is_none_or(|(current, _)| objective < *current)
-        {
-            best = Some((objective, actions));
+        objective.priorities.sort_unstable();
+        objective.products.sort_unstable();
+        objective.rules.sort_unstable();
+        objective.actions.sort_unstable();
+        if best.as_ref().is_none_or(|current| objective < *current) {
+            best = Some(objective);
         }
     }
-    best.map(|(_, actions)| actions)
+    best.map(|winner| winner.actions.into_iter().map(str::to_owned).collect())
 }
 
 #[test]
@@ -558,7 +552,7 @@ fn ledger_prefix_value_shape_is_stable() {
             action_id: "action".to_owned(),
             product_id: "PRODUCT".to_owned(),
             rule_id: "rule".to_owned(),
-            amount: Money::new(25, eur()),
+            amount: Money::new(25, currency("EUR")),
             obligation_ids: vec!["obligation_0".to_owned()],
         }]
     );

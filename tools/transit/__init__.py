@@ -1,0 +1,227 @@
+"""Convert one planned itinerary into hypothetical single-tap fare events."""
+
+import json
+import re
+from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
+from typing import Any, TypeVar
+
+T = TypeVar("T")
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_MODES = {"bus": "bus", "tram": "tram", "subway": "metro", "rail": "rail", "ferry": "ferry"}
+_DIGITRANSIT_MODES = {key.upper(): value for key, value in _MODES.items()}
+_IDS = ("route_id", "trip_id", "from_id", "to_id")
+_SCHEDULED_TIME = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})"
+    r"(?:(:[0-9]{2})(?:\.0{1,9})?)?(Z|[+-][0-9]{2}:[0-5][0-9])"
+)
+
+
+def decode_json(raw: bytes | str) -> dict[str, Any]:
+    """Decode a planner response or coverage object without losing duplicate keys."""
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("duplicate JSON object key")
+        return fields
+
+    data = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object")
+    return data
+
+
+def _field(data: object, path: str, kind: type[T]) -> T:
+    for key in path.split("."):
+        data = data.get(key) if isinstance(data, dict) else None
+    if type(data) is not kind or (isinstance(data, str) and not data.strip()):
+        raise ValueError(f"{path} requires a {kind.__name__} value")
+    return data
+
+
+def _identifier(value: object, name: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9._:-]{0,127}", value):
+        raise ValueError(f"{name} must be a FareEvent identifier")
+    return value
+
+
+def _at(origin: int, leg: dict[str, Any], key: str) -> datetime:
+    offset = _field(leg, key, int)
+    if not 0 <= offset < 2**32:
+        raise ValueError(f"{key} must be an unsigned 32-bit second offset")
+    return _EPOCH + timedelta(seconds=origin + offset)
+
+
+def _scheduled(leg: dict[str, Any], key: str) -> datetime:
+    match = _SCHEDULED_TIME.fullmatch(_field(leg, f"{key}.scheduledTime", str))
+    if not match:
+        raise ValueError(f"{key}.scheduledTime requires ISO time with an offset and whole seconds")
+    # Normalize JavaScript's .000Z spelling without truncating subsecond instants.
+    minute, seconds, offset = match.groups("")
+    stamp = minute + seconds + offset.replace("Z", "+00:00")
+    return datetime.fromisoformat(stamp).astimezone(timezone.utc)
+
+
+def _legs(
+    itinerary: object, origin: int | None = None
+) -> Iterator[tuple[dict[str, Any], datetime]]:
+    previous = None
+    for leg in _field(itinerary, "legs", list):
+        if origin is None:
+            start, end = _scheduled(leg, "start"), _scheduled(leg, "end")
+        else:
+            start, end = _at(origin, leg, "departure_s"), _at(origin, leg, "arrival_s")
+        if end < start or (previous is not None and start < previous):
+            raise ValueError("itinerary legs overlap or run backwards")
+        previous = end
+        yield leg, start
+
+
+def _boarding(start: datetime, mode: str | None, ids: dict[str, str]) -> dict[str, str]:
+    if mode is None:
+        raise ValueError("unsupported transit mode")
+    return {**ids, "mode": mode, "occurred_at": start.isoformat().replace("+00:00", "Z")}
+
+
+def _netweevil(
+    response: dict[str, Any], index: int, feed_id: str | None
+) -> list[dict[str, str]]:
+    result = response
+    if "result" in response:
+        actual = _field(response, "service.feed_id", str)
+        if feed_id is not None and feed_id != actual:
+            raise ValueError("feed_id does not match NetWeevil service.feed_id")
+        if response["service"].get("feed_ids"):
+            raise ValueError("expected a single NetWeevil feed")
+        feed_id = actual
+        result = _field(response, "result", dict)
+    elif not isinstance(feed_id, str) or not feed_id.strip():
+        raise ValueError("raw NetWeevil results require feed_id (--feed-id)")
+    if feed_id.startswith("catalog:"):
+        raise ValueError("use the stored NetWeevil feed_id for a catalog selection")
+    if result.get("outcome") != "scheduled":
+        raise ValueError("expected a scheduled NetWeevil result")
+    if result.get("feeds") or result.get("realtime") is not None:
+        raise ValueError("use a single NetWeevil feed without realtime")
+    origin = _field(result, "time_context.time_origin_unix_s", int)
+    if index:
+        alternatives = _field(result, "alternatives", list)
+        if index > len(alternatives):
+            raise ValueError("NetWeevil alternative out of range")
+        result = alternatives[index - 1]
+        if _field(result, "alternative_index", int) != index:
+            raise ValueError("unexpected NetWeevil alternative_index")
+
+    rides = []
+    for leg, start in _legs(result, origin):
+        kind = _field(leg, "leg_type", str)
+        if kind in ("access", "transfer", "egress", "indoor"):
+            if leg.get("street_mode", "walk") != "walk" or leg.get("mode") is not None:
+                raise ValueError("only walking connections are supported")
+            continue
+        if kind != "transit" or leg.get("feed_id") is not None or leg.get("realtime") is not None:
+            raise ValueError("expected a scheduled single-feed transit leg")
+        ids = {key: _field(leg, key, str) for key in _IDS}
+        ids["feed_id"] = feed_id
+        rides.append(_boarding(start, _MODES.get(_field(leg, "mode", str)), ids))
+    if _field(result, "summary.boarding_count", int) != len(rides):
+        raise ValueError("NetWeevil boarding_count does not match the transit legs")
+    return rides
+
+
+def _digitransit(response: dict[str, Any], index: int) -> list[dict[str, str]]:
+    if response.get("errors"):
+        raise ValueError("Digitransit response contains GraphQL errors")
+    plan = _field(response, "data.planConnection", dict)
+    if _field(plan, "routingErrors", list):
+        raise ValueError("Digitransit response contains routing errors")
+    edges = _field(plan, "edges", list)
+    if index >= len(edges):
+        raise ValueError("Digitransit itinerary out of range")
+    rides = []
+    for leg, start in _legs(_field(edges[index], "node", dict)):
+        mode = _field(leg, "mode", str)
+        if not _field(leg, "transitLeg", bool):
+            if mode != "WALK":
+                raise ValueError("only walking connections are supported")
+            continue
+        if _field(leg, "interlineWithPreviousLeg", bool):
+            raise ValueError("interlined transit legs require explicit boarding semantics")
+        if _field(leg, "tripOnServiceDate.realTimeTripState.canceled", bool):
+            raise ValueError("cannot quote a canceled trip")
+        ids = {
+            "route_id": _field(leg, "route.gtfsId", str),
+            "trip_id": _field(leg, "trip.gtfsId", str),
+            "from_id": _field(leg, "from.stop.gtfsId", str),
+            "to_id": _field(leg, "to.stop.gtfsId", str),
+        }
+        rides.append(_boarding(start, _DIGITRANSIT_MODES.get(mode), ids))
+    return rides
+
+
+def boardings(
+    provider: str, response: dict[str, Any], *, itinerary: int = 0, feed_id: str | None = None
+) -> list[dict[str, str]]:
+    """Return one row per boarding for the caller's authoritative zone lookup."""
+    if type(itinerary) is not int or itinerary < 0:
+        raise ValueError("itinerary must be a nonnegative integer")
+    if not isinstance(response, dict):
+        raise ValueError("expected a JSON response object")
+    try:
+        if provider == "netweevil":
+            rides = _netweevil(response, itinerary, feed_id)
+        elif provider == "digitransit":
+            if feed_id is not None:
+                raise ValueError("feed_id applies only to NetWeevil")
+            rides = _digitransit(response, itinerary)
+        else:
+            raise ValueError("expected netweevil or digitransit")
+    except OverflowError as error:
+        raise ValueError("itinerary timestamp out of range") from error
+    if not rides:
+        raise ValueError("no transit boardings in this itinerary")
+    return rides
+
+
+def quote_events(
+    provider: str,
+    response: dict[str, Any],
+    coverage: dict[str, Any],
+    *,
+    itinerary: int = 0,
+    feed_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Match complete coverage to one itinerary and return synthetic FareEvent v1 objects."""
+    rides = boardings(provider, response, itinerary=itinerary, feed_id=feed_id)
+    rows = _field(coverage, "legs", list)
+    if len(rows) != len(rides):
+        raise ValueError("coverage requires one row per transit boarding")
+    account = _identifier(coverage.get("account_ref"), "account_ref")
+    quote = _identifier(coverage.get("quote_id"), "quote_id")
+    source = f"quote:{provider}:{quote}:{itinerary}"
+    events = []
+    for seq, (ride, row) in enumerate(zip(rides, rows), 1):
+        if not isinstance(row, dict) or any(row.get(k) != v for k, v in ride.items()):
+            raise ValueError(f"coverage does not match boarding {seq}")
+        zones = [_identifier(z, "zone") for z in _field(row, "zone_refs", list)]
+        if not zones or len(set(zones)) != len(zones):
+            raise ValueError(f"boarding {seq} requires nonempty, unique zone_refs")
+        events.append({
+            "schema_version": "1",
+            "event_id": _identifier(f"{source}:{seq}", "generated event_id"),
+            "account_ref": account,
+            "event_type": "validate",
+            "occurred_at": ride["occurred_at"],
+            "source": {"source_id": source, "source_sequence": seq},
+            "event_data": {"kind": "validate"},
+            "service": {
+                "mode": ride["mode"],
+                "operator_ref": _identifier(row.get("operator_ref"), "operator_ref"),
+                "route_ref": _identifier("route:" + ride["route_id"], "route_ref"),
+                "origin_stop_ref": _identifier("stop:" + ride["from_id"], "origin_stop_ref"),
+                "destination_stop_ref": _identifier("stop:" + ride["to_id"], "destination stop"),
+                "zone_refs": sorted(zones),
+            },
+        })
+    return events

@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 use std::error::Error;
-use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -27,7 +26,7 @@ fn output_directory() -> Result<PathBuf, Box<dyn Error>> {
     if arguments.next().is_some() {
         return Err("usage: conformance-native <empty-output-directory>".into());
     }
-    if directory == OsString::new() {
+    if directory.is_empty() {
         return Err("output directory cannot be empty".into());
     }
     Ok(PathBuf::from(directory))
@@ -39,7 +38,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let cases = fare_solver_conformance::load_corpus(&repository.join("conformance"))?;
     for case in &cases {
-        let identity = format!("{}/{}", case.manifest.family, case.manifest.case_name);
+        let identity = case.identity();
         let events_json = serde_json::to_vec(&case.submitted_events)?;
         let decision = fare_solver_engine::solve_authored_json(
             &serde_json::to_vec(&case.policy)?,

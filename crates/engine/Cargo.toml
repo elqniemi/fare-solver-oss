@@ -8,13 +8,13 @@ repository.workspace = true
 
 [features]
 default = ["compiler"]
-compiler = ["dep:policy-core"]
+compiler = ["dep:policy-core", "dep:jsonschema"]
 conformance = []
 
 [dependencies]
-base64 = "0.22"
+jsonschema = { version = "=0.23.0", default-features = false, features = ["draft202012"], optional = true }
 explanation = { version = "0.1.0", path = "../explanation" }
-fare-solver-proto-smoke = { version = "0.1.0", path = "../../spec/rust-codegen-smoke" }
+fare-solver-proto-smoke = { version = "0.1.0", path = "../../spec" }
 money = { version = "0.1.0", path = "../money" }
 policy-core = { version = "0.1.0", path = "../policy-core", optional = true }
 prost = "0.13.5"
@@ -26,3 +26,8 @@ timebase = { version = "0.1.0", path = "../timebase" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "m1"
+harness = false
+required-features = ["compiler"]

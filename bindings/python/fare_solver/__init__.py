@@ -13,11 +13,11 @@ from typing import Any, Final, Iterable, Literal, Sequence
 from ._fare_solver import (
     Money,
     Policy,
-    _Decision,
     _simulate,
     _solve,
     _solve_contract,
     engine_version,
+    solve_request,
 )
 
 _MIN_ERROR_CODE: Final = 1
@@ -147,6 +147,14 @@ class Event:
     __slots__ = ("_canonical",)
 
     def __init__(self, canonical: str) -> None:
+        # Histories concatenate these complete JSON objects without reparsing them.
+        value = json.loads(canonical)
+        if not isinstance(value, dict):
+            raise EventError("event value must be a dict")
+        occurred_at = value.get("occurred_at")
+        if not isinstance(occurred_at, str):
+            raise EventError("event occurred_at must be an RFC 3339 string")
+        _timestamp(occurred_at)
         object.__setattr__(self, "_canonical", canonical)
 
     def __setattr__(self, name: str, value: object) -> None:
@@ -156,12 +164,7 @@ class Event:
     def from_dict(cls, value: dict[str, Any]) -> Event:
         if type(value) is not dict:
             raise EventError("event value must be a dict")
-        copied = json.loads(json.dumps(value, allow_nan=False))
-        occurred_at = copied.get("occurred_at")
-        if not isinstance(occurred_at, str):
-            raise EventError("event occurred_at must be an RFC 3339 string")
-        _timestamp(occurred_at)
-        return cls(json.dumps(copied, sort_keys=True, separators=(",", ":")))
+        return cls(json.dumps(value, allow_nan=False, sort_keys=True, separators=(",", ":")))
 
     @classmethod
     def _validation(
@@ -180,11 +183,12 @@ class Event:
         source_sequence: int = 0,
     ) -> Event:
         occurred_at = _timestamp(at)
-        seed = json.dumps(
-            [kind, occurred_at, stop, list(zones), mode, route, operator, source_sequence],
-            separators=(",", ":"),
-        )
-        stable_id = hashlib.sha256(seed.encode()).hexdigest()[:20]
+        if not event_id:
+            seed = json.dumps(
+                [kind, occurred_at, stop, list(zones), mode, route, operator, source_sequence],
+                separators=(",", ":"),
+            )
+            event_id = "evt_python_" + hashlib.sha256(seed.encode()).hexdigest()[:20]
         service: dict[str, Any] = {
             "operator_ref": operator,
             "mode": mode,
@@ -197,7 +201,7 @@ class Event:
         return cls.from_dict(
             {
                 "schema_version": "1",
-                "event_id": event_id or f"evt_python_{stable_id}",
+                "event_id": event_id,
                 "account_ref": account_ref,
                 "credential_ref": credential_ref,
                 "event_type": kind,
@@ -235,12 +239,13 @@ class Event:
         source_sequence: int = 0,
     ) -> Event:
         occurred_at = _timestamp(at)
-        stable_id = hashlib.sha256(
-            f"purchase\0{occurred_at}\0{product}\0{source_sequence}".encode()
-        ).hexdigest()[:20]
+        if not event_id or quoted_price is not None:
+            seed = f"purchase\0{occurred_at}\0{product}\0{source_sequence}"
+            stable_id = hashlib.sha256(seed.encode()).hexdigest()[:20]
+            event_id = event_id or f"evt_python_{stable_id}"
         value: dict[str, Any] = {
             "schema_version": "1",
-            "event_id": event_id or f"evt_python_{stable_id}",
+            "event_id": event_id,
             "account_ref": account_ref,
             "event_type": "purchase",
             "occurred_at": occurred_at,
@@ -353,21 +358,25 @@ class Explanation:
 class Decision:
     """Immutable typed view over exact canonical engine Decision bytes."""
 
-    __slots__ = ("_inner",)
+    __slots__ = ("_canonical", "_total")
 
-    def __init__(self, inner: _Decision) -> None:
-        object.__setattr__(self, "_inner", inner)
+    def __init__(self, result: tuple[bytes, int, str]) -> None:
+        canonical, amount_minor, currency = result
+        object.__setattr__(self, "_canonical", canonical)
+        object.__setattr__(self, "_total", Money(amount_minor, currency))
 
     def __setattr__(self, name: str, value: object) -> None:
         raise AttributeError("Decision is immutable")
 
     @classmethod
     def _from_dict(cls, value: dict[str, Any]) -> Decision:
-        return cls(_Decision.from_json(json.dumps(value, sort_keys=True, separators=(",", ":"))))
+        encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        amount = value["settlement_instruction"]["amount"]
+        return cls((encoded.encode(), amount["minor_units"], amount["currency"]))
 
     @property
     def total(self) -> Money:
-        return self._inner.total
+        return self._total
 
     @property
     def coverage_status(self) -> str:
@@ -400,17 +409,12 @@ class Decision:
     def ledger_delta(self) -> LedgerDelta:
         value = self.to_dict()
         currency = value["settlement_instruction"]["amount"]["currency"]
-        debit = sum(
-            entry.amount.amount_minor
-            for entry in self.ledger
-            if entry.type == "debit" and entry.amount is not None
-        )
-        credit = sum(
-            entry.amount.amount_minor
-            for entry in self.ledger
-            if entry.type == "credit" and entry.amount is not None
-        )
-        return LedgerDelta(Money(debit, currency), Money(credit, currency))
+        totals = {"debit": 0, "credit": 0}
+        for entry in value["ledger_delta"]:
+            kind = entry["type"]
+            if kind in totals and entry.get("amount") is not None:
+                totals[kind] += entry["amount"]["minor_units"]
+        return LedgerDelta(Money(totals["debit"], currency), Money(totals["credit"], currency))
 
     @property
     def entitlements(self) -> tuple[Entitlement, ...]:
@@ -459,16 +463,24 @@ class Decision:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return self._inner.to_dict()
+        return json.loads(self._canonical)
 
     def __repr__(self) -> str:
         return f"Decision(total={self.total!r}, coverage_status={self.coverage_status!r})"
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, Decision) and self.to_dict() == other.to_dict()
+        return isinstance(other, Decision) and self._canonical == other._canonical
 
     def __reduce__(self) -> tuple[Any, tuple[dict[str, Any]]]:
         return type(self)._from_dict, (self.to_dict(),)
+
+
+def _events_json(events: Sequence[Event]) -> str:
+    objects = (
+        event._canonical if type(event) is Event else json.dumps(event.to_dict())
+        for event in events
+    )
+    return "[" + ",".join(objects) + "]"
 
 
 def solve(
@@ -485,7 +497,8 @@ def solve(
         raise UnsupportedFeatureError("incremental snapshots are outside the M1 profile")
     if price_epochs:
         raise UnsupportedFeatureError("dynamic price epochs are outside the M1 profile")
-    return Decision(_solve(policy, events, at=_timestamp(at)))
+    timestamp = _timestamp(at)
+    return Decision(_solve(policy, _events_json(events), at=timestamp))
 
 
 def simulate(
@@ -499,16 +512,15 @@ def simulate(
 
     if on_error not in ("raise", "collect"):
         raise ValueError("on_error must be 'raise' or 'collect'")
-    histories = list(histories)
     if on_error == "raise":
-        return [Decision(inner) for inner in _simulate(policy, histories, at=_timestamp(at))]
+        timestamp = _timestamp(at)
+        batch = [_events_json(history) for history in histories]
+        return [Decision(data) for data in _simulate(policy, batch, at=timestamp)]
     results: list[Decision | Error] = []
     for history in histories:
         try:
             results.append(solve(policy, history, at=at))
         except Error as error:
-            if on_error == "raise":
-                raise
             results.append(error)
     return results
 
@@ -541,11 +553,11 @@ class _Conformance:
                 (case_path / "compiled-ir.bin").read_bytes(),
                 json.dumps(submitted, sort_keys=True, separators=(",", ":")).encode(),
                 manifest["evaluation_at"],
-            ).canonical_json()
+            )
             expected_value = json.loads((case_path / "expected-decision.json").read_text())
             expected = json.dumps(
-                expected_value, sort_keys=True, separators=(",", ":")
-            )
+                expected_value, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+            ).encode()
             if actual != expected:
                 raise AssertionError(
                     f"conformance mismatch: {manifest['family']}/{manifest['case']}"
@@ -580,5 +592,6 @@ __all__ = [
     "engine_version",
     "conformance",
     "solve",
+    "solve_request",
     "simulate",
 ]

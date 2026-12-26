@@ -15,7 +15,26 @@ dynamic-price epoch read by the solve in ascending byte order.
 
 Arrays with semantic set behavior are emitted in ascending UTF-8 byte order. Ledger entries remain
 in causal order and use `entry_id` as the final deterministic tie-break. Explanation nodes are
-emitted by ascending `node_id`; child IDs, rule IDs, event IDs, and ledger-entry IDs are sorted.
+emitted by ascending `node_id`. Child IDs are sorted by ID. The M1 root lists events in
+canonical history order, ledger references in causal ledger order, and unique rules in
+first-use order, as in `CF-SYS-HSL/ab-day-with-abc-single`.
+
+Each ledger ID and each entitlement reference is unique within a decision. For M1, retain
+the first grant's entry and entitlement IDs. Append `_2`, `_3`, … to both for subsequent
+grants in purchase order. Number cap entries by service period starting with the second
+period, even when the previous period only recorded progress. Number repeated fixed-name
+flat debits the same way. These ordinals are computed after deduplication and canonical
+ordering. They are local to the decision and must never serve as payment idempotency keys.
+
+An M1 plan assigns one action to each boarding. Selected single tickets and day
+passes can overlap. Assign a shared boarding to the action with the later
+original start, then the greater canonical action ID. Anchor every purchase,
+debit and grant at its first assigned boarding. Record the purchases in this
+order. A later anchor preserves the service day for a pass and cannot shorten
+a single ticket's remaining validity. The price must still cover every assigned
+boarding. A positive charge always has an exclusive boarding, since removing
+an entirely redundant charge would improve the objective. A zero-cost action
+with no assigned boarding produces no purchase.
 
 ## Coverage and finality
 

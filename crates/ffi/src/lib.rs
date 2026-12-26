@@ -147,7 +147,6 @@ mod tests {
     };
     use policy_core::compile_json;
     use prost::Message;
-    use sha2::{Digest, Sha256};
     use std::fs;
     use std::ptr;
 
@@ -194,7 +193,7 @@ mod tests {
             policy: Some(CompiledPolicyInput {
                 compiled_ir: compiled.ir().to_vec(),
                 authored_policy_digest: compiled.authored_policy_digest().to_owned(),
-                compiled_ir_digest: format!("sha256:{:x}", Sha256::digest(compiled.ir())),
+                compiled_ir_digest: compiled.compiled_ir_digest().to_owned(),
                 policy_schema_version: "1.0".to_owned(),
                 tzdb_version: "2026a".to_owned(),
             }),

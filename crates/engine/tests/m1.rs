@@ -1,5 +1,7 @@
 //! Executable M1 corpus equality tests for the assembled engine.
 
+#![cfg(feature = "compiler")]
+
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,32 +12,9 @@ fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance")
 }
 
-fn case(family: &str, name: &str) -> Result<(Value, Value), Box<dyn Error>> {
-    let directory = corpus().join(family).join(name);
-    let manifest: Value = serde_json::from_slice(&fs::read(directory.join("case.json"))?)?;
-    let actual = fare_solver_engine::solve_authored_json(
-        &fs::read(directory.join("policy.json"))?,
-        &fs::read(directory.join("compiled-ir.bin"))?,
-        &fs::read(directory.join("events.json"))?,
-        manifest["evaluation_at"]
-            .as_str()
-            .ok_or("evaluation_at is absent")?,
-    )?;
-    let actual: Value = serde_json::from_slice(&actual)?;
-    let expected: Value =
-        serde_json::from_slice(&fs::read(directory.join("expected-decision.json"))?)?;
-    Ok((actual, expected))
-}
-
-#[test]
-fn flat_single_executes_from_policy_and_events() -> Result<(), Box<dyn Error>> {
-    let (actual, expected) = case("CF-P01", "flat-single")?;
-    assert_eq!(actual, expected);
-    Ok(())
-}
-
 #[test]
 fn complete_m1_corpus_executes_from_policy_and_events() -> Result<(), Box<dyn Error>> {
+    let mut cases = Vec::new();
     for family in fs::read_dir(corpus())? {
         let family = family?;
         let family_name = family.file_name().to_string_lossy().into_owned();
@@ -47,29 +26,129 @@ fn complete_m1_corpus_executes_from_policy_and_events() -> Result<(), Box<dyn Er
             if !entry.file_type()?.is_dir() {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let (actual, expected) = case(&family_name, &name)?;
-            assert_eq!(actual, expected, "{family_name}/{name}");
+            let directory = entry.path();
+            cases.push(directory.clone());
+            let read = |file: &str| fs::read(directory.join(file));
+            let manifest: Value = serde_json::from_slice(&read("case.json")?)?;
+            let actual = fare_solver_engine::solve_authored_json(
+                &read("policy.json")?,
+                &read("compiled-ir.bin")?,
+                &read("events.json")?,
+                manifest["evaluation_at"]
+                    .as_str()
+                    .ok_or("evaluation_at is absent")?,
+            )?;
+            let expected: Value = serde_json::from_slice(&read("expected-decision.json")?)?;
+            assert_eq!(
+                actual,
+                serde_json::to_vec(&expected)?,
+                "{}",
+                directory.display()
+            );
         }
+    }
+    assert!(cases.contains(&corpus().join("CF-P01/flat-single")));
+    assert!(cases.contains(&corpus().join("CF-J01/imported-entitlement")));
+    Ok(())
+}
+
+#[test]
+fn raw_ir_rejects_mismatched_policy_identity() -> Result<(), Box<dyn Error>> {
+    let directory = corpus().join("CF-P01/flat-single");
+    let error = fare_solver_engine::solve_ir(
+        &fs::read(directory.join("compiled-ir.bin"))?,
+        &format!("sha256:{}", "0".repeat(64)),
+        &fs::read(directory.join("events.json"))?,
+        "2026-03-10T10:00:00Z",
+    )
+    .err()
+    .ok_or("accepted wrong policy digest")?;
+    assert_eq!(error.code(), "POLICY_DIGEST_MISMATCH");
+    Ok(())
+}
+
+#[test]
+fn deduplication_compares_all_event_fields() -> Result<(), Box<dyn Error>> {
+    let directory = corpus().join("CF-P01/flat-single");
+    let policy = policy_core::compile_json(&fs::read(directory.join("policy.json"))?)?;
+    let mut events: Vec<Value> = serde_json::from_slice(&fs::read(directory.join("events.json"))?)?;
+    let solve =
+        |bytes: &[u8]| fare_solver_engine::solve_json(&policy, bytes, "2026-03-10T10:00:00Z");
+    let single = solve(&serde_json::to_vec(&events)?)?;
+    events.push(events[0].clone());
+    assert_eq!(single, solve(&serde_json::to_vec(&events)?)?);
+    events[1]["credential_ref"] = "cred_test_other".into();
+    let error = solve(&serde_json::to_vec(&events)?)
+        .err()
+        .ok_or("accepted conflicting duplicate")?;
+    assert_eq!(error.code(), "EVENT_ID_COLLISION");
+    Ok(())
+}
+
+#[test]
+fn raw_ir_rejects_ambiguous_product_kinds() -> Result<(), Box<dyn Error>> {
+    let directory = corpus().join("CF-SYS-HSL/ab-single");
+    let mut ir = fs::read(directory.join("compiled-ir.bin"))?;
+    let mut body: Value = serde_json::from_slice(&ir[6..])?;
+    body["products"][1]["id"] = body["products"][0]["id"].clone();
+    ir.truncate(6);
+    serde_json::to_writer(&mut ir, &body)?;
+    let error = fare_solver_engine::solve_ir(
+        &ir,
+        body["authored_policy_digest"]
+            .as_str()
+            .ok_or("missing digest")?,
+        &fs::read(directory.join("events.json"))?,
+        "2026-03-10T10:00:00Z",
+    )
+    .err()
+    .ok_or("accepted ambiguous product IDs")?;
+    assert_eq!(error.code(), "POLICY_INVALID");
+    Ok(())
+}
+
+#[test]
+fn raw_ir_rejects_negative_or_mismatched_fares_at_load() -> Result<(), Box<dyn Error>> {
+    let source = fs::read(corpus().join("CF-SYS-HSL/ab-single/compiled-ir.bin"))?;
+    let root: Value = serde_json::from_slice(&source[6..])?;
+    for (field, invalid) in [
+        ("/caps/0/threshold/value", Value::from(-5)),
+        (
+            "/price_schedules/0/base/zone_prices/0/price/amount_minor",
+            Value::from(-1),
+        ),
+        ("/transfers/0/discount/price/currency", Value::from("USD")),
+        (
+            "/price_schedules/0/base/zone_prices/1/price/amount_minor",
+            Value::from(1_i64 << 53),
+        ),
+    ] {
+        let mut data = root.clone();
+        *data.pointer_mut(field).ok_or("missing field")? = invalid;
+        let mut ir = source[..6].to_vec();
+        serde_json::to_writer(&mut ir, &data)?;
+        let policy = policy_core::CompiledPolicy::from_ir(&ir)?;
+        let error = fare_solver_engine::PreparedPolicy::new(&policy)
+            .err()
+            .ok_or("bad amount admitted")?;
+        assert_eq!(error.code(), "POLICY_INVALID", "{field}");
     }
     Ok(())
 }
 
 #[test]
-fn imported_entitlement_contract_executes_without_fare_inference() -> Result<(), Box<dyn Error>> {
-    let directory = corpus().join("CF-J01/imported-entitlement");
-    let manifest: Value = serde_json::from_slice(&fs::read(directory.join("case.json"))?)?;
-    let actual = fare_solver_engine::solve_authored_json(
-        &fs::read(directory.join("policy.json"))?,
-        &fs::read(directory.join("compiled-ir.bin"))?,
+fn summed_fares_must_fit_the_canonical_integer_range() -> Result<(), Box<dyn Error>> {
+    let directory = corpus().join("CF-P01/flat-two-boardings");
+    let mut source: Value = serde_json::from_slice(&fs::read(directory.join("policy.json"))?)?;
+    source["price_schedules"][0]["base"]["price"]["amount_minor"] = Value::from(1_i64 << 52);
+    let policy = policy_core::compile_json(&serde_json::to_vec(&source)?)?;
+    let error = fare_solver_engine::solve_json(
+        &policy,
         &fs::read(directory.join("events.json"))?,
-        manifest["evaluation_at"]
-            .as_str()
-            .ok_or("evaluation_at is absent")?,
-    )?;
-    let actual: Value = serde_json::from_slice(&actual)?;
-    let expected: Value =
-        serde_json::from_slice(&fs::read(directory.join("expected-decision.json"))?)?;
-    assert_eq!(actual, expected);
+        "2026-06-11T00:00:00Z",
+    )
+    .err()
+    .ok_or("noncanonical total admitted")?;
+    assert_eq!(error.code(), "ARITHMETIC_OVERFLOW");
     Ok(())
 }

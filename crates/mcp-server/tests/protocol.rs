@@ -180,3 +180,27 @@ fn stdio_client_receives_line_delimited_json_rpc() {
         Some(2)
     );
 }
+
+#[test]
+fn string_and_object_sources_agree_and_invalid_json_retains_its_diagnostic() {
+    let check = |policy: Value| {
+        let reply = handle(&request(
+            1,
+            "tools/call",
+            json!({
+                "name": "fare.policy.compile",
+                "arguments": {"profile_version": "1.0", "policy": policy}
+            }),
+        ))
+        .expect("request has an ID");
+        reply["result"]["structuredContent"]["payload"].clone()
+    };
+    let compiled = check(json!(POLICY));
+    assert!(compiled["authored_policy_digest"].is_string());
+    assert_eq!(
+        compiled,
+        check(serde_json::from_str(POLICY).expect("policy fixture"))
+    );
+    assert_eq!(check(json!("{"))["issues"][0]["code"], "format");
+    assert_ne!(check(json!("{}"))["issues"][0]["code"], "format");
+}

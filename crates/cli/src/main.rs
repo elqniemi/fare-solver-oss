@@ -5,12 +5,13 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fare_solver_conformance::load_corpus;
+use fare_solver_engine::PreparedPolicy;
 use policy_core::{compile, SourceFormat};
-use serde_json::Value;
 
 struct Options {
     format: Option<SourceFormat>,
@@ -23,8 +24,8 @@ const USAGE: &str = "fare 0.1.0\n\
 USAGE:\n\
   fare policy compile <policy.json|policy.yaml> --out <policy.fsir> [--format json|yaml]\n\
   fare policy digest <policy.json|policy.yaml> [--format json|yaml]\n\
-  fare solve <policy.json|policy.yaml> <events.json> --at <RFC3339> [--format json|yaml]\n\
-  fare explain <policy.json|policy.yaml> <events.json> --at <RFC3339> [--format json|yaml]\n\
+  fare solve <policy.json|policy.yaml> <events.json|-> --at <RFC3339> [--format json|yaml]\n\
+  fare explain <policy.json|policy.yaml> <events.json|-> --at <RFC3339> [--format json|yaml]\n\
   fare conformance run [<corpus-directory>]\n\
   fare --help";
 
@@ -51,8 +52,9 @@ fn run(arguments: &[OsString]) -> Result<(), u8> {
             println!("{USAGE}");
             Ok(())
         }
-        ["policy", "compile", source, rest @ ..] => policy_compile(source, rest),
-        ["policy", "digest", source, rest @ ..] => policy_digest(source, rest),
+        ["policy", command @ ("compile" | "digest"), source, rest @ ..] => {
+            policy(command, source, rest)
+        }
         ["solve", policy, events, rest @ ..] => solve(policy, events, rest, false),
         ["explain", policy, events, rest @ ..] => solve(policy, events, rest, true),
         ["conformance", "run"] => conformance_run(None),
@@ -61,33 +63,25 @@ fn run(arguments: &[OsString]) -> Result<(), u8> {
     }
 }
 
-fn policy_compile(source: &str, arguments: &[&str]) -> Result<(), u8> {
+fn policy(command: &str, source: &str, arguments: &[&str]) -> Result<(), u8> {
     let options = options(arguments)?;
-    if options.at.is_some() {
-        return Err(usage_error("--at is not valid for policy compile"));
-    }
-    let output = options
-        .output
-        .ok_or_else(|| usage_error("policy compile requires --out"))?;
-    let source = Path::new(source);
-    let compiled = compile_file(source, options.format)?;
-    fs::write(&output, compiled.ir())
-        .map_err(|error| io_error(&format!("cannot write IR {}: {error}", output.display())))?;
-    println!(
-        "{}",
-        compiled
-            .metadata_json()
-            .map_err(|error| internal_json(&error))?
-    );
-    Ok(())
-}
-
-fn policy_digest(source: &str, arguments: &[&str]) -> Result<(), u8> {
-    let options = options(arguments)?;
-    if options.output.is_some() || options.at.is_some() {
-        return Err(usage_error("policy digest accepts only --format"));
+    match command {
+        "compile" if options.at.is_some() => {
+            return Err(usage_error("--at is not valid for policy compile"))
+        }
+        "compile" if options.output.is_none() => {
+            return Err(usage_error("policy compile requires --out"))
+        }
+        "digest" if options.output.is_some() || options.at.is_some() => {
+            return Err(usage_error("policy digest accepts only --format"))
+        }
+        _ => {}
     }
     let compiled = compile_file(Path::new(source), options.format)?;
+    if let Some(output) = options.output {
+        fs::write(&output, compiled.ir())
+            .map_err(|error| io_error(&format!("cannot write IR {}: {error}", output.display())))?;
+    }
     println!(
         "{}",
         compiled
@@ -108,22 +102,25 @@ fn solve(policy: &str, events: &str, arguments: &[&str], explain_only: bool) -> 
         .at
         .ok_or_else(|| usage_error("solve and explain require explicit --at"))?;
     let compiled = compile_file(Path::new(policy), options.format)?;
-    let events = read(Path::new(events), "events")?;
-    let decision = fare_solver_engine::solve_json(&compiled, &events, &at)
-        .map_err(|error| engine_error(&error))?;
-    if explain_only {
-        let value: Value =
-            serde_json::from_slice(&decision).map_err(|error| internal_json(&error))?;
-        println!(
-            "{}",
-            serde_json::to_string(&value["explanation"]).map_err(|error| internal_json(&error))?
-        );
+    let events = if events == "-" {
+        let mut bytes = Vec::new();
+        io::stdin()
+            .read_to_end(&mut bytes)
+            .map_err(|error| io_error(&format!("cannot read events from stdin: {error}")))?;
+        bytes
     } else {
-        println!(
-            "{}",
-            String::from_utf8(decision).map_err(|error| io_error(&error.to_string()))?
-        );
+        read(Path::new(events), "events")?
+    };
+    let decision = PreparedPolicy::new(&compiled)
+        .and_then(|policy| policy.solve(&events, &at))
+        .map_err(|error| engine_error(&error))?;
+    let json = if explain_only {
+        serde_json::to_string(decision.explanation())
+    } else {
+        serde_json::to_string(&decision)
     }
+    .map_err(|error| internal_json(&error))?;
+    println!("{json}");
     Ok(())
 }
 

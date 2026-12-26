@@ -1,0 +1,57 @@
+# Exact M1 boarding choices
+
+The M1 engine can reduce an uncapped history of strictly positive prices using
+the [solver objective](solver.md#objective). It checks the original per-obligation
+candidate bound before reducing any choices. A committed ledger prefix or zero
+price requires the ordinary whole-history search. Spend caps have their own
+[selection rules](policy-ir.md#spend-caps-with-single-ticket-transfers).
+
+## Equal coverage
+
+Two partial plans covering the same obligations have identical continuations.
+Any action that covers a remaining obligation is absent from both. Every other
+action would add a positive charge without improving coverage.
+
+Total price and charge count add across a prefix and its continuation. Ties in
+both imply equal-length sequences because every selected action has positive
+cost. Merging the same sorted sequence into two equal-length sorted sequences
+preserves their lexicographic order. This applies in turn to priorities, product
+IDs, rule IDs and action IDs. Only the better prefix can win.
+
+## Bounded search
+
+For histories of up to 128 obligations the engine can represent coverage as
+an integer with one bit per obligation. Start with the empty plan at mask zero.
+Visit masks in increasing numeric order. At each mask, try every candidate for
+the first uncovered obligation in canonical order, retaining the best plan for
+each resulting mask. Adding an uncovered bit strictly increases the mask, so
+all predecessors precede their result. A complete plan bounds the remaining
+search by price. The full mask is last and contains the exact optimum.
+
+For example, consider 128 boardings with one ticket at each boarding covering
+that boarding and up to three consecutive later ones. Every reachable mask is
+a prefix. The optimum needs exactly 32 tickets, since no ticket covers more
+than four boardings and starts 0, 4, …, 124 attain the bound.
+
+The root and every attempted candidate consume one unit of fuel, including
+attempts that merge into an existing mask or exceed a complete price. Keep at
+most 1,024 pending masks with at most 128 actions each. If another pending mask
+would exceed that bound, discard the frontier and run the ordinary exact search
+on the full request using only the remaining fuel, including its root. Failure
+or overflow returns no partial selection.
+
+## Independent parts
+
+For identical coverage, keep the minimum tuple of price, priority, product ID, rule ID
+and action ID. A minimum-cost plan never needs two positive charges for the same
+coverage. Replacing one with a better alternative preserves feasibility.
+
+Split between consecutive obligations only when no action spans the boundary.
+Count the full span from the first covered index to the last, including any gaps.
+Transfers and passes can span calendar boundaries.
+
+Each complete plan for a part covers the same obligations. The equal-coverage
+argument proves that the sorted union of local optima is the global optimum.
+
+Every part draws from one shared node budget, including its root. Failure of any
+part or overflow of the combined amount fails the entire request.

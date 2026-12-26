@@ -4,7 +4,10 @@
 
 #![forbid(unsafe_code)]
 
-use policy_core::{compile, SourceFormat};
+use std::sync::LazyLock;
+
+use fare_solver_engine::PreparedPolicy;
+use policy_core::{compile, CompiledPolicy, SourceFormat};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -15,36 +18,40 @@ const PROFILE_VERSION: &str = "1.0";
 #[must_use]
 pub fn handle(request: &Value) -> Option<Value> {
     let object = request.as_object()?;
-    let id = object.get("id").cloned();
-    id.as_ref()?;
+    let id = object.get("id")?;
     if object
         .keys()
         .any(|key| !matches!(key.as_str(), "jsonrpc" | "id" | "method" | "params"))
         || object.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
     {
         return Some(rpc_error(
-            id.as_ref(),
+            Some(id),
             -32600,
             "invalid JSON-RPC request",
             None,
         ));
     }
     let Some(method) = object.get("method").and_then(Value::as_str) else {
-        return Some(rpc_error(id.as_ref(), -32600, "method is required", None));
+        return Some(rpc_error(Some(id), -32600, "method is required", None));
     };
-    let params = object.get("params").cloned().unwrap_or_else(|| json!({}));
+    let empty = json!({});
+    let params = object.get("params").unwrap_or(&empty);
     let result = match method {
-        "initialize" => initialize(&params),
+        "initialize" => initialize(params),
         "ping" => Ok(json!({})),
-        "tools/list" => paged_tools(&params),
-        "tools/call" => call_tool(&params),
-        "resources/list" => paged_resources(&params),
-        "resources/read" => read_resource(&params),
+        "tools/list" => page(params, &TOOLS, "tools"),
+        "tools/call" => call_tool(params),
+        "resources/list" => page(params, &RESOURCES, "resources"),
+        "resources/read" => read_resource(params),
         _ => Err((-32601, "method not found".to_owned(), None)),
     };
     Some(match result {
-        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-        Err((code, message, data)) => rpc_error(id.as_ref(), code, &message, data),
+        Ok(result) => {
+            let mut response = json!({"jsonrpc": "2.0", "id": id});
+            response["result"] = result;
+            response
+        }
+        Err((code, message, data)) => rpc_error(Some(id), code, &message, data),
     })
 }
 
@@ -78,15 +85,8 @@ fn initialize(params: &Value) -> RpcResult {
     }))
 }
 
-fn paged_tools(params: &Value) -> RpcResult {
-    let definitions = tool_definitions();
-    page(params, &definitions, "tools")
-}
-
-fn paged_resources(params: &Value) -> RpcResult {
-    let definitions = resource_definitions();
-    page(params, &definitions, "resources")
-}
+static TOOLS: LazyLock<Vec<Value>> = LazyLock::new(tool_definitions);
+static RESOURCES: LazyLock<Vec<Value>> = LazyLock::new(resource_definitions);
 
 fn page(params: &Value, values: &[Value], key: &str) -> RpcResult {
     let object = strict_object(params, &["cursor"])?;
@@ -122,55 +122,47 @@ fn page(params: &Value, values: &[Value], key: &str) -> RpcResult {
 fn call_tool(params: &Value) -> RpcResult {
     let params = strict_object(params, &["name", "arguments"])?;
     let name = required_text(params, "name")?;
-    let arguments = params
-        .get("arguments")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let request_digest = digest(&serde_json::to_vec(&arguments).map_err(internal_failure)?);
+    let empty = json!({});
+    let arguments = params.get("arguments").unwrap_or(&empty);
     let outcome = match name {
-        "fare.policy.validate" => validate_policy(&arguments),
-        "fare.policy.compile" => compile_policy(&arguments),
-        "fare.solve" => solve(&arguments, false),
-        "fare.explain" => solve(&arguments, true),
+        "fare.policy.validate" | "fare.policy.compile" => {
+            policy_tool(arguments, name == "fare.policy.validate")
+        }
+        "fare.solve" | "fare.explain" => solve(arguments, name == "fare.explain"),
         _ => Err(application_failure(
             "unsupported_operation",
             "tool is not implemented by the M1 profile",
             None,
         )),
     };
-    match outcome {
-        Ok(payload) => Ok(json!({
-            "isError": false,
-            "structuredContent": envelope(name, "success", &request_digest, &payload),
-            "content": [{"type": "text", "text": format!("{name} completed") }]
-        })),
-        Err((_, message, data)) => Ok(json!({
-            "isError": true,
-            "structuredContent": envelope(name, "error", &request_digest, &data.unwrap_or_else(|| json!({
-                "code": "validation_failed", "message": message, "retryable": false
-            }))),
-            "content": [{"type": "text", "text": message}]
-        })),
+    let (status, message, payload) = match outcome {
+        Ok(payload) => ("success", format!("{name} completed"), payload),
+        Err((_, message, data)) => {
+            let payload = data.unwrap_or_else(|| {
+                json!({
+                    "code": "validation_failed", "message": message, "retryable": false
+                })
+            });
+            ("error", message, payload)
+        }
+    };
+    let mut result =
+        json!({"isError": status == "error", "content": [{"type": "text", "text": message}]});
+    result["structuredContent"] = envelope(name, status, arguments, payload)?;
+    Ok(result)
+}
+
+fn policy_tool(arguments: &Value, validate_only: bool) -> RpcResult {
+    let object = strict_object(arguments, &["policy", "format", "profile_version"])?;
+    let compiled = compile_policy(object)?;
+    if validate_only {
+        return Ok(json!({"valid": true, "issues": []}));
     }
-}
-
-fn validate_policy(arguments: &Value) -> RpcResult {
-    let (source, format) = policy_arguments(arguments, &["policy", "format", "profile_version"])?;
-    compile(source.as_bytes(), format).map_err(|error| policy_error(&error))?;
-    Ok(json!({"valid": true, "issues": []}))
-}
-
-fn compile_policy(arguments: &Value) -> RpcResult {
-    let (source, format) = policy_arguments(arguments, &["policy", "format", "profile_version"])?;
-    let compiled = compile(source.as_bytes(), format).map_err(|error| policy_error(&error))?;
-    let metadata: Value =
-        serde_json::from_str(&compiled.metadata_json().map_err(internal_failure)?)
-            .map_err(internal_failure)?;
     Ok(json!({
         "compiled_ir": hex(compiled.ir()),
         "authored_policy_digest": compiled.authored_policy_digest(),
         "compiled_ir_digest": compiled.compiled_ir_digest(),
-        "resource_certificate": metadata["resource_certificate"]
+        "resource_certificate": compiled.certificate()
     }))
 }
 
@@ -185,19 +177,13 @@ fn solve(arguments: &Value, explanation_only: bool) -> RpcResult {
             "profile_version",
         ],
     )?;
-    require_profile(object)?;
-    let policy = object
-        .get("policy")
-        .ok_or_else(|| validation("/policy", "required", "policy is required"))?;
-    let format = optional_format(object)?;
-    let source = policy_source(policy, format)?;
-    let compiled = compile(source.as_bytes(), format).map_err(|error| policy_error(&error))?;
+    let compiled = compile_policy(object)?;
     let events = object
         .get("events")
         .ok_or_else(|| validation("/events", "required", "events are required"))?;
-    if !events.is_array() {
-        return Err(validation("/events", "type", "events must be an array"));
-    }
+    let array = events
+        .as_array()
+        .ok_or_else(|| validation("/events", "type", "events must be an array"))?;
     reject_float_money(events, "/events")?;
     let evaluation_time = required_text(object, "evaluation_time")?;
     if !has_offset(evaluation_time) {
@@ -207,48 +193,49 @@ fn solve(arguments: &Value, explanation_only: bool) -> RpcResult {
             "evaluation_time requires a UTC offset",
         ));
     }
-    let events = serde_json::to_vec(events).map_err(internal_failure)?;
-    let decision = fare_solver_engine::solve_json(&compiled, &events, evaluation_time)
+    let decision = PreparedPolicy::new(&compiled)
+        .and_then(|policy| policy.solve_values(array, evaluation_time))
         .map_err(|error| application_failure(error.code(), error.message(), None))?;
-    let value: Value = serde_json::from_slice(&decision).map_err(internal_failure)?;
-    Ok(if explanation_only {
-        value["explanation"].clone()
+    if explanation_only {
+        serde_json::to_value(decision.explanation())
     } else {
-        value
-    })
+        serde_json::to_value(decision)
+    }
+    .map_err(internal_failure)
 }
 
-fn policy_arguments(
-    arguments: &Value,
-    keys: &[&str],
-) -> Result<(String, SourceFormat), RpcFailure> {
-    let object = strict_object(arguments, keys)?;
+fn compile_policy(object: &Map<String, Value>) -> Result<CompiledPolicy, RpcFailure> {
     require_profile(object)?;
     let format = optional_format(object)?;
     let value = object
         .get("policy")
         .ok_or_else(|| validation("/policy", "required", "policy is required"))?;
-    let source = policy_source(value, format)?;
-    Ok((source, format))
-}
-
-fn policy_source(value: &Value, format: SourceFormat) -> Result<String, RpcFailure> {
-    match (format, value) {
-        (SourceFormat::Yaml, Value::String(source)) => Ok(source.clone()),
-        (SourceFormat::Json, Value::String(source)) => {
-            serde_json::from_str::<Value>(source)
-                .map_err(|_| validation("/policy", "format", "policy is invalid JSON"))?;
-            Ok(source.clone())
+    let result = match (format, value) {
+        (_, Value::String(source)) => compile(source.as_bytes(), format),
+        (SourceFormat::Json, Value::Object(_)) => compile(
+            &serde_json::to_vec(value).map_err(internal_failure)?,
+            format,
+        ),
+        _ => {
+            return Err(validation(
+                "/policy",
+                "type",
+                "policy must match its declared format",
+            ))
         }
-        (SourceFormat::Json, Value::Object(_)) => {
-            serde_json::to_string(value).map_err(internal_failure)
+    };
+    result.map_err(|error| {
+        // Preserve the protocol's syntax diagnostic without parsing valid sources twice.
+        if format == SourceFormat::Json
+            && value
+                .as_str()
+                .is_some_and(|s| serde_json::from_str::<Value>(s).is_err())
+        {
+            validation("/policy", "format", "policy is invalid JSON")
+        } else {
+            policy_error(&error)
         }
-        _ => Err(validation(
-            "/policy",
-            "type",
-            "policy must match its declared format",
-        )),
-    }
+    })
 }
 
 fn optional_format(object: &Map<String, Value>) -> Result<SourceFormat, RpcFailure> {
@@ -276,34 +263,40 @@ fn require_profile(object: &Map<String, Value>) -> Result<(), RpcFailure> {
     Ok(())
 }
 
+const RESOURCE_DATA: [(&str, &str, &str, &str); 4] = [
+    (
+        "fare.resource.schema.decision",
+        "fare://v1/schemas/decision",
+        "application/schema+json",
+        include_str!("../../../spec/decision.schema.json"),
+    ),
+    (
+        "fare.resource.schema.event",
+        "fare://v1/schemas/event",
+        "application/schema+json",
+        include_str!("../../../spec/fare-event.schema.json"),
+    ),
+    (
+        "fare.resource.schema.policy",
+        "fare://v1/schemas/policy",
+        "application/schema+json",
+        include_str!("../../../spec/policy.schema.json"),
+    ),
+    (
+        "fare.resource.taxonomy",
+        "fare://v1/taxonomy",
+        "text/markdown",
+        include_str!("../../../docs/FARE-TAXONOMY.md"),
+    ),
+];
+
 fn read_resource(params: &Value) -> RpcResult {
     let object = strict_object(params, &["uri"])?;
     let uri = required_text(object, "uri")?;
-    let (mime_type, text) = match uri {
-        "fare://v1/schemas/policy" => (
-            "application/schema+json",
-            include_str!("../../../spec/policy.schema.json"),
-        ),
-        "fare://v1/schemas/event" => (
-            "application/schema+json",
-            include_str!("../../../spec/fare-event.schema.json"),
-        ),
-        "fare://v1/schemas/decision" => (
-            "application/schema+json",
-            include_str!("../../../spec/decision.schema.json"),
-        ),
-        "fare://v1/taxonomy" => (
-            "text/markdown",
-            include_str!("../../../docs/FARE-TAXONOMY.md"),
-        ),
-        _ => {
-            return Err(application_failure(
-                "not_found",
-                "resource does not exist",
-                None,
-            ))
-        }
-    };
+    let (_, _, mime_type, text) = RESOURCE_DATA
+        .iter()
+        .find(|(_, id, _, _)| *id == uri)
+        .ok_or_else(|| application_failure("not_found", "resource does not exist", None))?;
     Ok(json!({"contents": [{"uri": uri, "mimeType": mime_type, "text": text}]}))
 }
 
@@ -328,31 +321,21 @@ fn tool_definitions() -> Vec<Value> {
     ]
     .into_iter()
     .map(|(name, description)| {
-        let input_schema = if matches!(name, "fare.solve" | "fare.explain") {
-            json!({
-                "type": "object",
-                "required": ["policy", "events", "evaluation_time"],
-                "properties": {
-                    "policy": {"oneOf": [{"type": "object"}, {"type": "string"}]},
-                    "format": {"enum": ["json", "yaml"]},
-                    "events": {"type": "array"},
-                    "evaluation_time": {"type": "string"},
-                    "profile_version": {"const": PROFILE_VERSION}
-                },
-                "additionalProperties": false
-            })
-        } else {
-            json!({
-                "type": "object",
-                "required": ["policy"],
-                "properties": {
-                    "policy": {"oneOf": [{"type": "object"}, {"type": "string"}]},
-                    "format": {"enum": ["json", "yaml"]},
-                    "profile_version": {"const": PROFILE_VERSION}
-                },
-                "additionalProperties": false
-            })
-        };
+        let mut input_schema = json!({
+            "type": "object",
+            "required": ["policy"],
+            "properties": {
+                "policy": {"oneOf": [{"type": "object"}, {"type": "string"}]},
+                "format": {"enum": ["json", "yaml"]},
+                "profile_version": {"const": PROFILE_VERSION}
+            },
+            "additionalProperties": false
+        });
+        if matches!(name, "fare.solve" | "fare.explain") {
+            input_schema["required"] = json!(["policy", "events", "evaluation_time"]);
+            input_schema["properties"]["events"] = json!({"type": "array"});
+            input_schema["properties"]["evaluation_time"] = json!({"type": "string"});
+        }
         json!({
             "name": name,
             "description": description,
@@ -369,45 +352,24 @@ fn tool_definitions() -> Vec<Value> {
 }
 
 fn resource_definitions() -> Vec<Value> {
-    [
-        (
-            "fare.resource.schema.decision",
-            "fare://v1/schemas/decision",
-            "application/schema+json",
-        ),
-        (
-            "fare.resource.schema.event",
-            "fare://v1/schemas/event",
-            "application/schema+json",
-        ),
-        (
-            "fare.resource.schema.policy",
-            "fare://v1/schemas/policy",
-            "application/schema+json",
-        ),
-        (
-            "fare.resource.taxonomy",
-            "fare://v1/taxonomy",
-            "text/markdown",
-        ),
-    ]
-    .into_iter()
-    .map(|(name, uri, mime)| json!({"name": name, "uri": uri, "mimeType": mime}))
-    .collect()
+    RESOURCE_DATA
+        .iter()
+        .map(|(name, uri, mime, _)| json!({"name": name, "uri": uri, "mimeType": mime}))
+        .collect()
 }
 
-fn envelope(operation: &str, status: &str, request_digest: &str, payload: &Value) -> Value {
-    let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
-    json!({
+fn envelope(operation: &str, status: &str, arguments: &Value, payload: Value) -> RpcResult {
+    let mut envelope = json!({
         "profile_version": PROFILE_VERSION,
         "protocol": {"name": "mcp", "version": MCP_VERSION},
         "operation": operation,
-        "request_digest": request_digest,
-        "result_digest": digest(&payload_bytes),
+        "request_digest": digest(arguments)?,
+        "result_digest": digest(&payload)?,
         "status": status,
         "media_type": if status == "success" { "application/vnd.fare-solver.faip+json;version=1" } else { "application/vnd.fare-solver.error+json;version=1" },
-        "payload": payload
-    })
+    });
+    envelope["payload"] = payload;
+    Ok(envelope)
 }
 
 fn strict_object<'a>(
@@ -518,8 +480,10 @@ fn rpc_error(id: Option<&Value>, code: i64, message: &str, data: Option<Value>) 
     json!({"jsonrpc": "2.0", "id": id, "error": error})
 }
 
-fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
+fn digest(value: &Value) -> Result<String, RpcFailure> {
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, value).map_err(internal_failure)?;
+    Ok(format!("sha256:{:x}", hash.finalize()))
 }
 
 fn hex(bytes: &[u8]) -> String {

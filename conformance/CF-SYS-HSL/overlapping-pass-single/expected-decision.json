@@ -1,0 +1,44 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_sys_hsl_ab_day_with_abc_single",
+  "account_version": 5,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {"entry_id":"entry_cf_sys_hsl_ab_day_with_abc_single_1","type":"debit","effective_at":"2026-06-10T08:00:00+03:00","amount":{"minor_units":800,"currency":"EUR"},"rule_ids":["rule_authored"],"event_ids":["evt_overlap_1"],"details":{"obligation_ref":"obligation_1","product_ref":"AB_DAY"}},
+    {"entry_id":"entry_cf_sys_hsl_ab_day_with_abc_single_grant","type":"entitlement_grant","effective_at":"2026-06-10T08:00:00+03:00","rule_ids":["rule_authored"],"event_ids":["evt_overlap_1"],"product_ref":"AB_DAY","details":{"entitlement_ref":"entitlement_cf_sys_hsl_ab_day_with_abc_single","valid_from":"2026-06-10T08:00:00+03:00","valid_until":"2026-06-11T04:30:00+03:00"}},
+    {"entry_id":"entry_cf_sys_hsl_ab_day_with_abc_single_2","type":"debit","effective_at":"2026-06-10T08:15:00+03:00","amount":{"minor_units":440,"currency":"EUR"},"rule_ids":["rule_authored"],"event_ids":["evt_overlap_2"],"details":{"obligation_ref":"obligation_2","product_ref":"ABC_SINGLE"}}
+  ],
+  "period_totals": [],
+  "settlement_instruction":{"action":"collect","amount":{"minor_units":1240,"currency":"EUR"}},
+  "entitlements":[
+    {"entitlement_ref":"entitlement_cf_sys_hsl_ab_day_with_abc_single","product_ref":"AB_DAY","valid_from":"2026-06-10T08:00:00+03:00","valid_until":"2026-06-11T04:30:00+03:00"}
+  ],
+  "plan":[
+    {"obligation_ref":"obligation_1","action":"purchase:AB_DAY","rule_ids":["rule_authored"],"event_ids":["evt_overlap_1"]},
+    {"obligation_ref":"obligation_2","action":"purchase:ABC_SINGLE","rule_ids":["rule_authored"],"event_ids":["evt_overlap_2"]},
+    {"obligation_ref":"obligation_3","action":"use:AB_DAY","rule_ids":["rule_authored"],"event_ids":["evt_overlap_3"]},
+    {"obligation_ref":"obligation_4","action":"use:AB_DAY","rule_ids":["rule_authored"],"event_ids":["evt_overlap_4"]},
+    {"obligation_ref":"obligation_5","action":"use:AB_DAY","rule_ids":["rule_authored"],"event_ids":["evt_overlap_5"]}
+  ],
+  "explanation":{
+    "root_node_id":"node_cf_sys_hsl_ab_day_with_abc_single_root",
+    "nodes":[{
+      "node_id":"node_cf_sys_hsl_ab_day_with_abc_single_root",
+      "code":"HAND_DERIVED_M1_OUTCOME",
+      "child_node_ids":[],
+      "rule_ids":["rule_authored"],
+      "event_ids":["evt_overlap_1","evt_overlap_2","evt_overlap_3","evt_overlap_4","evt_overlap_5"],
+      "ledger_entry_ids":["entry_cf_sys_hsl_ab_day_with_abc_single_1","entry_cf_sys_hsl_ab_day_with_abc_single_grant","entry_cf_sys_hsl_ab_day_with_abc_single_2"]
+    }]
+  },
+  "authored_policy_digest":"sha256:a2473fae9a8f9159a791cad1c968d076939759c1761023948ae1a4c9ecda73f5",
+  "compiled_ir_digest":"sha256:bc10c175fd495bae9806bbac91b8d5450864e9ae1cbea4ca5033f53308696049",
+  "policy_schema_version":"1.0",
+  "tzdb_version":"2026a",
+  "solver_version":"0.1.0",
+  "solver_profile":"real-time",
+  "engine_artifact":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests":[],
+  "snapshot":"AA=="
+}

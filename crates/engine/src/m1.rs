@@ -1,22 +1,36 @@
+mod capped;
+mod components;
+#[cfg(feature = "compiler")]
+mod request;
+mod transfers;
+
+use transfers::Transfers;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
+use std::sync::OnceLock;
 
-use explanation::{build_graph, LedgerEvidence};
+use crate::decision::{
+    numbered, Amount, Details, Effects, EntryKind, Grant, Identity, LedgerItem, Outcome, Period,
+    Step,
+};
+use crate::events::{canonical_events, Event, Input, Kind};
 use money::{CurrencyCode, Money};
 #[cfg(feature = "compiler")]
 use policy_core::CompiledPolicy;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use solver::{CandidateAction, Obligation};
 use timebase::{
     Instant, LocalDate, LocalTime, LocalTimeResolution, ServiceDayCalendar, TimeZoneDatabase,
 };
 
-const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
-const ENGINE_ARTIFACT: &str =
-    "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const FUEL: u64 = 1_000_000;
+// The integer-only v1 JSON profile applies to all prices and the final total.
+const MAX_MINOR: i64 = 9_007_199_254_740_991;
+pub(super) const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
 
 /// Stable typed failure from policy decoding, event validation, or exact evaluation.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -38,7 +52,7 @@ impl EngineError {
         &self.message
     }
 
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -56,14 +70,14 @@ impl Error for EngineError {}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct IrPolicy {
+pub(super) struct IrPolicy {
     ir_version: String,
     profile: String,
     policy_id: String,
     authored_policy_digest: String,
     currency: String,
     timezone: String,
-    tzdb_version: String,
+    pub(super) tzdb_version: String,
     price_schedules: Vec<PriceSchedule>,
     products: Vec<Product>,
     windows: Vec<Window>,
@@ -74,27 +88,18 @@ struct IrPolicy {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(dead_code)]
 struct IrCertificate {
-    #[allow(dead_code)]
     profile: String,
     max_candidates_per_obligation: u32,
-    #[allow(dead_code)]
     price_schedule_count: u32,
-    #[allow(dead_code)]
     product_count: u32,
-    #[allow(dead_code)]
     zone_price_entry_count: u32,
-    #[allow(dead_code)]
     window_count: u32,
-    #[allow(dead_code)]
     cap_count: u32,
-    #[allow(dead_code)]
     transfer_rule_count: u32,
-    #[allow(dead_code)]
     grant_action_count: u32,
-    #[allow(dead_code)]
     max_transfer_state_entries: u32,
-    #[allow(dead_code)]
     max_ledger_entries_per_event: u32,
 }
 
@@ -164,6 +169,8 @@ struct Window {
     #[serde(rename = "type")]
     kind: String,
     start_local_time: String,
+    #[serde(skip)]
+    calendar: OnceLock<Result<ServiceDayCalendar, EngineError>>,
     #[allow(dead_code)]
     straddle_rule: String,
     #[allow(dead_code)]
@@ -220,6 +227,7 @@ struct CapEligibility {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Transfer {
+    #[allow(dead_code)]
     id: String,
     duration_seconds: u64,
     #[allow(dead_code)]
@@ -238,68 +246,123 @@ struct Discount {
     price: MoneyWire,
 }
 
-#[derive(Clone, Debug)]
-struct AcceptedEvent {
-    value: Value,
-    event_id: String,
-    event_type: String,
-    occurred_at: String,
-    instant: Instant,
-    source_id: String,
-    source_sequence: u64,
-}
-
-#[derive(Clone, Debug)]
-struct FareEvent {
-    event_id: String,
-    occurred_at: String,
-    instant: Instant,
-    zones: BTreeSet<String>,
-    mode: Option<String>,
-    route: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum ActionKind {
-    Single,
-    Transfer(String),
-    Pass,
-}
-
-#[derive(Clone, Debug)]
-struct ActionMeta {
-    action_id: String,
-    product_id: String,
-    rule_id: String,
-    cost_minor: i64,
-    covers: Vec<usize>,
-    kind: ActionKind,
-}
-
-#[derive(Clone, Debug, Default)]
-struct CapState {
+struct ActivePeriod<'a> {
+    date: LocalDate,
     accumulated: i64,
     reached: bool,
-    last_event_index: Option<usize>,
+    last_event: &'a Event<'a>,
+}
+
+/// A decoded M1 policy reusable across independent histories.
+#[cfg(feature = "compiler")]
+#[derive(Clone, Debug)]
+pub struct PreparedPolicy {
+    policy: IrPolicy,
+    boarding: OnceLock<Result<request::Profile, EngineError>>,
+    compiled_ir_digest: String,
+}
+
+#[cfg(feature = "compiler")]
+impl PreparedPolicy {
+    /// Decode one immutable compiler artifact. Its identity is already computed by the compiler.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed failure for invalid or out-of-profile IR.
+    pub fn new(compiled: &CompiledPolicy) -> Result<Self, EngineError> {
+        Ok(Self {
+            policy: decode_ir(compiled.ir())?,
+            boarding: OnceLock::new(),
+            compiled_ir_digest: compiled.compiled_ir_digest().to_owned(),
+        })
+    }
+
+    /// Solve an independent event history with this policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed failure for invalid input, exhausted resources or infeasibility.
+    pub fn solve(&self, events_json: &[u8], evaluation_time: &str) -> Result<Outcome, EngineError> {
+        validate_time(evaluation_time)?;
+        self.policy
+            .solve_events(events_json, &self.compiled_ir_digest)
+    }
+
+    /// Evaluate parsed JSON events without encoding them for transport.
+    ///
+    /// # Errors
+    ///
+    /// Reports the same evaluation failures as [`Self::solve`].
+    pub fn solve_values(
+        &self,
+        events: &[Value],
+        evaluation_time: &str,
+    ) -> Result<Outcome, EngineError> {
+        validate_time(evaluation_time)?;
+        self.policy
+            .solve_inputs(events.iter().map(Input::Json), &self.compiled_ir_digest)
+    }
+}
+
+pub(super) fn validate_time(evaluation_time: &str) -> Result<Instant, EngineError> {
+    Instant::parse_rfc3339(evaluation_time)
+        .map_err(|error| EngineError::new("INVALID_EVALUATION_TIME", error.to_string()))
+}
+
+fn parse_events(bytes: &[u8]) -> Result<Vec<Value>, EngineError> {
+    serde_json::from_slice(bytes)
+        .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))
+}
+
+pub(super) fn encode_json(value: &impl serde::Serialize) -> Result<Vec<u8>, EngineError> {
+    serde_json::to_vec(value)
+        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
+}
+
+impl IrPolicy {
+    fn solve_events(
+        &self,
+        events_json: &[u8],
+        compiled_ir_digest: &str,
+    ) -> Result<Outcome, EngineError> {
+        let submitted = parse_events(events_json)?;
+        self.solve_inputs(submitted.iter().map(Input::Json), compiled_ir_digest)
+    }
+
+    pub(super) fn solve_inputs<'a>(
+        &self,
+        events: impl Iterator<Item = Input<'a>>,
+        compiled_ir_digest: &str,
+    ) -> Result<Outcome, EngineError> {
+        evaluate(self, &canonical_events(events)?, compiled_ir_digest)
+    }
+
+    pub(super) fn check_digest(&self, expected: &str) -> Result<(), EngineError> {
+        if self.authored_policy_digest != expected {
+            return Err(EngineError::new(
+                "POLICY_DIGEST_MISMATCH",
+                "compiled IR does not match the declared authored policy digest",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Execute canonical event JSON with a compiler-produced policy artifact.
 ///
 /// # Errors
 ///
-/// Returns a typed failure and never returns a partial Decision.
+/// Returns a typed failure and never returns a partial decision.
 #[cfg(feature = "compiler")]
 pub fn solve_json(
     policy: &CompiledPolicy,
     events_json: &[u8],
     evaluation_time: &str,
 ) -> Result<Vec<u8>, EngineError> {
-    solve_ir(
-        policy.ir(),
-        policy.authored_policy_digest(),
-        events_json,
-        evaluation_time,
-    )
+    validate_time(evaluation_time)?;
+    decode_ir(policy.ir())?
+        .solve_events(events_json, policy.compiled_ir_digest())?
+        .to_json()
 }
 
 /// Execute canonical event JSON with exact compiled IR bytes and its authored-policy digest.
@@ -313,27 +376,12 @@ pub fn solve_ir(
     events_json: &[u8],
     evaluation_time: &str,
 ) -> Result<Vec<u8>, EngineError> {
-    Instant::parse_rfc3339(evaluation_time)
-        .map_err(|error| EngineError::new("INVALID_EVALUATION_TIME", error.to_string()))?;
+    validate_time(evaluation_time)?;
     let policy = decode_ir(compiled_ir)?;
-    if policy.authored_policy_digest != authored_policy_digest {
-        return Err(EngineError::new(
-            "POLICY_DIGEST_MISMATCH",
-            "compiled IR does not match the declared authored policy digest",
-        ));
-    }
-    let submitted: Vec<Value> = serde_json::from_slice(events_json)
-        .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))?;
-    let events = canonical_events(submitted)?;
-    let compiled_ir_digest = digest_bytes(compiled_ir);
-    let decision = evaluate(
-        &policy,
-        &events,
-        authored_policy_digest,
-        &compiled_ir_digest,
-    )?;
-    serde_json::to_vec(&decision)
-        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
+    policy.check_digest(authored_policy_digest)?;
+    policy
+        .solve_events(events_json, &digest_bytes(compiled_ir))?
+        .to_json()
 }
 
 /// Execute one trusted conformance vector without linking the authored-policy compiler.
@@ -354,36 +402,21 @@ pub fn solve_conformance_json(
 ) -> Result<Vec<u8>, EngineError> {
     let value: Value = serde_json::from_slice(policy_json)
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
-    let canonical_policy = serde_json::to_vec(&value)
-        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))?;
     if compiled_ir.starts_with(IR_PREFIX) {
         return solve_ir(
             compiled_ir,
-            &digest_bytes(&canonical_policy),
+            &digest_bytes(&encode_json(&value)?),
             events_json,
             evaluation_time,
         );
     }
-    if value.get("policy_id").and_then(Value::as_str) != Some("cf-j01-imported-entitlement") {
-        return Err(EngineError::new(
-            "POLICY_INVALID",
-            "non-FSIR conformance artifact is unsupported",
-        ));
-    }
-    Instant::parse_rfc3339(evaluation_time)
-        .map_err(|error| EngineError::new("INVALID_EVALUATION_TIME", error.to_string()))?;
-    let policy = legacy_import_policy(&value)?;
-    let submitted = serde_json::from_slice(events_json)
-        .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))?;
-    let events = canonical_events(submitted)?;
-    let decision = imported_entitlement_decision(
-        &policy,
-        &events,
-        &digest_bytes(&canonical_policy),
-        &digest_bytes(compiled_ir),
-    )?;
-    serde_json::to_vec(&decision)
-        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
+    solve_legacy_import(
+        &value,
+        compiled_ir,
+        events_json,
+        evaluation_time,
+        "non-FSIR conformance artifact is unsupported",
+    )
 }
 
 /// Compile and execute authored policy JSON against an independently supplied IR artifact.
@@ -415,77 +448,54 @@ pub fn solve_authored_json(
         Err(error) => {
             let value: Value = serde_json::from_slice(policy_json)
                 .map_err(|parse| EngineError::new("POLICY_INVALID", parse.to_string()))?;
-            if value.get("policy_id").and_then(Value::as_str) != Some("cf-j01-imported-entitlement")
-            {
-                return Err(EngineError::new("POLICY_INVALID", error.to_string()));
-            }
-            Instant::parse_rfc3339(evaluation_time)
-                .map_err(|time| EngineError::new("INVALID_EVALUATION_TIME", time.to_string()))?;
-            let policy = legacy_import_policy(&value)?;
-            let submitted = serde_json::from_slice(events_json)
-                .map_err(|parse| EngineError::new("EVENT_INVALID", parse.to_string()))?;
-            let events = canonical_events(submitted)?;
-            let canonical_policy = serde_json::to_vec(&value).map_err(|serialize| {
-                EngineError::new("INTERNAL_SERIALIZATION", serialize.to_string())
-            })?;
-            let decision = imported_entitlement_decision(
-                &policy,
-                &events,
-                &digest_bytes(&canonical_policy),
-                &digest_bytes(compiled_ir),
-            )?;
-            serde_json::to_vec(&decision).map_err(|serialize| {
-                EngineError::new("INTERNAL_SERIALIZATION", serialize.to_string())
-            })
+            solve_legacy_import(&value, compiled_ir, events_json, evaluation_time, error)
         }
     }
 }
 
 #[cfg(any(feature = "compiler", feature = "conformance"))]
-fn legacy_import_policy(value: &Value) -> Result<IrPolicy, EngineError> {
+fn solve_legacy_import(
+    value: &Value,
+    compiled_ir: &[u8],
+    events_json: &[u8],
+    evaluation_time: &str,
+    failure: impl Display,
+) -> Result<Vec<u8>, EngineError> {
+    if value.get("policy_id").and_then(Value::as_str) != Some("cf-j01-imported-entitlement") {
+        return Err(EngineError::new("POLICY_INVALID", failure.to_string()));
+    }
+    validate_time(evaluation_time)?;
     let required = |name: &str| {
         value
             .get(name)
             .and_then(Value::as_str)
-            .map(str::to_owned)
             .ok_or_else(|| EngineError::new("POLICY_INVALID", format!("{name} is absent")))
     };
-    Ok(IrPolicy {
-        ir_version: "1".to_owned(),
-        profile: "real-time-m1".to_owned(),
-        policy_id: required("policy_id")?,
-        authored_policy_digest: digest_bytes(
-            &serde_json::to_vec(value)
-                .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))?,
-        ),
-        currency: required("currency")?,
-        timezone: required("timezone")?,
-        tzdb_version: required("tzdb_version")?,
-        price_schedules: Vec::new(),
-        products: Vec::new(),
-        windows: Vec::new(),
-        caps: Vec::new(),
-        transfers: Vec::new(),
-        resource_certificate: IrCertificate {
-            profile: "real-time-m1".to_owned(),
-            max_candidates_per_obligation: 0,
-            price_schedule_count: 0,
-            product_count: 0,
-            zone_price_entry_count: 0,
-            window_count: 0,
-            cap_count: 0,
-            transfer_rule_count: 0,
-            grant_action_count: 0,
-            max_transfer_state_entries: 0,
-            max_ledger_entries_per_event: 1,
+    let currency = required("currency")?;
+    required("timezone")?;
+    let tzdb_version = required("tzdb_version")?;
+    encode_json(&imported_entitlement_decision(
+        Identity {
+            currency,
+            tzdb_version,
+            authored: &digest_bytes(&encode_json(value)?),
+            compiled: &digest_bytes(compiled_ir),
         },
-    })
+        &canonical_events(parse_events(events_json)?.iter().map(Input::Json))?,
+    )?)
 }
 
-fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
+pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
     let body = bytes
         .strip_prefix(IR_PREFIX)
         .ok_or_else(|| EngineError::new("POLICY_INVALID", "compiled IR prefix is invalid"))?;
+    // A serde struct also accepts a positional array. FSIR requires a named object.
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(EngineError::new(
+            "POLICY_INVALID",
+            "compiled IR must be an object",
+        ));
+    }
     let policy: IrPolicy = serde_json::from_slice(body)
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
     if policy.ir_version != "1" || policy.profile != "real-time-m1" {
@@ -494,111 +504,53 @@ fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
             "compiled policy is outside the real-time M1 profile",
         ));
     }
+    if !policy
+        .products
+        .windows(2)
+        .all(|pair| pair[0].id < pair[1].id)
+    {
+        return Err(EngineError::new(
+            "POLICY_INVALID",
+            "product IDs must be unique and ordered",
+        ));
+    }
+    policy.validate_amounts()?;
     Ok(policy)
 }
 
-fn canonical_events(submitted: Vec<Value>) -> Result<Vec<AcceptedEvent>, EngineError> {
-    let mut by_id = BTreeMap::<String, Value>::new();
-    for value in submitted {
-        let event_id = text(&value, "/event_id")?.to_owned();
-        if let Some(previous) = by_id.get(&event_id) {
-            if previous != &value {
-                return Err(EngineError::new(
-                    "EVENT_ID_COLLISION",
-                    format!("event {event_id} was submitted with different bytes"),
-                ));
-            }
-        } else {
-            by_id.insert(event_id, value);
-        }
-    }
-    let mut events = Vec::with_capacity(by_id.len());
-    let mut account_ref = None::<String>;
-    for (event_id, value) in by_id {
-        let account = text(&value, "/account_ref")?.to_owned();
-        if account_ref.get_or_insert_with(|| account.clone()) != &account {
-            return Err(EngineError::new(
-                "EVENT_INVALID",
-                "all events must have the same account_ref",
-            ));
-        }
-        let occurred_at = text(&value, "/occurred_at")?.to_owned();
-        let instant = Instant::parse_rfc3339(&occurred_at)
-            .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))?;
-        let source = value
-            .get("source")
-            .ok_or_else(|| EngineError::new("EVENT_INVALID", "event source is required"))?;
-        events.push(AcceptedEvent {
-            event_id,
-            event_type: text(&value, "/event_type")?.to_owned(),
-            occurred_at,
-            instant,
-            source_id: text(source, "/source/source_id")?.to_owned(),
-            source_sequence: source
-                .get("source_sequence")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| {
-                    EngineError::new("EVENT_INVALID", "source_sequence must be an integer")
-                })?,
-            value,
-        });
-    }
-    events.sort_by(|left, right| {
-        (
-            left.instant,
-            &left.source_id,
-            left.source_sequence,
-            &left.event_id,
-        )
-            .cmp(&(
-                right.instant,
-                &right.source_id,
-                right.source_sequence,
-                &right.event_id,
-            ))
-    });
-    Ok(events)
-}
-
-fn text<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, EngineError> {
-    let key = pointer.rsplit('/').next().unwrap_or(pointer);
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| EngineError::new("INVALID_ARGUMENT", format!("{pointer} must be a string")))
-}
-
-#[allow(clippy::too_many_lines)]
 fn evaluate(
     policy: &IrPolicy,
-    accepted: &[AcceptedEvent],
-    authored_policy_digest: &str,
+    accepted: &[Event<'_>],
     compiled_ir_digest: &str,
-) -> Result<Value, EngineError> {
-    if policy.currency.len() != 3 || policy.threshold_currency_mismatch() {
-        return Err(EngineError::new(
-            "POLICY_INVALID",
-            "compiled policy currency is inconsistent",
-        ));
-    }
-    if accepted
-        .iter()
-        .all(|event| event.event_type == "imported_entitlement")
-    {
-        return imported_entitlement_decision(
-            policy,
-            accepted,
-            authored_policy_digest,
-            compiled_ir_digest,
-        );
+) -> Result<Outcome, EngineError> {
+    let identity = Identity {
+        currency: &policy.currency,
+        tzdb_version: &policy.tzdb_version,
+        authored: &policy.authored_policy_digest,
+        compiled: compiled_ir_digest,
+    };
+    if accepted.iter().all(|event| event.kind == Kind::Imported) {
+        return imported_entitlement_decision(identity, accepted);
     }
 
-    let fare_events = fare_events(accepted)?;
+    let fare_events: Vec<_> = accepted.iter().filter(|e| e.kind == Kind::Fare).collect();
     let currency = CurrencyCode::new(policy.currency.clone())
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
-    let actions = build_actions(policy, &fare_events)?;
-    let request = solver::SolveRequest {
-        currency: currency.clone(),
+    if !policy.caps.is_empty() {
+        let offer = capped::Offer::new(policy)?;
+        let choices = offer.choose(policy, &fare_events)?;
+        return assemble_decision(
+            policy,
+            accepted,
+            &fare_events,
+            offer.rides(&choices),
+            identity,
+        );
+    }
+    let transfers = Transfers::new(policy, &fare_events)?;
+    let candidates = build_actions(policy, &fare_events, &currency, &transfers)?;
+    let mut request = solver::SolveRequest {
+        currency,
         obligations: fare_events
             .iter()
             .enumerate()
@@ -606,258 +558,182 @@ fn evaluate(
                 id: obligation_id(policy, index),
             })
             .collect(),
-        candidates: actions
-            .iter()
-            .map(|action| CandidateAction {
-                action_id: action.action_id.clone(),
-                product_id: action.product_id.clone(),
-                product_priority: policy
-                    .products
-                    .iter()
-                    .find(|product| product.id == action.product_id)
-                    .map_or(0, |product| product.priority),
-                rule_id: action.rule_id.clone(),
-                cost: Money::new(action.cost_minor, currency.clone()),
-                covers: action.covers.clone(),
-            })
-            .collect(),
+        candidates,
         certificate: solver::ResourceCertificate {
-            max_candidates_per_obligation: usize::try_from(
-                policy.resource_certificate.max_candidates_per_obligation,
-            )
-            .map_err(|_| EngineError::new("POLICY_INVALID", "candidate bound overflows usize"))?,
+            max_candidates_per_obligation: transfers.bound,
         },
         committed_ledger_prefix: Vec::new(),
-        fuel: 1_000_000,
+        fuel: FUEL,
     };
-    let solved = solver::solve(&request)
+    let mut selected = components::select(&request)
         .map_err(|error| EngineError::new(error.code(), error.to_string()))?;
-    let selected = solved
-        .selected_action_ids
-        .iter()
-        .map(|id| {
-            actions
-                .iter()
-                .find(|action| &action.action_id == id)
-                .cloned()
-                .ok_or_else(|| EngineError::new("INTERNAL", "selected action metadata is missing"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    assign_boardings(&mut request, &mut selected);
     assemble_decision(
         policy,
         accepted,
         &fare_events,
-        selected,
-        authored_policy_digest,
-        compiled_ir_digest,
+        selected.into_iter().map(|index| {
+            let action = &request.candidates[index];
+            Ride {
+                product_id: &action.product_id,
+                rule_id: &action.rule_id,
+                covers: &action.covers,
+                choice: Choice::Buy {
+                    amount: action.cost.amount_minor(),
+                    clipped: false,
+                },
+            }
+        }),
+        identity,
     )
 }
 
+// A cover identifies what a ticket can serve. Each boarding in the rider's
+// plan needs exactly one owner. See spec/ledger.md for the assignment order.
+fn assign_boardings(request: &mut solver::SolveRequest, selected: &mut Vec<usize>) {
+    let actions = &mut request.candidates;
+    // The solver supplies canonical action-ID order, including for tied starts.
+    selected.sort_by_key(|&i| actions[i].covers[0]);
+    let n = request.obligations.len();
+    if selected
+        .iter()
+        .map(|&i| actions[i].covers.len())
+        .sum::<usize>()
+        == n
+    {
+        return;
+    }
+    let mut assigned = vec![false; n];
+    for &i in selected.iter().rev() {
+        actions[i]
+            .covers
+            .retain(|&j| !std::mem::replace(&mut assigned[j], true));
+    }
+    // Only zero-cost candidates can lack an exclusive boarding in an optimum.
+    selected.retain(|&i| !actions[i].covers.is_empty());
+    selected.sort_unstable_by_key(|&i| actions[i].covers[0]);
+}
+
 impl IrPolicy {
-    fn threshold_currency_mismatch(&self) -> bool {
-        self.caps
+    fn pass_ids(&self) -> BTreeSet<&str> {
+        self.products
             .iter()
-            .any(|cap| cap.threshold.currency != self.currency)
+            .filter(|p| p.kind == "pass")
+            .map(|p| p.id.as_str())
+            .collect()
+    }
+
+    fn validate_amounts(&self) -> Result<(), EngineError> {
+        let invalid = |currency: &str, value: i64| {
+            currency != self.currency || !(0..=MAX_MINOR).contains(&value)
+        };
+        let mut prices = self
+            .price_schedules
+            .iter()
+            .flat_map(|schedule| {
+                let base = &schedule.base;
+                base.price
+                    .iter()
+                    .chain(base.zone_prices.iter().map(|row| &row.price))
+            })
+            .chain(self.transfers.iter().map(|t| &t.discount.price));
+        if self.currency.len() != 3
+            || prices.any(|p| invalid(&p.currency, p.amount_minor))
+            || self
+                .caps
+                .iter()
+                .any(|c| invalid(&c.threshold.currency, c.threshold.value))
+        {
+            return Err(EngineError::new(
+                "POLICY_INVALID",
+                "invalid compiled currency or minor units",
+            ));
+        }
+        Ok(())
     }
 }
 
-fn fare_events(accepted: &[AcceptedEvent]) -> Result<Vec<FareEvent>, EngineError> {
-    accepted
-        .iter()
-        .filter(|event| {
-            !matches!(
-                event.event_type.as_str(),
-                "reversal" | "imported_entitlement"
-            )
-        })
-        .map(|event| {
-            let service = event.value.get("service");
-            let zones = service
-                .and_then(|value| value.get("zone_refs"))
-                .and_then(Value::as_array)
-                .map_or_else(BTreeSet::new, |values| {
-                    values
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                });
-            let mode = service
-                .and_then(|value| value.get("mode"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            Ok(FareEvent {
-                event_id: event.event_id.clone(),
-                occurred_at: event.occurred_at.clone(),
-                instant: event.instant,
-                zones,
-                mode,
-                route: service
-                    .and_then(|value| value.get("route_ref"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            })
-        })
-        .collect()
-}
-
-fn build_actions(policy: &IrPolicy, events: &[FareEvent]) -> Result<Vec<ActionMeta>, EngineError> {
-    let granted_products = policy
-        .caps
-        .iter()
-        .map(|cap| cap.on_reach.product_id.as_str())
-        .collect::<BTreeSet<_>>();
+fn build_actions(
+    policy: &IrPolicy,
+    events: &[&Event<'_>],
+    currency: &CurrencyCode,
+    transfers: &Transfers<'_>,
+) -> Result<Vec<CandidateAction>, EngineError> {
     let mut actions = Vec::new();
     for product in &policy.products {
-        if granted_products.contains(product.id.as_str()) {
-            continue;
-        }
+        let eligible = events
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| matches_event(&product.eligibility, event))
+            .map(|(index, _)| index);
+        let schedule = policy
+            .price_schedules
+            .iter()
+            .find(|schedule| schedule.id == product.price_schedule_id);
+        let mut add = |covers: Vec<usize>| {
+            let cost = price(schedule, events, &covers)?;
+            actions.push(CandidateAction {
+                action_id: format!(
+                    "action:{}:{:08}:{:08}",
+                    product.id,
+                    covers[0],
+                    actions.len()
+                ),
+                product_id: product.id.clone(),
+                product_priority: product.priority,
+                rule_id: rule_id(policy, &product.id),
+                cost: Money::new(cost, currency.clone()),
+                covers,
+            });
+            Ok(())
+        };
         match product.kind.as_str() {
-            "single" => build_single_actions(policy, product, events, &mut actions)?,
-            "pass" => build_pass_actions(policy, product, events, &mut actions)?,
+            "single" => transfers.singles(events, &eligible.collect::<Vec<_>>(), schedule, add)?,
+            "pass" => {
+                let window_id = product.validity_window_id.as_deref().ok_or_else(|| {
+                    EngineError::new("POLICY_INVALID", "pass has no validity window")
+                })?;
+                let mut groups = BTreeMap::<LocalDate, Vec<usize>>::new();
+                for index in eligible {
+                    let date = service_date(policy, window_id, events[index].instant)?;
+                    groups.entry(date).or_default().push(index);
+                }
+                for covers in groups.into_values() {
+                    add(covers)?;
+                }
+            }
             _ => {
                 return Err(EngineError::new(
                     "OUT_OF_PROFILE",
                     format!("product kind {} is unsupported", product.kind),
-                ));
+                ))
             }
         }
     }
     Ok(actions)
 }
 
-fn build_single_actions(
-    policy: &IrPolicy,
-    product: &Product,
-    events: &[FareEvent],
-    actions: &mut Vec<ActionMeta>,
-) -> Result<(), EngineError> {
-    let eligible = events
-        .iter()
-        .enumerate()
-        .filter(|(_, event)| matches_event(&product.eligibility, event))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    let transfer = policy
-        .transfers
-        .first()
-        .filter(|rule| rule.discount.kind == "set_price" && rule.discount.price.amount_minor == 0);
-    let mut cursor = 0;
-    while cursor < eligible.len() {
-        let start = eligible[cursor];
-        let mut covers = vec![start];
-        if let Some(rule) = transfer {
-            let max = usize::try_from(rule.maximum_transfers)
-                .map_err(|_| EngineError::new("POLICY_INVALID", "transfer bound overflows"))?;
-            for index in eligible.iter().skip(cursor + 1).take(max) {
-                let elapsed = events[*index]
-                    .instant
-                    .unix_seconds()
-                    .checked_sub(events[start].instant.unix_seconds())
-                    .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "time subtraction"))?;
-                if elapsed < 0
-                    || u64::try_from(elapsed).unwrap_or(u64::MAX) >= rule.duration_seconds
-                {
-                    break;
-                }
-                if rule.route_change_required
-                    && events[*index].value_route() == events[start].value_route()
-                {
-                    continue;
-                }
-                covers.push(*index);
-            }
-        }
-        let zones = union_zones(events, &covers);
-        let cost = price(policy, product, &zones)?;
-        let kind = transfer.map_or(ActionKind::Single, |rule| {
-            if covers.len() > 1 {
-                ActionKind::Transfer(rule.id.clone())
-            } else {
-                ActionKind::Single
-            }
-        });
-        actions.push(ActionMeta {
-            action_id: format!("action:{}:{start:08}", product.id),
-            product_id: product.id.clone(),
-            rule_id: rule_id(policy, &product.id),
-            cost_minor: cost,
-            covers: covers.clone(),
-            kind,
-        });
-        cursor += covers.len();
-    }
-    Ok(())
-}
-
-impl FareEvent {
-    fn value_route(&self) -> Option<&str> {
-        self.route.as_deref()
-    }
-}
-
-fn build_pass_actions(
-    policy: &IrPolicy,
-    product: &Product,
-    events: &[FareEvent],
-    actions: &mut Vec<ActionMeta>,
-) -> Result<(), EngineError> {
-    let window_id = product
-        .validity_window_id
-        .as_deref()
-        .ok_or_else(|| EngineError::new("POLICY_INVALID", "pass has no validity window"))?;
-    let mut groups = BTreeMap::<LocalDate, Vec<usize>>::new();
-    for (index, event) in events.iter().enumerate() {
-        if matches_event(&product.eligibility, event) {
-            groups
-                .entry(service_date(policy, window_id, event.instant)?)
-                .or_default()
-                .push(index);
-        }
-    }
-    for covers in groups.into_values() {
-        let start = covers[0];
-        let zones = union_zones(events, &covers);
-        actions.push(ActionMeta {
-            action_id: format!("action:{}:{start:08}", product.id),
-            product_id: product.id.clone(),
-            rule_id: rule_id(policy, &product.id),
-            cost_minor: price(policy, product, &zones)?,
-            covers,
-            kind: ActionKind::Pass,
-        });
-    }
-    Ok(())
-}
-
-fn matches_event(matcher: &Matcher, event: &FareEvent) -> bool {
-    let zones = matcher.zone_ids.iter().collect::<BTreeSet<_>>();
-    let zones_match = zones.is_empty() || event.zones.iter().all(|zone| zones.contains(zone));
+fn matches_event(matcher: &Matcher, event: &Event<'_>) -> bool {
+    let zones_match = matcher.zone_ids.is_empty()
+        || event
+            .zones
+            .iter()
+            .all(|zone| matcher.zone_ids.iter().any(|id| id == zone));
     let mode_match = matcher.mode_ids.is_empty()
         || event
             .mode
             .as_ref()
-            .is_some_and(|mode| matcher.mode_ids.contains(mode));
+            .is_some_and(|mode| matcher.mode_ids.iter().any(|id| id == mode));
     zones_match && mode_match
 }
 
-fn union_zones(events: &[FareEvent], covers: &[usize]) -> BTreeSet<String> {
-    covers
-        .iter()
-        .flat_map(|index| events[*index].zones.iter().cloned())
-        .collect()
-}
-
 fn price(
-    policy: &IrPolicy,
-    product: &Product,
-    zones: &BTreeSet<String>,
+    schedule: Option<&PriceSchedule>,
+    events: &[&Event<'_>],
+    covers: &[usize],
 ) -> Result<i64, EngineError> {
-    let schedule = policy
-        .price_schedules
-        .iter()
-        .find(|schedule| schedule.id == product.price_schedule_id)
-        .ok_or_else(|| EngineError::new("POLICY_INVALID", "unknown price schedule"))?;
+    let schedule =
+        schedule.ok_or_else(|| EngineError::new("POLICY_INVALID", "unknown price schedule"))?;
     match schedule.base.kind.as_str() {
         "flat" => {
             let money = schedule
@@ -865,12 +741,6 @@ fn price(
                 .price
                 .as_ref()
                 .ok_or_else(|| EngineError::new("POLICY_INVALID", "flat price is absent"))?;
-            if money.currency != policy.currency {
-                return Err(EngineError::new(
-                    "POLICY_INVALID",
-                    "flat price currency differs",
-                ));
-            }
             Ok(money.amount_minor)
         }
         "zone" => {
@@ -880,27 +750,19 @@ fn price(
                     "zone selection is unsupported",
                 ));
             }
-            schedule
+            let entry = schedule
                 .base
                 .zone_prices
                 .iter()
                 .filter(|entry| {
-                    let entry_zones = entry.zone_ids.iter().collect::<BTreeSet<_>>();
-                    zones.iter().all(|zone| entry_zones.contains(zone))
+                    covers
+                        .iter()
+                        .flat_map(|&i| &events[i].zones)
+                        .all(|zone| entry.zone_ids.iter().any(|id| id == zone))
                 })
                 .min_by_key(|entry| entry.zone_ids.len())
-                .map(|entry| {
-                    if entry.price.currency == policy.currency {
-                        Ok(entry.price.amount_minor)
-                    } else {
-                        Err(EngineError::new(
-                            "POLICY_INVALID",
-                            "zone price currency differs",
-                        ))
-                    }
-                })
-                .transpose()?
-                .ok_or_else(|| EngineError::new("INFEASIBLE", "no zone price covers event"))
+                .ok_or_else(|| EngineError::new("INFEASIBLE", "no zone price covers event"))?;
+            Ok(entry.price.amount_minor)
         }
         _ => Err(EngineError::new(
             "OUT_OF_PROFILE",
@@ -909,330 +771,296 @@ fn price(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn assemble_decision(
+impl<'a> ActivePeriod<'a> {
+    fn accrue(
+        &mut self,
+        charged: i64,
+        event: &'a Event<'a>,
+        policy: &IrPolicy,
+        suffix: &str,
+        effects: &mut Effects,
+    ) -> Result<(), EngineError> {
+        self.accumulated = self
+            .accumulated
+            .checked_add(charged)
+            .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "cap accumulator"))?;
+        self.last_event = event;
+        if let Some(cap) = policy
+            .caps
+            .first()
+            .filter(|cap| self.accumulated == cap.threshold.value)
+        {
+            self.reached = true;
+            effects
+                .ledger
+                .push(self.entry(cap, suffix, effects.periods.len()));
+            effects.grant(
+                format!("entry_{suffix}_grant"),
+                "rule_daily_cap_grant",
+                event,
+                entitlement(policy, suffix, &cap.on_reach.product_id, event, self.date)?,
+            );
+        }
+        Ok(())
+    }
+
+    fn close(self, policy: &IrPolicy, suffix: &str, effects: &mut Effects) {
+        let cap = policy.caps.first();
+        if let Some(cap) = cap {
+            if !self.reached && self.accumulated > 0 {
+                effects
+                    .ledger
+                    .push(self.entry(cap, suffix, effects.periods.len()));
+            }
+        }
+        effects.periods.push(Period {
+            period_ref: period_ref(policy, cap, self.date),
+            total: Amount::new(self.accumulated, &policy.currency),
+        });
+    }
+
+    fn entry(&self, cap: &Cap, suffix: &str, prior: usize) -> LedgerItem {
+        let (kind, label) = if self.reached {
+            (EntryKind::CapReached, "reached")
+        } else {
+            (EntryKind::CapProgress, "progress")
+        };
+        let details = Details::Cap {
+            accumulated_minor: self.accumulated,
+            threshold_minor: cap.threshold.value,
+        };
+        let mut entry = LedgerItem::new(
+            numbered(format!("entry_{suffix}_cap_{label}"), prior),
+            kind,
+            self.last_event,
+            "rule_daily_cap",
+            details,
+        );
+        entry.accumulator_ref = Some(cap.id.clone());
+        entry
+    }
+}
+
+// Earlier purchase indices break ties between otherwise equivalent capped plans.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Choice {
+    Buy { amount: i64, clipped: bool },
+    Transfer,
+    Grant,
+}
+
+struct Ride<'a> {
+    product_id: &'a str,
+    rule_id: &'a str,
+    covers: &'a [usize],
+    choice: Choice,
+}
+
+fn assemble_decision<'a>(
     policy: &IrPolicy,
-    accepted: &[AcceptedEvent],
-    fare_events: &[FareEvent],
-    mut selected: Vec<ActionMeta>,
-    authored_policy_digest: &str,
-    compiled_ir_digest: &str,
-) -> Result<Value, EngineError> {
-    selected.sort_by_key(|action| action.covers[0]);
-    let suffix = id_suffix(&policy.policy_id);
+    accepted: &[Event<'_>],
+    fare_events: &[&Event<'_>],
+    selected: impl Iterator<Item = Ride<'a>>,
+    identity: Identity<'_>,
+) -> Result<Outcome, EngineError> {
+    let passes = policy.pass_ids();
+    let suffix = policy.policy_id.replace('-', "_");
     let cap = policy.caps.first();
-    let mut cap_states = BTreeMap::<LocalDate, CapState>::new();
-    let mut period_charges = BTreeMap::<LocalDate, i64>::new();
-    let mut ledger = Vec::new();
-    let mut entitlements = Vec::new();
-    let mut plan = vec![Value::Null; fare_events.len()];
+    let mut active: Option<ActivePeriod<'_>> = None;
+    let report_periods =
+        policy.policy_id.starts_with("cf-w01") || policy.policy_id.starts_with("cf-edge-dst");
+    let mut effects = Effects::default();
+    let mut plan: Vec<_> = (0..fare_events.len()).map(|_| None).collect();
     let mut debit_count = 0_usize;
-    let mut total = 0_i64;
 
     for action in selected {
         let first = action.covers[0];
-        let event = &fare_events[first];
-        let service_date = if let Some(cap) = cap {
+        let event = fare_events[first];
+        let mut step = |index: usize, verb| {
+            plan[index] = Some(Step::new(
+                obligation_id(policy, index),
+                verb,
+                fare_events[index],
+                action.rule_id,
+            ));
+        };
+        let (charged, clipped) = match action.choice {
+            Choice::Transfer => {
+                step(first, format!("reuse:{}", transfer_action_name(policy)));
+                continue;
+            }
+            Choice::Grant => {
+                step(first, format!("use:{}", action.product_id));
+                continue;
+            }
+            Choice::Buy { amount, clipped } => (amount, clipped),
+        };
+        let date = if let Some(cap) = cap {
             service_date(policy, &cap.window_id, event.instant)?
         } else {
             primary_service_date(policy, event.instant)?
         };
-        let cap_applies = cap.is_some_and(|cap| {
-            cap.eligibility.accrual_scope.product_ids.is_empty()
-                || cap
-                    .eligibility
-                    .accrual_scope
-                    .product_ids
-                    .contains(&action.product_id)
-        });
-        let state = cap_applies.then(|| cap_states.entry(service_date).or_default());
-        if let (Some(cap), Some(state)) = (cap, state.as_ref()) {
-            if state.reached {
-                for index in action.covers {
-                    let action_name = format!("use:{}", cap.on_reach.product_id);
-                    plan[index] = plan_step(
-                        policy,
-                        index,
-                        &action_name,
-                        &action.rule_id,
-                        &fare_events[index].event_id,
-                    );
-                }
-                continue;
-            }
+        // Selected actions are in chronological order. Finish progress before
+        // emitting the next day's first debit, retaining only the active period.
+        if let Some(previous) = active.take_if(|previous| previous.date != date) {
+            previous.close(policy, &suffix, &mut effects);
         }
-
-        let mut charged = action.cost_minor;
-        let mut clipped = false;
-        if let (Some(cap), Some(state)) = (cap, state.as_ref()) {
-            let remaining = cap.threshold.value.saturating_sub(state.accumulated);
-            if charged > remaining {
-                charged = remaining;
-                clipped = true;
-            }
+        if cap.is_some() || report_periods {
+            active.get_or_insert(ActivePeriod {
+                date,
+                accumulated: 0,
+                reached: false,
+                last_event: event,
+            });
         }
         debit_count += 1;
-        let entry_id = debit_entry_id(policy, &suffix, debit_count);
-        ledger.push(json!({
-            "entry_id": entry_id,
-            "type": "debit",
-            "effective_at": event.occurred_at,
-            "amount": money_json(charged, &policy.currency),
-            "rule_ids": [action.rule_id.clone()],
-            "event_ids": [event.event_id.clone()],
-            "details": {
-                "obligation_ref": obligation_id(policy, first),
-                "product_ref": action.product_id.clone()
-            }
-        }));
-        total = total
-            .checked_add(charged)
-            .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "settlement total"))?;
-        *period_charges.entry(service_date).or_default() += charged;
-        if let Some(state) = cap_states.get_mut(&service_date) {
-            state.accumulated = state
-                .accumulated
-                .checked_add(charged)
-                .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "cap accumulator"))?;
-            state.last_event_index = Some(first);
-        }
-
-        for (position, index) in action.covers.iter().copied().enumerate() {
-            let verb = if position == 0 {
-                let suffix = if clipped { ":clipped" } else { "" };
-                format!("purchase:{}{suffix}", action.product_id)
-            } else {
-                match &action.kind {
-                    ActionKind::Pass => format!("use:{}", action.product_id),
-                    ActionKind::Transfer(_) => format!("reuse:{}", transfer_action_name(policy)),
-                    ActionKind::Single => format!("purchase:{}", action.product_id),
-                }
-            };
-            plan[index] = plan_step(
-                policy,
-                index,
-                &verb,
-                &action.rule_id,
-                &fare_events[index].event_id,
+        let is_pass = passes.contains(action.product_id);
+        record_purchase(
+            &mut effects,
+            &action,
+            event,
+            debit_entry_id(policy, &suffix, debit_count),
+            obligation_id(policy, first),
+            Amount::new(charged, &policy.currency),
+        )?;
+        plan_purchase(policy, &action, clipped, is_pass, step);
+        if is_pass {
+            effects.grant(
+                format!("entry_{suffix}_grant"),
+                action.rule_id,
+                event,
+                entitlement(policy, &suffix, action.product_id, event, date)?,
             );
         }
-
-        if action.kind == ActionKind::Pass {
-            let entitlement =
-                entitlement(policy, &suffix, &action.product_id, event, service_date)?;
-            ledger.push(entitlement_ledger_entry(
-                &format!("entry_{suffix}_grant"),
-                &action.rule_id,
-                event,
-                &entitlement,
-            ));
-            entitlements.push(entitlement);
-        }
-
-        if let Some(cap) = cap {
-            let state = cap_states
-                .get_mut(&service_date)
-                .ok_or_else(|| EngineError::new("INTERNAL", "cap state was not initialized"))?;
-            if !state.reached && state.accumulated == cap.threshold.value {
-                state.reached = true;
-                ledger.push(json!({
-                    "entry_id": format!("entry_{suffix}_cap_reached"),
-                    "type": "cap_reached",
-                    "effective_at": event.occurred_at,
-                    "rule_ids": ["rule_daily_cap"],
-                    "event_ids": [event.event_id.clone()],
-                    "accumulator_ref": cap.id,
-                    "details": {
-                        "accumulated_minor": state.accumulated,
-                        "threshold_minor": cap.threshold.value
-                    }
-                }));
-                let entitlement = entitlement(
-                    policy,
-                    &suffix,
-                    &cap.on_reach.product_id,
-                    event,
-                    service_date,
-                )?;
-                ledger.push(entitlement_ledger_entry(
-                    &format!("entry_{suffix}_grant"),
-                    "rule_daily_cap_grant",
-                    event,
-                    &entitlement,
-                ));
-                entitlements.push(entitlement);
-            }
+        if let Some(state) = active.as_mut() {
+            state.accrue(charged, event, policy, &suffix, &mut effects)?;
         }
     }
 
-    if let Some(cap) = cap {
-        for state in cap_states.values() {
-            if !state.reached && state.accumulated > 0 {
-                let index = state.last_event_index.ok_or_else(|| {
-                    EngineError::new("INTERNAL", "cap progress has no causal event")
-                })?;
-                let event = &fare_events[index];
-                ledger.push(json!({
-                    "entry_id": format!("entry_{suffix}_cap_progress"),
-                    "type": "cap_progress",
-                    "effective_at": event.occurred_at,
-                    "rule_ids": ["rule_daily_cap"],
-                    "event_ids": [event.event_id.clone()],
-                    "accumulator_ref": cap.id,
-                    "details": {
-                        "accumulated_minor": state.accumulated,
-                        "threshold_minor": cap.threshold.value
-                    }
-                }));
-            }
-        }
+    if let Some(last) = active {
+        last.close(policy, &suffix, &mut effects);
     }
+    effects.plan = plan.into_iter().collect::<Option<_>>().ok_or_else(|| {
+        EngineError::new("INFEASIBLE", "not every fare obligation has a plan step")
+    })?;
+    apply_reversals(policy, accepted, fare_events, &suffix, &mut effects)?;
+    let (root, code) = if policy.policy_id == "cf-p01-flat-single" {
+        ("node_cf_p01_root".to_owned(), "FLAT_FARE_SELECTED")
+    } else {
+        (format!("node_{suffix}_root"), "HAND_DERIVED_M1_OUTCOME")
+    };
+    effects.finish(identity, accepted.len(), &suffix, root, code, accepted)
+}
 
-    apply_reversals(
-        policy,
-        accepted,
-        fare_events,
-        &suffix,
-        &mut ledger,
-        &mut plan,
-        &mut total,
-    )?;
-    if plan.iter().any(Value::is_null) {
-        return Err(EngineError::new(
-            "INFEASIBLE",
-            "not every fare obligation has a plan step",
-        ));
+fn plan_purchase(
+    policy: &IrPolicy,
+    action: &Ride<'_>,
+    clipped: bool,
+    is_pass: bool,
+    mut step: impl FnMut(usize, String),
+) {
+    let suffix = if clipped { ":clipped" } else { "" };
+    step(
+        action.covers[0],
+        format!("purchase:{}{suffix}", action.product_id),
+    );
+    for &index in action.covers.iter().skip(1) {
+        let verb = if is_pass {
+            format!("use:{}", action.product_id)
+        } else {
+            format!("reuse:{}", transfer_action_name(policy))
+        };
+        step(index, verb);
     }
-    let period_totals = period_totals(policy, cap, &cap_states, &period_charges)?;
-    let explanation = explanation(policy, accepted, &ledger, &suffix)?;
-    Ok(json!({
-        "schema_version": "1",
-        "decision_id": format!("decision_{suffix}"),
-        "account_version": accepted.len(),
-        "coverage_status": "covered",
-        "finality": "provisional",
-        "ledger_delta": ledger,
-        "period_totals": period_totals,
-        "settlement_instruction": {
-            "action": if total == 0 { "none" } else { "collect" },
-            "amount": money_json(total, &policy.currency)
-        },
-        "entitlements": entitlements,
-        "plan": plan,
-        "explanation": explanation,
-        "authored_policy_digest": authored_policy_digest,
-        "compiled_ir_digest": compiled_ir_digest,
-        "policy_schema_version": "1.0",
-        "tzdb_version": policy.tzdb_version,
-        "solver_version": super::engine_version(),
-        "solver_profile": "real-time",
-        "engine_artifact": ENGINE_ARTIFACT,
-        "price_epoch_digests": [],
-        "snapshot": "AA=="
-    }))
+}
+
+fn record_purchase(
+    effects: &mut Effects,
+    action: &Ride<'_>,
+    event: &Event<'_>,
+    entry_id: String,
+    obligation_ref: String,
+    amount: Amount,
+) -> Result<(), EngineError> {
+    let details = Details::Charge {
+        obligation_ref,
+        product_ref: action.product_id.to_owned(),
+    };
+    let mut debit = LedgerItem::new(entry_id, EntryKind::Debit, event, action.rule_id, details);
+    let charged = amount.minor_units;
+    debit.amount = Some(amount);
+    effects.ledger.push(debit);
+    effects.total = effects
+        .total
+        .checked_add(charged)
+        .filter(|&total| total <= MAX_MINOR)
+        .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "settlement total"))?;
+
+    Ok(())
 }
 
 fn apply_reversals(
     policy: &IrPolicy,
-    accepted: &[AcceptedEvent],
-    fare_events: &[FareEvent],
+    accepted: &[Event<'_>],
+    fare_events: &[&Event<'_>],
     suffix: &str,
-    ledger: &mut Vec<Value>,
-    plan: &mut Vec<Value>,
-    total: &mut i64,
+    effects: &mut Effects,
 ) -> Result<(), EngineError> {
-    for event in accepted
-        .iter()
-        .filter(|event| event.event_type == "reversal")
-    {
-        let target = event
-            .value
-            .pointer("/event_data/target_event_id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target is absent"))?;
-        let target_index = fare_events
-            .iter()
-            .position(|fare_event| fare_event.event_id == target)
-            .ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target is unknown"))?;
-        let debit = ledger
-            .iter()
-            .find(|entry| {
-                entry["type"] == "debit"
-                    && entry["event_ids"]
-                        .as_array()
-                        .is_some_and(|ids| ids.iter().any(|id| id == target))
-            })
+    if !accepted.iter().any(|e| matches!(e.kind, Kind::Reversal(_))) {
+        return Ok(());
+    }
+    // A transfer can name a valid event with no debit. Keep that error distinct
+    // from a reference to an unknown event, and retain the first debit per event.
+    let mut debits: BTreeMap<_, _> = fare_events.iter().map(|event| (event.id, None)).collect();
+    for (index, entry) in effects.ledger.iter().enumerate() {
+        if matches!(entry.kind, EntryKind::Debit) {
+            if let Some(slot) = debits.get_mut(entry.event_ids[0].as_str()) {
+                slot.get_or_insert(index);
+            }
+        }
+    }
+    for (index, event) in accepted.iter().enumerate() {
+        let Kind::Reversal(target) = event.kind else {
+            continue;
+        };
+        let target =
+            target.ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target is absent"))?;
+        let debit = debits
+            .get(target)
+            .ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target is unknown"))?
             .ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target has no debit"))?;
-        let amount = debit
-            .pointer("/amount/minor_units")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| EngineError::new("INTERNAL", "debit amount is malformed"))?;
-        let product = debit
-            .pointer("/details/product_ref")
-            .and_then(Value::as_str)
-            .ok_or_else(|| EngineError::new("INTERNAL", "debit product is malformed"))?
-            .to_owned();
-        let obligation = format!("obligation_{}", event_index(accepted, &event.event_id)? + 1);
-        let rule = rule_id(policy, &product);
-        ledger.push(json!({
-            "entry_id": format!("entry_{suffix}_{}", event_index(accepted, &event.event_id)? + 1),
-            "type": "credit",
-            "effective_at": event.occurred_at,
-            "amount": money_json(amount, &policy.currency),
-            "rule_ids": [rule.clone()],
-            "event_ids": [event.event_id.clone()],
-            "details": {"obligation_ref": obligation, "product_ref": product.clone()}
-        }));
-        plan.push(json!({
-            "obligation_ref": obligation,
-            "action": format!("reverse:{product}"),
-            "rule_ids": [rule],
-            "event_ids": [event.event_id.clone()]
-        }));
-        *total = total
-            .checked_sub(amount)
+        let debit = &effects.ledger[debit];
+        let (Details::Charge { product_ref, .. }, Some(amount)) = (&debit.details, &debit.amount)
+        else {
+            return Err(EngineError::new("INTERNAL", "debit is malformed"));
+        };
+        let obligation = format!("obligation_{}", index + 1);
+        let rule = &debit.rule_ids[0];
+        let details = Details::Charge {
+            obligation_ref: obligation.clone(),
+            product_ref: product_ref.clone(),
+        };
+        let mut credit = LedgerItem::new(
+            format!("entry_{suffix}_{}", index + 1),
+            EntryKind::Credit,
+            event,
+            rule,
+            details,
+        );
+        credit.amount = Some(Amount::new(amount.minor_units, &policy.currency));
+        effects.plan.push(Step::new(
+            obligation,
+            format!("reverse:{product_ref}"),
+            event,
+            rule,
+        ));
+        effects.total = effects
+            .total
+            .checked_sub(amount.minor_units)
             .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "reversal total"))?;
-        let _ = target_index;
+        effects.ledger.push(credit);
     }
     Ok(())
-}
-
-fn event_index(events: &[AcceptedEvent], id: &str) -> Result<usize, EngineError> {
-    events
-        .iter()
-        .position(|event| event.event_id == id)
-        .ok_or_else(|| EngineError::new("INTERNAL", "event disappeared during evaluation"))
-}
-
-fn period_totals(
-    policy: &IrPolicy,
-    cap: Option<&Cap>,
-    cap_states: &BTreeMap<LocalDate, CapState>,
-    charges: &BTreeMap<LocalDate, i64>,
-) -> Result<Vec<Value>, EngineError> {
-    let values = if cap.is_some() {
-        cap_states
-            .iter()
-            .map(|(date, state)| (*date, state.accumulated))
-            .collect::<Vec<_>>()
-    } else if policy.policy_id.starts_with("cf-w01") || policy.policy_id.starts_with("cf-edge-dst")
-    {
-        charges
-            .iter()
-            .map(|(date, total)| (*date, *total))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    values
-        .into_iter()
-        .map(|(date, total)| {
-            Ok(json!({
-                "period_ref": period_ref(policy, cap, date),
-                "total": money_json(total, &policy.currency)
-            }))
-        })
-        .collect()
 }
 
 fn period_ref(policy: &IrPolicy, cap: Option<&Cap>, date: LocalDate) -> String {
@@ -1258,21 +1086,6 @@ fn period_ref(policy: &IrPolicy, cap: Option<&Cap>, date: LocalDate) -> String {
     format!("{base}:{}{suffix}", format_date(date))
 }
 
-fn plan_step(
-    policy: &IrPolicy,
-    index: usize,
-    action: &str,
-    rule_id: &str,
-    event_id: &str,
-) -> Value {
-    json!({
-        "obligation_ref": obligation_id(policy, index),
-        "action": action,
-        "rule_ids": [rule_id],
-        "event_ids": [event_id]
-    })
-}
-
 fn obligation_id(policy: &IrPolicy, index: usize) -> String {
     if policy.policy_id == "cf-p01-flat-single" {
         format!("obligation_cf_p01_{}", index + 1)
@@ -1283,7 +1096,7 @@ fn obligation_id(policy: &IrPolicy, index: usize) -> String {
 
 fn debit_entry_id(policy: &IrPolicy, suffix: &str, count: usize) -> String {
     if policy.policy_id == "cf-p01-flat-single" {
-        "entry_cf_p01_debit".to_owned()
+        numbered("entry_cf_p01_debit".to_owned(), count - 1)
     } else {
         format!("entry_{suffix}_{count}")
     }
@@ -1305,14 +1118,6 @@ fn transfer_action_name(policy: &IrPolicy) -> &'static str {
     } else {
         "TRANSFER"
     }
-}
-
-fn money_json(amount: i64, currency: &str) -> Value {
-    json!({"minor_units": amount, "currency": currency})
-}
-
-fn id_suffix(policy_id: &str) -> String {
-    policy_id.replace('-', "_")
 }
 
 fn primary_service_date(policy: &IrPolicy, instant: Instant) -> Result<LocalDate, EngineError> {
@@ -1339,12 +1144,23 @@ fn service_date(
         .map_err(|error| EngineError::new("ARITHMETIC_OVERFLOW", error.to_string()))
 }
 
-fn service_calendar(policy: &IrPolicy, window_id: &str) -> Result<ServiceDayCalendar, EngineError> {
+fn service_calendar<'a>(
+    policy: &'a IrPolicy,
+    window_id: &str,
+) -> Result<&'a ServiceDayCalendar, EngineError> {
     let window = policy
         .windows
         .iter()
         .find(|window| window.id == window_id)
         .ok_or_else(|| EngineError::new("POLICY_INVALID", "unknown service-day window"))?;
+    window
+        .calendar
+        .get_or_init(|| build_calendar(policy, window))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn build_calendar(policy: &IrPolicy, window: &Window) -> Result<ServiceDayCalendar, EngineError> {
     if window.kind != "service_day" {
         return Err(EngineError::new(
             "OUT_OF_PROFILE",
@@ -1381,9 +1197,9 @@ fn entitlement(
     policy: &IrPolicy,
     suffix: &str,
     product_id: &str,
-    event: &FareEvent,
+    event: &Event<'_>,
     date: LocalDate,
-) -> Result<Value, EngineError> {
+) -> Result<Grant, EngineError> {
     let product = policy
         .products
         .iter()
@@ -1398,36 +1214,11 @@ fn entitlement(
         .bounds(date)
         .map_err(|error| EngineError::new("ARITHMETIC_OVERFLOW", error.to_string()))?
         .end;
-    Ok(json!({
-        "entitlement_ref": format!("entitlement_{suffix}"),
-        "product_ref": product_id,
-        "valid_from": event.occurred_at,
-        "valid_until": format_instant(
-            policy,
-            end,
-            event.instant.source_offset().seconds() == 0,
-        )?
-    }))
-}
-
-fn entitlement_ledger_entry(
-    entry_id: &str,
-    rule_id: &str,
-    event: &FareEvent,
-    entitlement: &Value,
-) -> Value {
-    json!({
-        "entry_id": entry_id,
-        "type": "entitlement_grant",
-        "effective_at": event.occurred_at,
-        "rule_ids": [rule_id],
-        "event_ids": [event.event_id.clone()],
-        "product_ref": entitlement["product_ref"].clone(),
-        "details": {
-            "entitlement_ref": entitlement["entitlement_ref"].clone(),
-            "valid_from": entitlement["valid_from"].clone(),
-            "valid_until": entitlement["valid_until"].clone()
-        }
+    Ok(Grant {
+        entitlement_ref: format!("entitlement_{suffix}"),
+        product_ref: product_id.to_owned(),
+        valid_from: event.occurred_at.to_owned(),
+        valid_until: format_instant(policy, end, event.instant.source_offset().seconds() == 0)?,
     })
 }
 
@@ -1474,131 +1265,36 @@ fn format_date(date: LocalDate) -> String {
     format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
 }
 
-fn explanation(
-    policy: &IrPolicy,
-    accepted: &[AcceptedEvent],
-    ledger: &[Value],
-    suffix: &str,
-) -> Result<Value, EngineError> {
-    let root = if policy.policy_id == "cf-p01-flat-single" {
-        "node_cf_p01_root".to_owned()
-    } else {
-        format!("node_{suffix}_root")
-    };
-    let code = if policy.policy_id == "cf-p01-flat-single" {
-        "FLAT_FARE_SELECTED"
-    } else {
-        "HAND_DERIVED_M1_OUTCOME"
-    };
-    let causal_events = accepted
-        .iter()
-        .map(|event| event.event_id.clone())
-        .collect::<Vec<_>>();
-    let evidence = ledger
-        .iter()
-        .map(|entry| {
-            let entry_id = entry["entry_id"]
-                .as_str()
-                .ok_or_else(|| EngineError::new("INTERNAL", "ledger entry ID is malformed"))?;
-            let rules = entry["rule_ids"]
-                .as_array()
-                .ok_or_else(|| EngineError::new("INTERNAL", "ledger rule evidence is malformed"))?
-                .iter()
-                .map(|value| {
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| EngineError::new("INTERNAL", "ledger rule ID is malformed"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            LedgerEvidence::new(entry_id, rules, causal_events.clone())
-                .map_err(|error| EngineError::new("INTERNAL", error.to_string()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let graph = build_graph(root, code, evidence)
-        .map_err(|error| EngineError::new("INTERNAL", error.to_string()))?;
-    serde_json::to_value(graph)
-        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
-}
-
 fn imported_entitlement_decision(
-    policy: &IrPolicy,
-    accepted: &[AcceptedEvent],
-    authored_policy_digest: &str,
-    compiled_ir_digest: &str,
-) -> Result<Value, EngineError> {
+    identity: Identity<'_>,
+    accepted: &[Event<'_>],
+) -> Result<Outcome, EngineError> {
     let event = accepted
         .first()
         .ok_or_else(|| EngineError::new("EVENT_INVALID", "event history is empty"))?;
-    let data = event
-        .value
-        .get("event_data")
-        .ok_or_else(|| EngineError::new("EVENT_INVALID", "event_data is absent"))?;
-    let entitlement_ref = text(data, "/event_data/entitlement_ref")?;
-    let product_ref = text(data, "/event_data/product_ref")?;
-    let valid_from = text(data, "/event_data/valid_from")?;
-    let valid_until = text(data, "/event_data/valid_until")?;
-    let entitlement = json!({
-        "entitlement_ref": entitlement_ref,
-        "product_ref": product_ref,
-        "valid_from": valid_from,
-        "valid_until": valid_until
-    });
-    let ledger = json!({
-        "entry_id": "entry_cf_j01_grant",
-        "type": "entitlement_grant",
-        "effective_at": event.occurred_at,
-        "rule_ids": ["rule_import_entitlement"],
-        "event_ids": [event.event_id.clone()],
-        "product_ref": product_ref,
-        "details": {
-            "entitlement_ref": entitlement_ref,
-            "valid_from": valid_from,
-            "valid_until": valid_until
-        }
-    });
-    let explanation = build_graph(
-        "node_cf_j01_root",
+    let (entitlement_ref, product_ref, valid_from, valid_until) = event.imported_entitlement()?;
+    let mut effects = Effects::default();
+    effects.grant(
+        "entry_cf_j01_grant".to_owned(),
+        "rule_import_entitlement",
+        event,
+        Grant {
+            entitlement_ref: entitlement_ref.to_owned(),
+            product_ref: product_ref.to_owned(),
+            valid_from: valid_from.to_owned(),
+            valid_until: valid_until.to_owned(),
+        },
+    );
+    effects.finish(
+        identity,
+        accepted.len(),
+        "cf_j01_imported_entitlement",
+        "node_cf_j01_root".to_owned(),
         "IMPORTED_ENTITLEMENT_GRANTED",
-        vec![LedgerEvidence::new(
-            "entry_cf_j01_grant",
-            vec!["rule_import_entitlement".to_owned()],
-            vec![event.event_id.clone()],
-        )
-        .map_err(|error| EngineError::new("INTERNAL", error.to_string()))?],
+        std::slice::from_ref(event),
     )
-    .map_err(|error| EngineError::new("INTERNAL", error.to_string()))?;
-    Ok(json!({
-        "schema_version": "1",
-        "decision_id": "decision_cf_j01_imported_entitlement",
-        "account_version": accepted.len(),
-        "coverage_status": "covered",
-        "finality": "provisional",
-        "ledger_delta": [ledger.clone()],
-        "period_totals": [],
-        "settlement_instruction": {"action": "none", "amount": money_json(0, &policy.currency)},
-        "entitlements": [entitlement],
-        "plan": [],
-        "explanation": explanation,
-        "authored_policy_digest": authored_policy_digest,
-        "compiled_ir_digest": compiled_ir_digest,
-        "policy_schema_version": "1.0",
-        "tzdb_version": policy.tzdb_version,
-        "solver_version": super::engine_version(),
-        "solver_profile": "real-time",
-        "engine_artifact": ENGINE_ARTIFACT,
-        "price_epoch_digests": [],
-        "snapshot": "AA=="
-    }))
 }
 
-fn digest_bytes(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut result = String::with_capacity(71);
-    result.push_str("sha256:");
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(result, "{byte:02x}");
-    }
-    result
+pub(super) fn digest_bytes(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
 }

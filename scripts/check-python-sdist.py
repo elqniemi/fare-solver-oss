@@ -8,17 +8,25 @@ import sys
 import tarfile
 
 
-REQUIRED_SUFFIXES = {
+ROOT = Path(__file__).resolve().parents[1]
+REQUIRED_FILES = {
     "bindings/python/Cargo.toml",
     "bindings/python/README.md",
     "bindings/python/src/lib.rs",
     "Cargo.lock",
     "Cargo.toml",
     "crates/engine/src/lib.rs",
+    "crates/engine/src/m1/request.rs",
     "fare_solver/__init__.py",
     "fare_solver/__init__.pyi",
     "fare_solver/py.typed",
     "pyproject.toml",
+    "spec/Cargo.toml",
+    "spec/build.rs",
+    "spec/src/lib.rs",
+    "spec/policy.schema.json",
+    "spec/fare-event.schema.json",
+    *(path.relative_to(ROOT).as_posix() for path in (ROOT / "spec/proto").rglob("*.proto")),
 }
 FORBIDDEN_PARTS = {".git", ".venv", "__pycache__", "target"}
 
@@ -50,7 +58,7 @@ def main() -> int:
         for path in names
         if len(path.parts) > 1
     }
-    missing = sorted(REQUIRED_SUFFIXES - relative_names)
+    missing = sorted(REQUIRED_FILES - relative_names)
     if missing:
         return fail(f"sdist is missing required sources: {', '.join(missing)}")
 
