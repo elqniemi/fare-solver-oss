@@ -26,3 +26,8 @@ timebase = { version = "0.1.0", path = "../timebase" }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "m1"
+harness = false
+required-features = ["compiler"]
