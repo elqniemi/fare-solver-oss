@@ -36,6 +36,7 @@ fn shared_policy_replays_independent_boardings() -> Result<()> {
         "CF-P01/flat-single",
         "CF-SYS-HSL/ab-day-with-abc-single",
         "CF-SYS-HSL/ab-transfer",
+        "CF-SYS-HSL/offline-two-days",
     ] {
         let (policy, mut request, expected) = fixture(case)?;
         assert_eq!(
@@ -119,5 +120,55 @@ fn boarding_requests_fail_closed() -> Result<()> {
         );
     }
     assert_eq!(rejected(&vec![0; 128 * 1024 + 1])?.code(), "OUT_OF_PROFILE");
+    Ok(())
+}
+
+#[test]
+fn repeated_passes_progress_and_flat_debits_keep_causal_ids() -> Result<()> {
+    for (case, daily, grants) in [
+        ("CF-P01/flat-single", 300, 0),
+        ("CF-SYS-HSL/ab-single", 320, 0),
+        ("CF-SYS-HSL/ab-day-with-abc-single", 1240, 2),
+    ] {
+        let (policy, mut request, _) = fixture(case)?;
+        let tomorrow = |at: &Value| -> Result<Value> {
+            Ok(json!(at
+                .as_str()
+                .ok_or("missing timestamp")?
+                .replace("-10T", "-11T")))
+        };
+        request["evaluation_time"] = tomorrow(&request["evaluation_time"])?;
+        let events = request["events"].as_array_mut().ok_or("missing events")?;
+        for (index, mut event) in events.clone().into_iter().enumerate() {
+            event["event_id"] = json!(format!("evt_again_{index}"));
+            event["source"]["source_sequence"] = json!(index + 100);
+            event["occurred_at"] = tomorrow(&event["occurred_at"])?;
+            events.push(event);
+        }
+        let bytes = policy.solve_request(&serde_json::to_vec(&request)?)?;
+        let decision: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(
+            decision["settlement_instruction"]["amount"]["minor_units"],
+            2 * daily
+        );
+        let ledger = decision["ledger_delta"]
+            .as_array()
+            .ok_or("missing ledger")?;
+        assert!(ledger
+            .windows(2)
+            .all(|pair| pair[0]["effective_at"].as_str() <= pair[1]["effective_at"].as_str()));
+        let pass = decision["entitlements"]
+            .as_array()
+            .ok_or("missing grants")?;
+        assert_eq!(pass.len(), grants);
+        if grants == 2 {
+            assert_ne!(pass[0]["entitlement_ref"], pass[1]["entitlement_ref"]);
+        }
+        request["events"]
+            .as_array_mut()
+            .ok_or("missing events")?
+            .reverse();
+        assert_eq!(bytes, policy.solve_request(&serde_json::to_vec(&request)?)?);
+    }
     Ok(())
 }

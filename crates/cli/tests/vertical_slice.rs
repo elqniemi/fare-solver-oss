@@ -76,6 +76,9 @@ fn conformance_command_executes_complete_corpus() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "conformance: 30 cases passed\n"
+        format!(
+            "conformance: {} cases passed\n",
+            fare_solver_conformance::embedded_cases().len()
+        )
     );
 }

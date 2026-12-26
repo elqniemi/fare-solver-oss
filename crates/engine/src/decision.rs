@@ -198,8 +198,21 @@ pub(super) struct Effects {
     pub periods: Vec<Period>,
 }
 
+// The first occurrence retains its v1 identifier. Later occurrences are
+// numbered in canonical replay order, independent of submission order.
+pub(super) fn numbered(base: String, prior: usize) -> String {
+    if prior == 0 {
+        base
+    } else {
+        format!("{base}_{}", prior + 1)
+    }
+}
+
 impl Effects {
-    pub fn grant(&mut self, entry_id: String, rule: &str, event: &Event<'_>, grant: Grant) {
+    pub fn grant(&mut self, entry_id: String, rule: &str, event: &Event<'_>, mut grant: Grant) {
+        let prior = self.entitlements.len();
+        let entry_id = numbered(entry_id, prior);
+        grant.entitlement_ref = numbered(grant.entitlement_ref, prior);
         let details = Details::Grant {
             entitlement_ref: grant.entitlement_ref.clone(),
             valid_from: grant.valid_from.clone(),

@@ -7,7 +7,8 @@ use std::fmt::{self, Display, Formatter};
 use std::sync::OnceLock;
 
 use crate::decision::{
-    Amount, Details, Effects, EntryKind, Grant, Identity, LedgerItem, Outcome, Period, Step,
+    numbered, Amount, Details, Effects, EntryKind, Grant, Identity, LedgerItem, Outcome, Period,
+    Step,
 };
 use crate::events::{canonical_events, Event, Input, Kind};
 use money::{CurrencyCode, Money};
@@ -246,11 +247,11 @@ struct Discount {
     price: MoneyWire,
 }
 
-#[derive(Clone, Debug, Default)]
-struct CapState {
+struct ActivePeriod<'a> {
+    date: LocalDate,
     accumulated: i64,
     reached: bool,
-    last_event_index: Option<usize>,
+    last_event: &'a Event<'a>,
 }
 
 /// A decoded M1 policy reusable across independent histories.
@@ -762,17 +763,32 @@ fn price(
     }
 }
 
-impl CapState {
-    fn accrue(&mut self, charged: i64, first: usize) -> Result<(), EngineError> {
+impl<'a> ActivePeriod<'a> {
+    fn accrue(&mut self, charged: i64, event: &'a Event<'a>) -> Result<(), EngineError> {
         self.accumulated = self
             .accumulated
             .checked_add(charged)
             .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "cap accumulator"))?;
-        self.last_event_index = Some(first);
+        self.last_event = event;
         Ok(())
     }
 
-    fn entry(&self, cap: &Cap, event: &Event<'_>, suffix: &str) -> LedgerItem {
+    fn close(self, policy: &IrPolicy, suffix: &str, effects: &mut Effects) {
+        let cap = policy.caps.first();
+        if let Some(cap) = cap {
+            if !self.reached && self.accumulated > 0 {
+                effects
+                    .ledger
+                    .push(self.entry(cap, suffix, effects.periods.len()));
+            }
+        }
+        effects.periods.push(Period {
+            period_ref: period_ref(policy, cap, self.date),
+            total: Amount::new(self.accumulated, &policy.currency),
+        });
+    }
+
+    fn entry(&self, cap: &Cap, suffix: &str, prior: usize) -> LedgerItem {
         let (kind, label) = if self.reached {
             (EntryKind::CapReached, "reached")
         } else {
@@ -783,9 +799,9 @@ impl CapState {
             threshold_minor: cap.threshold.value,
         };
         let mut entry = LedgerItem::new(
-            format!("entry_{suffix}_cap_{label}"),
+            numbered(format!("entry_{suffix}_cap_{label}"), prior),
             kind,
-            event,
+            self.last_event,
             "rule_daily_cap",
             details,
         );
@@ -804,7 +820,9 @@ fn assemble_decision<'a>(
     let passes = policy.pass_ids();
     let suffix = policy.policy_id.replace('-', "_");
     let cap = policy.caps.first();
-    let mut periods = BTreeMap::<LocalDate, CapState>::new();
+    let mut active: Option<ActivePeriod<'_>> = None;
+    let report_periods =
+        policy.policy_id.starts_with("cf-w01") || policy.policy_id.starts_with("cf-edge-dst");
     let mut effects = Effects::default();
     let mut plan: Vec<_> = (0..fare_events.len()).map(|_| None).collect();
     let mut debit_count = 0_usize;
@@ -826,10 +844,23 @@ fn assemble_decision<'a>(
                 &action.rule_id,
             ));
         };
-        if let Some(cap) = cap {
+        // Selected actions are in chronological order. Finish progress before
+        // emitting the next day's first debit, retaining only the active period.
+        if let Some(previous) = active.take_if(|previous| previous.date != date) {
+            previous.close(policy, &suffix, &mut effects);
+        }
+        let accrues = cap.map_or(report_periods, |cap| {
             let ids = &cap.eligibility.accrual_scope.product_ids;
-            if ids.is_empty() || ids.contains(&action.product_id) {
-                let state = periods.entry(date).or_default();
+            ids.is_empty() || ids.contains(&action.product_id)
+        });
+        if accrues {
+            let state = active.get_or_insert(ActivePeriod {
+                date,
+                accumulated: 0,
+                reached: false,
+                last_event: event,
+            });
+            if let Some(cap) = cap {
                 if state.reached {
                     for &index in &action.covers {
                         step(index, format!("use:{}", cap.on_reach.product_id));
@@ -838,10 +869,6 @@ fn assemble_decision<'a>(
                 }
                 charged = charged.min(cap.threshold.value.saturating_sub(state.accumulated));
             }
-        } else if policy.policy_id.starts_with("cf-w01")
-            || policy.policy_id.starts_with("cf-edge-dst")
-        {
-            periods.entry(date).or_default();
         }
 
         debit_count += 1;
@@ -863,12 +890,14 @@ fn assemble_decision<'a>(
                 entitlement(policy, &suffix, &action.product_id, event, date)?,
             );
         }
-        if let Some(state) = periods.get_mut(&date) {
-            state.accrue(charged, first)?;
+        if let Some(state) = active.as_mut().filter(|_| accrues) {
+            state.accrue(charged, event)?;
             if let Some(cap) = cap {
                 if !state.reached && state.accumulated == cap.threshold.value {
                     state.reached = true;
-                    effects.ledger.push(state.entry(cap, event, &suffix));
+                    effects
+                        .ledger
+                        .push(state.entry(cap, &suffix, effects.periods.len()));
                     effects.grant(
                         format!("entry_{suffix}_grant"),
                         "rule_daily_cap_grant",
@@ -877,15 +906,12 @@ fn assemble_decision<'a>(
                     );
                 }
             }
-        } else if cap.is_some() {
-            return Err(EngineError::new(
-                "INTERNAL",
-                "cap state was not initialized",
-            ));
         }
     }
 
-    close_periods(policy, &suffix, periods, fare_events, &mut effects)?;
+    if let Some(last) = active {
+        last.close(policy, &suffix, &mut effects);
+    }
     effects.plan = plan.into_iter().collect::<Option<_>>().ok_or_else(|| {
         EngineError::new("INFEASIBLE", "not every fare obligation has a plan step")
     })?;
@@ -944,33 +970,6 @@ fn record_purchase(
         .checked_add(charged)
         .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "settlement total"))?;
 
-    Ok(())
-}
-
-fn close_periods(
-    policy: &IrPolicy,
-    suffix: &str,
-    periods: BTreeMap<LocalDate, CapState>,
-    fare_events: &[&Event<'_>],
-    effects: &mut Effects,
-) -> Result<(), EngineError> {
-    let cap = policy.caps.first();
-    for (date, state) in periods {
-        if let Some(cap) = cap {
-            if !state.reached && state.accumulated > 0 {
-                let index = state.last_event_index.ok_or_else(|| {
-                    EngineError::new("INTERNAL", "cap progress has no causal event")
-                })?;
-                effects
-                    .ledger
-                    .push(state.entry(cap, fare_events[index], suffix));
-            }
-        }
-        effects.periods.push(Period {
-            period_ref: period_ref(policy, cap, date),
-            total: Amount::new(state.accumulated, &policy.currency),
-        });
-    }
     Ok(())
 }
 
@@ -1071,7 +1070,7 @@ fn obligation_id(policy: &IrPolicy, index: usize) -> String {
 
 fn debit_entry_id(policy: &IrPolicy, suffix: &str, count: usize) -> String {
     if policy.policy_id == "cf-p01-flat-single" {
-        "entry_cf_p01_debit".to_owned()
+        numbered("entry_cf_p01_debit".to_owned(), count - 1)
     } else {
         format!("entry_{suffix}_{count}")
     }

@@ -1,0 +1,10 @@
+{
+  "format_version": "1",
+  "family": "CF-SYS-HSL",
+  "case": "offline-two-days",
+  "taxonomy_ids": ["C-05", "J-03", "P-02", "W-01"],
+  "description": "Late and repeated AB validations reach independent caps on consecutive Helsinki service days.",
+  "evaluation_at": "2026-06-11T15:00:00+03:00",
+  "submission_order": ["evt_offline_4", "evt_offline_2", "evt_offline_1", "evt_offline_1", "evt_offline_5", "evt_offline_3", "evt_offline_6"],
+  "expected_decision_digest": "sha256:b6d234404a087ebd819dbf588a776fcd739222510acaede2eff6c68335812efd"
+}

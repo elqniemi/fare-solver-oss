@@ -141,7 +141,8 @@ def test_ir_execution_errors_are_deferred_to_nonempty_batches() -> None:
 
 
 def test_python_path_reproduces_complete_corpus() -> None:
-    assert fs.conformance.run(ROOT / "conformance") == 30
+    corpus = ROOT / "conformance"
+    assert fs.conformance.run(corpus) == len(list(corpus.glob("CF-*/*/case.json")))
 
 
 def test_simulate_detaches_the_gil_for_independent_histories() -> None:
