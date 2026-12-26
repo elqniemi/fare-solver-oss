@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, TypeVar
 
 T = TypeVar("T")
+Boarding = dict[str, str | int]
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MODES = {"bus": "bus", "tram": "tram", "subway": "metro", "rail": "rail", "ferry": "ferry"}
 _DIGITRANSIT_MODES = {key.upper(): value for key, value in _MODES.items()}
@@ -46,11 +47,15 @@ def _identifier(value: object, name: str) -> str:
     return value
 
 
+def _uint32(leg: dict[str, Any], key: str) -> int:
+    value = _field(leg, key, int)
+    if not 0 <= value < 2**32:
+        raise ValueError(f"{key} must be an unsigned 32-bit integer")
+    return value
+
+
 def _at(origin: int, leg: dict[str, Any], key: str) -> datetime:
-    offset = _field(leg, key, int)
-    if not 0 <= offset < 2**32:
-        raise ValueError(f"{key} must be an unsigned 32-bit second offset")
-    return _EPOCH + timedelta(seconds=origin + offset)
+    return _EPOCH + timedelta(seconds=origin + _uint32(leg, key))
 
 
 def _scheduled(leg: dict[str, Any], key: str) -> datetime:
@@ -83,8 +88,8 @@ def _utc(instant: datetime) -> str:
 
 
 def _boarding(
-    start: datetime, end: datetime, mode: str | None, ids: dict[str, str]
-) -> dict[str, str]:
+    start: datetime, end: datetime, mode: str | None, ids: Boarding
+) -> Boarding:
     if mode is None:
         raise ValueError("unsupported transit mode")
     return {**ids, "mode": mode, "occurred_at": _utc(start), "alighted_at": _utc(end)}
@@ -92,7 +97,7 @@ def _boarding(
 
 def _netweevil(
     response: dict[str, Any], index: int, feed_id: str | None
-) -> list[dict[str, str]]:
+) -> list[Boarding]:
     service: dict[str, Any] = {}
     result = response
     if "result" in response:
@@ -136,8 +141,9 @@ def _netweevil(
             continue
         if kind != "transit":
             raise ValueError("unsupported NetWeevil leg_type")
-        ids = {key: _field(leg, key, str) for key in _IDS}
+        ids: Boarding = {key: _field(leg, key, str) for key in _IDS}
         ids["feed_id"] = feed_id
+        ids["run_index"] = _uint32(leg, "run_index")
         rides.append(_boarding(start, end, _MODES.get(_field(leg, "mode", str)), ids))
     if _field(result, "summary.boarding_count", int) != len(rides):
         raise ValueError("NetWeevil boarding_count does not match the transit legs")
@@ -166,7 +172,7 @@ def _check_trip(leg: dict[str, Any], for_quote: bool) -> None:
 
 def _digitransit(
     response: dict[str, Any], index: int, for_quote: bool
-) -> list[dict[str, str]]:
+) -> list[Boarding]:
     if response.get("errors"):
         raise ValueError("Digitransit response contains GraphQL errors")
     plan = _field(response, "data.planConnection", dict)
@@ -185,7 +191,7 @@ def _digitransit(
         if _field(leg, "interlineWithPreviousLeg", bool):
             raise ValueError("interlined transit legs require explicit boarding semantics")
         _check_trip(leg, for_quote)
-        ids = {
+        ids: Boarding = {
             "route_id": _field(leg, "route.gtfsId", str),
             "trip_id": _field(leg, "trip.gtfsId", str),
             "from_id": _field(leg, "from.stop.gtfsId", str),
@@ -197,7 +203,7 @@ def _digitransit(
 
 def _boardings(
     provider: str, response: dict[str, Any], itinerary: int, feed_id: str | None, *, for_quote: bool
-) -> list[dict[str, str]]:
+) -> list[Boarding]:
     if type(itinerary) is not int or itinerary < 0:
         raise ValueError("itinerary must be a nonnegative integer")
     if not isinstance(response, dict):
@@ -220,7 +226,7 @@ def _boardings(
 
 def boardings(
     provider: str, response: dict[str, Any], *, itinerary: int = 0, feed_id: str | None = None
-) -> list[dict[str, str]]:
+) -> list[Boarding]:
     """Return one row per boarding for the caller's authoritative zone lookup."""
     return _boardings(provider, response, itinerary, feed_id, for_quote=False)
 
@@ -246,7 +252,7 @@ def quote_events(
         if not isinstance(row, dict):
             raise ValueError(f"coverage row {seq} must be an object")
         for key, value in ride.items():
-            if row.get(key) != value:
+            if type(row.get(key)) is not type(value) or row[key] != value:
                 raise ValueError(f"coverage does not match boarding {seq} field {key}")
         zones = [_identifier(z, "zone") for z in _field(row, "zone_refs", list)]
         if not zones or len(set(zones)) != len(zones):
@@ -262,9 +268,9 @@ def quote_events(
             "service": {
                 "mode": ride["mode"],
                 "operator_ref": _identifier(row.get("operator_ref"), "operator_ref"),
-                "route_ref": _identifier("route:" + ride["route_id"], "route_ref"),
-                "origin_stop_ref": _identifier("stop:" + ride["from_id"], "origin_stop_ref"),
-                "destination_stop_ref": _identifier("stop:" + ride["to_id"], "destination stop"),
+                "route_ref": _identifier(f"route:{ride['route_id']}", "route_ref"),
+                "origin_stop_ref": _identifier(f"stop:{ride['from_id']}", "origin_stop_ref"),
+                "destination_stop_ref": _identifier(f"stop:{ride['to_id']}", "destination stop"),
                 "zone_refs": sorted(zones),
             },
         })

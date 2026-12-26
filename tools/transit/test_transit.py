@@ -79,6 +79,39 @@ class TransitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "feed_id"):
             boardings("netweevil", self.http, feed_id="demo")
 
+    def test_netweevil_distinguishes_frequency_runs_with_identical_times(self) -> None:
+        # T1 runs every 30 minutes on A-C-B-A-D-B. At 08:30–08:40 the first
+        # vehicle travels A-D-B while the next travels A-C-B.
+        leg = {
+            "leg_type": "transit", "mode": "bus", "route_id": "R", "trip_id": "T1",
+            "from_id": "A", "to_id": "B", "departure_s": 30600, "arrival_s": 31200,
+            "run_index": 0,
+        }
+        result = {
+            "outcome": "scheduled", "time_context": {"time_origin_unix_s": 1778450400},
+            "summary": {"boarding_count": 1}, "legs": [leg],
+        }
+        row = boardings("netweevil", result, feed_id="demo")[0]
+        self.assertEqual(row["run_index"], 0)
+        coverage = self.coverage | {"legs": [row | {"operator_ref": "op", "zone_refs": ["A", "B"]}]}
+        leg["run_index"] = 1
+        with self.assertRaisesRegex(ValueError, "boarding 1 field run_index"):
+            quote_events("netweevil", result, coverage, feed_id="demo")
+        coverage["legs"][0].update(run_index=1, zone_refs=["A", "B", "C"])
+        (event,) = quote_events("netweevil", result, coverage, feed_id="demo")
+        self.assertEqual(event["service"]["zone_refs"], ["A", "B", "C"])
+
+    def test_netweevil_requires_unsigned_integer_run_index(self) -> None:
+        for data in (self.net["legs"][1], self.coverage["legs"][0]):
+            del data["run_index"]
+            with self.assertRaisesRegex(ValueError, "run_index"):
+                quote_events("netweevil", self.http, self.coverage)
+            for value in (None, False, 0.0, "0", -1, 2**32):
+                data["run_index"] = value
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "run_index"):
+                    quote_events("netweevil", self.http, self.coverage)
+            data["run_index"] = 0
+
     def test_netweevil_catalog_selection_needs_one_stored_feed_id(self) -> None:
         self.http["service"]["feed_id"] = "fi_hsl"
         self.assertEqual(

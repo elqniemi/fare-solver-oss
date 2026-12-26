@@ -24,7 +24,7 @@
         "departure_s": 28200, "arrival_s": 28500
       },
       {
-        "leg_type": "transit", "mode": "bus", "route_id": "10", "trip_id": "demo-1",
+        "leg_type": "transit", "mode": "bus", "route_id": "10", "trip_id": "demo-1", "run_index": 0,
         "from_id": "101", "to_id": "102", "from_name": "One", "to_name": "Two",
         "departure_s": 28800, "arrival_s": 31500
       },
@@ -34,7 +34,7 @@
         "departure_s": 31500, "arrival_s": 32100
       },
       {
-        "leg_type": "transit", "mode": "subway", "route_id": "M1", "trip_id": "demo-2",
+        "leg_type": "transit", "mode": "subway", "route_id": "M1", "trip_id": "demo-2", "run_index": 1,
         "from_id": "103", "to_id": "104", "from_name": "Three", "to_name": "Four",
         "departure_s": 32400, "arrival_s": 33900
       },

@@ -53,15 +53,19 @@ for your own quote.
    coverage or policy changes. Use [FareEvent identifiers](../../spec/fare-event.schema.json)
    that fit the 128-character limit including prefixes. Keep personal and payment data out.
 4. Pass `--coverage coverage.json` with the original planner response. Each row must match
-   the feed, route, trip, stops, mapped mode and both UTC times exactly. The scheduled
+   the route, trip, stops, mapped mode and both UTC times exactly. NetWeevil also requires
+   the stored `feed_id` and the integer `run_index` from the transit leg. The scheduled
    departure (`occurred_at`) identifies the boarding. The arrival (`alighted_at`) distinguishes
-   visits to the same destination on a loop. Only the departure becomes a fare event.
+   later visits to the same destination on a loop. If the same run visits a stop twice at
+   the same time and the segment is ambiguous, decline the quote. Only the departure
+   becomes a fare event.
    Duplicate JSON keys, mismatched coverage, unsupported legs and invalid timestamps fail
    with a diagnostic on stderr and no events on stdout.
 
-For coverage files missing `alighted_at`, rerun `--boardings` on the saved response and
-confirm the complete zone list for each segment before quoting. Always use coverage for
-the exact schedule revision. A feed can reuse both identifiers and times after a reroute.
+For coverage files missing `alighted_at` or a NetWeevil `run_index`, rerun `--boardings`
+on the saved response and confirm each segment’s complete zone list before quoting.
+If the transit leg lacks a run index, obtain a fresh route result. Always use coverage
+for the exact schedule revision. A feed can reuse both identifiers and times after a reroute.
 
 The event source is `quote:<provider>:<quote_id>:<itinerary>`. Each event ID appends
 `:<source_sequence>`, starting at 1. Route and stop IDs are prefixed with `route:` and
@@ -120,6 +124,12 @@ Index 0 selects the primary [route result][net-result]. Index 1 selects the firs
 [leg][net-legs] supplies its own route ID. The top-level `route_id` identifies the
 request. Add [`departure_s` and `arrival_s` to `time_context.time_origin_unix_s`][net-time]
 to obtain the UTC instants, even for offsets beyond 24 hours.
+
+Every [scheduled transit leg][net-ride] carries a [`run_index`][net-run], an unsigned
+32-bit JSON integer. Zero is valid. Each service date and frequency departure has its own
+run within that imported timetable. On a loop, two vehicles sharing a GTFS trip ID can
+serve the same endpoints at the same times via different stops. Use the run index in the
+zone lookup and coverage row. It stays local to the quote and does not enter the fare event.
 
 ### HSL Digitransit / OpenTripPlanner 2
 
@@ -221,6 +231,8 @@ Run `python3 -m unittest discover -s tools/transit -v`. The integration tests ru
 [net-result]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L13938-L13992
 [net-alt]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/router.rs#L1164-L1220
 [net-legs]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/model.rs#L1017-L1067
+[net-ride]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/legs.rs#L111-L124
+[net-run]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit.md#L487-L490
 [net-time]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit.md#L900-L925
 [hsl-endpoint]: https://github.com/HSLdevcom/digitransit-site/blob/3257170474bc631289780b76ab212e1eeb1fa58e/src/pages/en/developers/apis/1-routing-api/index.md#L21-L40
 [hsl-key]: https://github.com/HSLdevcom/digitransit-site/blob/3257170474bc631289780b76ab212e1eeb1fa58e/src/pages/en/developers/api-registration/index.md#L25
