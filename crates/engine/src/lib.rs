@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod events;
 mod m1;
 mod protobuf;
 

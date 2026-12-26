@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
+use crate::events::Input;
 use crate::m1::{decode_ir, digest_bytes, validate_time, IrPolicy};
 use crate::EngineError;
 use base64::Engine as _;
@@ -14,7 +15,7 @@ use fare_solver_proto_smoke::v1::{
 };
 use prost::Message;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::Value;
 
 /// Supported engine-boundary ABI major.
 pub const ABI_MAJOR: u32 = 1;
@@ -152,16 +153,15 @@ fn execute_request(request: SolveRequest) -> Result<Decision, ResponseError> {
         )
     })?;
     let ir = validate_policy_input(&policy)?;
-    let events = request
-        .events
-        .into_iter()
-        .map(event_to_json)
-        .collect::<Result<Vec<_>, _>>()?;
+    request.events.iter().try_for_each(validate_event)?;
     validate_time(&request.evaluation_time).map_err(|error| engine_response_error(&error))?;
     ir.check_digest(&policy.authored_policy_digest)
         .map_err(|error| engine_response_error(&error))?;
     let decision = ir
-        .solve_values(events, &policy.compiled_ir_digest)
+        .solve_inputs(
+            request.events.iter().map(Input::Protobuf),
+            &policy.compiled_ir_digest,
+        )
         .map_err(|error| engine_response_error(&error))?;
     decision_from_json(decision)
 }
@@ -217,7 +217,7 @@ fn engine_response_error(error: &EngineError) -> ResponseError {
     ResponseError::new(code, error.to_string())
 }
 
-fn event_to_json(event: FareEvent) -> Result<Value, ResponseError> {
+fn validate_event(event: &FareEvent) -> Result<(), ResponseError> {
     if event.schema_version != "1" {
         return Err(ResponseError::new(
             FareErrorCode::UnsupportedSchemaVersion,
@@ -226,98 +226,42 @@ fn event_to_json(event: FareEvent) -> Result<Value, ResponseError> {
     }
     let event_type = EventType::try_from(event.event_type)
         .map_err(|_| ResponseError::new(FareErrorCode::EventInvalid, "unknown event_type value"))?;
-    let detail = event.detail.ok_or_else(|| {
+    let detail = event.detail.as_ref().ok_or_else(|| {
         ResponseError::new(FareErrorCode::EventInvalid, "event detail is required")
     })?;
-    if detail_type(&detail) != event_type {
+    if detail_type(detail) != event_type {
         return Err(ResponseError::new(
             FareErrorCode::EventInvalid,
             "event_type does not match the populated detail arm",
         ));
     }
-    let source = event.source.ok_or_else(|| {
-        ResponseError::new(FareErrorCode::EventInvalid, "event source is required")
-    })?;
-    let mut object = Map::new();
-    object.insert("schema_version".to_owned(), json!(event.schema_version));
-    object.insert("event_id".to_owned(), json!(event.event_id));
-    object.insert("account_ref".to_owned(), json!(event.account_ref));
-    insert_option(&mut object, "credential_ref", event.credential_ref);
-    if !event.rider_slot_refs.is_empty() {
-        object.insert("rider_slot_refs".to_owned(), json!(event.rider_slot_refs));
+    if event.source.is_none() {
+        return Err(ResponseError::new(
+            FareErrorCode::EventInvalid,
+            "event source is required",
+        ));
     }
-    object.insert("event_type".to_owned(), json!(event_type_name(event_type)));
-    object.insert("occurred_at".to_owned(), json!(event.occurred_at));
-    object.insert(
-        "source".to_owned(),
-        json!({
-            "source_id": source.source_id,
-            "source_sequence": source.source_sequence
-        }),
-    );
-    if let Some(service) = event.service {
-        if !is_sorted_unique(&service.zone_refs) {
-            return Err(ResponseError::new(
-                FareErrorCode::EventInvalid,
-                "service zone_refs must be sorted and unique",
-            ));
-        }
-        let mut value = Map::new();
-        insert_option(&mut value, "operator_ref", service.operator_ref);
-        insert_option(&mut value, "network_ref", service.network_ref);
-        insert_option(&mut value, "mode", service.mode);
-        insert_option(&mut value, "route_ref", service.route_ref);
-        insert_option(&mut value, "service_class", service.service_class);
-        insert_option(&mut value, "direction", service.direction);
-        insert_option(&mut value, "stop_ref", service.stop_ref);
-        insert_option(&mut value, "origin_stop_ref", service.origin_stop_ref);
-        insert_option(
-            &mut value,
-            "destination_stop_ref",
-            service.destination_stop_ref,
-        );
-        if !service.zone_refs.is_empty() {
-            value.insert("zone_refs".to_owned(), json!(service.zone_refs));
-        }
-        if let Some(distance) = service.distance {
-            value.insert(
-                "distance".to_owned(),
-                json!({"value": distance.value, "unit": distance.unit, "source": distance.source}),
-            );
-        }
-        if let Some(stops) = service.stop_sequence {
-            value.insert(
-                "stop_sequence".to_owned(),
-                json!({
-                    "origin_sequence": stops.origin_sequence,
-                    "destination_sequence": stops.destination_sequence,
-                    "stops_travelled": stops.stops_travelled
-                }),
-            );
-        }
-        object.insert("service".to_owned(), Value::Object(value));
+    if event
+        .service
+        .as_ref()
+        .is_some_and(|service| !service.zone_refs.windows(2).all(|pair| pair[0] < pair[1]))
+    {
+        return Err(ResponseError::new(
+            FareErrorCode::EventInvalid,
+            "service zone_refs must be sorted and unique",
+        ));
     }
-    if let Some(quote) = event.quoted_price {
-        let amount = quote.amount.ok_or_else(|| {
-            ResponseError::new(
-                FareErrorCode::EventInvalid,
-                "quoted price amount is required",
-            )
-        })?;
-        let mut value = Map::new();
-        value.insert("quote_ref".to_owned(), json!(quote.quote_ref));
-        value.insert(
-            "amount".to_owned(),
-            json!({"amount_minor": amount.minor_units, "currency": amount.currency}),
-        );
-        value.insert("valid_from".to_owned(), json!(quote.valid_from));
-        value.insert("valid_until".to_owned(), json!(quote.valid_until));
-        value.insert("product_ref".to_owned(), json!(quote.product_ref));
-        insert_option(&mut value, "price_epoch_digest", quote.price_epoch_digest);
-        object.insert("quoted_price".to_owned(), Value::Object(value));
+    if event
+        .quoted_price
+        .as_ref()
+        .is_some_and(|quote| quote.amount.is_none())
+    {
+        return Err(ResponseError::new(
+            FareErrorCode::EventInvalid,
+            "quoted price amount is required",
+        ));
     }
-    object.insert("event_data".to_owned(), detail_to_json(detail));
-    Ok(Value::Object(object))
+    Ok(())
 }
 
 fn detail_type(detail: &fare_event::Detail) -> EventType {
@@ -334,100 +278,6 @@ fn detail_type(detail: &fare_event::Detail) -> EventType {
         fare_event::Detail::CycleBoundary(_) => EventType::CycleBoundary,
         fare_event::Detail::PriceEpochReference(_) => EventType::PriceEpochReference,
     }
-}
-
-fn event_type_name(kind: EventType) -> &'static str {
-    match kind {
-        EventType::Unspecified => "unspecified",
-        EventType::TapIn => "tap_in",
-        EventType::TapOut => "tap_out",
-        EventType::Validate => "validate",
-        EventType::Inspection => "inspection",
-        EventType::PreselectedZonePurchase => "preselected_zone_purchase",
-        EventType::Purchase => "purchase",
-        EventType::Reversal => "reversal",
-        EventType::Correction => "correction",
-        EventType::ImportedEntitlement => "imported_entitlement",
-        EventType::CycleBoundary => "cycle_boundary",
-        EventType::PriceEpochReference => "price_epoch_reference",
-    }
-}
-
-#[allow(clippy::too_many_lines)]
-fn detail_to_json(detail: fare_event::Detail) -> Value {
-    match detail {
-        fare_event::Detail::TapIn(data) => {
-            optional_detail("tap_in", "validator_ref", data.validator_ref)
-        }
-        fare_event::Detail::TapOut(data) => {
-            optional_detail("tap_out", "validator_ref", data.validator_ref)
-        }
-        fare_event::Detail::Validate(data) => {
-            optional_detail("validate", "validator_ref", data.validator_ref)
-        }
-        fare_event::Detail::Inspection(data) => {
-            let mut value = Map::new();
-            value.insert("kind".to_owned(), json!("inspection"));
-            value.insert("outcome".to_owned(), json!(data.outcome));
-            insert_option(&mut value, "inspection_ref", data.inspection_ref);
-            Value::Object(value)
-        }
-        fare_event::Detail::PreselectedZonePurchase(data) => json!({
-            "kind": "preselected_zone_purchase",
-            "product_ref": data.product_ref,
-            "selected_zone_refs": data.selected_zone_refs,
-            "quantity": data.quantity
-        }),
-        fare_event::Detail::Purchase(data) => json!({
-            "kind": "purchase", "product_ref": data.product_ref, "quantity": data.quantity
-        }),
-        fare_event::Detail::Reversal(data) => json!({
-            "kind": "reversal",
-            "target_event_id": data.target_event_id,
-            "reason_code": data.reason_code
-        }),
-        fare_event::Detail::Correction(data) => json!({
-            "kind": "correction",
-            "target_event_id": data.target_event_id,
-            "replacement_event_id": data.replacement_event_id,
-            "reason_code": data.reason_code
-        }),
-        fare_event::Detail::ImportedEntitlement(data) => {
-            let mut value = Map::new();
-            value.insert("kind".to_owned(), json!("imported_entitlement"));
-            value.insert("entitlement_ref".to_owned(), json!(data.entitlement_ref));
-            value.insert("product_ref".to_owned(), json!(data.product_ref));
-            value.insert("valid_from".to_owned(), json!(data.valid_from));
-            value.insert("valid_until".to_owned(), json!(data.valid_until));
-            if let Some(uses) = data.remaining_uses {
-                value.insert("remaining_uses".to_owned(), json!(uses));
-            }
-            Value::Object(value)
-        }
-        fare_event::Detail::CycleBoundary(data) => json!({
-            "kind": "cycle_boundary", "cycle_ref": data.cycle_ref, "boundary": data.boundary
-        }),
-        fare_event::Detail::PriceEpochReference(data) => json!({
-            "kind": "price_epoch_reference", "price_epoch_digest": data.price_epoch_digest
-        }),
-    }
-}
-
-fn optional_detail(kind: &str, name: &str, value: Option<String>) -> Value {
-    let mut object = Map::new();
-    object.insert("kind".to_owned(), json!(kind));
-    insert_option(&mut object, name, value);
-    Value::Object(object)
-}
-
-fn insert_option(object: &mut Map<String, Value>, name: &str, value: Option<String>) {
-    if let Some(value) = value {
-        object.insert(name.to_owned(), Value::String(value));
-    }
-}
-
-fn is_sorted_unique(values: &[String]) -> bool {
-    values.windows(2).all(|pair| pair[0] < pair[1])
 }
 
 #[derive(Deserialize)]
@@ -836,21 +686,46 @@ mod tests {
     }
 
     #[test]
-    fn digest_failure_is_a_typed_response_without_decision() -> Result<(), Box<dyn Error>> {
+    fn protobuf_deduplication_keeps_unpriced_fields() -> Result<(), Box<dyn Error>> {
         let mut request = request()?;
-        request
-            .policy
-            .as_mut()
-            .ok_or("policy is absent")?
-            .compiled_ir_digest = format!("sha256:{}", "0".repeat(64));
+        let single = solve(&request.encode_to_vec())?;
+        request.events.push(request.events[0].clone());
+        assert_eq!(single, solve(&request.encode_to_vec())?);
+        request.events[1].credential_ref = Some("cred_test_other".to_owned());
         let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
         let Some(solve_response::Outcome::Error(error)) = response.outcome else {
-            return Err("expected error outcome".into());
+            return Err("accepted conflicting duplicate".into());
         };
         assert_eq!(
             error.code(),
-            fare_solver_proto_smoke::v1::FareErrorCode::PolicyDigestMismatch
+            fare_solver_proto_smoke::v1::FareErrorCode::EventInvalid
         );
+        Ok(())
+    }
+
+    #[test]
+    fn digest_failure_is_a_typed_response_without_decision() -> Result<(), Box<dyn Error>> {
+        let mut request = request()?;
+        for field in ["authored", "compiled", "tzdb"] {
+            let mut input = request.policy.clone().ok_or("policy is absent")?;
+            let wrong = format!("sha256:{}", "0".repeat(64));
+            match field {
+                "authored" => input.authored_policy_digest = wrong,
+                "compiled" => input.compiled_ir_digest = wrong,
+                _ => input.tzdb_version = "2024a".into(),
+            }
+            let original = request.policy.replace(input);
+            let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
+            let Some(solve_response::Outcome::Error(error)) = response.outcome else {
+                return Err("expected error outcome".into());
+            };
+            assert_eq!(
+                error.code(),
+                fare_solver_proto_smoke::v1::FareErrorCode::PolicyDigestMismatch,
+                "{field}"
+            );
+            request.policy = original;
+        }
         Ok(())
     }
 }
