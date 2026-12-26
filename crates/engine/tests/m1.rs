@@ -86,6 +86,27 @@ fn deduplication_compares_all_event_fields() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn raw_events_reject_ambiguous_json_before_replay() -> Result<(), Box<dyn Error>> {
+    let directory = corpus().join("CF-P01/flat-single");
+    let policy = policy_core::compile_json(&fs::read(directory.join("policy.json"))?)?;
+    let events = fs::read_to_string(directory.join("events.json"))?;
+    for (field, prefix) in [
+        ("event_id", r#""event_id":"shadow","#),
+        ("source_sequence", r#""source_sequence":0,"#),
+        ("event_id", r#""unexpected":0.1,"#),
+        ("event_id", r#""unexpected":9007199254740992,"#),
+    ] {
+        let name = format!(r#""{field}""#);
+        let bad = events.replacen(&name, &format!("{prefix}{name}"), 1);
+        let error = fare_solver_engine::solve_json(&policy, bad.as_bytes(), "2026-03-10T10:00:00Z")
+            .err()
+            .ok_or("ambiguous input was priced")?;
+        assert_eq!(error.code(), "EVENT_INVALID", "{prefix}");
+    }
+    Ok(())
+}
+
+#[test]
 fn raw_ir_rejects_ambiguous_product_kinds() -> Result<(), Box<dyn Error>> {
     let directory = corpus().join("CF-SYS-HSL/ab-single");
     let mut ir = fs::read(directory.join("compiled-ir.bin"))?;

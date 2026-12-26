@@ -19,7 +19,9 @@ use crate::events::{canonical_events, Event, Input, Kind};
 use money::{CurrencyCode, Money};
 #[cfg(feature = "compiler")]
 use policy_core::CompiledPolicy;
-use policy_core::{digest_bytes, ResourceCertificate, IR_PREFIX, MAX_SAFE_INTEGER};
+use policy_core::{
+    digest_bytes, parse_strict_json, ResourceCertificate, IR_PREFIX, MAX_SAFE_INTEGER,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use solver::{CandidateAction, Obligation};
@@ -290,8 +292,11 @@ pub(super) fn validate_time(evaluation_time: &str) -> Result<Instant, EngineErro
 }
 
 fn parse_events(bytes: &[u8]) -> Result<Vec<Value>, EngineError> {
-    serde_json::from_slice(bytes)
-        .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))
+    match parse_strict_json(bytes) {
+        Ok(Value::Array(events)) => Ok(events),
+        Ok(_) => Err(EngineError::new("EVENT_INVALID", "expected events array")),
+        Err(error) => Err(EngineError::new("EVENT_INVALID", error.to_string())),
+    }
 }
 
 pub(super) fn encode_json(value: &impl serde::Serialize) -> Result<Vec<u8>, EngineError> {
@@ -380,7 +385,7 @@ pub fn solve_conformance_json(
     events_json: &[u8],
     evaluation_time: &str,
 ) -> Result<Vec<u8>, EngineError> {
-    let value: Value = serde_json::from_slice(policy_json)
+    let value = parse_strict_json(policy_json)
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
     if compiled_ir.starts_with(IR_PREFIX) {
         return solve_ir(
@@ -426,7 +431,7 @@ pub fn solve_authored_json(
             solve_json(&policy, events_json, evaluation_time)
         }
         Err(error) => {
-            let value: Value = serde_json::from_slice(policy_json)
+            let value = parse_strict_json(policy_json)
                 .map_err(|parse| EngineError::new("POLICY_INVALID", parse.to_string()))?;
             solve_legacy_import(&value, compiled_ir, events_json, evaluation_time, error)
         }
