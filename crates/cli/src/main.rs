@@ -5,6 +5,7 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -23,8 +24,8 @@ const USAGE: &str = "fare 0.1.0\n\
 USAGE:\n\
   fare policy compile <policy.json|policy.yaml> --out <policy.fsir> [--format json|yaml]\n\
   fare policy digest <policy.json|policy.yaml> [--format json|yaml]\n\
-  fare solve <policy.json|policy.yaml> <events.json> --at <RFC3339> [--format json|yaml]\n\
-  fare explain <policy.json|policy.yaml> <events.json> --at <RFC3339> [--format json|yaml]\n\
+  fare solve <policy.json|policy.yaml> <events.json|-> --at <RFC3339> [--format json|yaml]\n\
+  fare explain <policy.json|policy.yaml> <events.json|-> --at <RFC3339> [--format json|yaml]\n\
   fare conformance run [<corpus-directory>]\n\
   fare --help";
 
@@ -101,7 +102,15 @@ fn solve(policy: &str, events: &str, arguments: &[&str], explain_only: bool) -> 
         .at
         .ok_or_else(|| usage_error("solve and explain require explicit --at"))?;
     let compiled = compile_file(Path::new(policy), options.format)?;
-    let events = read(Path::new(events), "events")?;
+    let events = if events == "-" {
+        let mut bytes = Vec::new();
+        io::stdin()
+            .read_to_end(&mut bytes)
+            .map_err(|error| io_error(&format!("cannot read events from stdin: {error}")))?;
+        bytes
+    } else {
+        read(Path::new(events), "events")?
+    };
     let decision = PreparedPolicy::new(&compiled)
         .and_then(|policy| policy.solve(&events, &at))
         .map_err(|error| engine_error(&error))?;
