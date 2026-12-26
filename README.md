@@ -22,6 +22,21 @@ decision = fs.solve(policy, events, at="2026-03-10T10:00:00Z")
 See the [Python guide](docs/PYTHON-API.md), generated [API reference](docs/PYTHON-REFERENCE.md),
 and executable [cap-exploration notebook](examples/python-quickstart.ipynb).
 
+## Transit quotes and offline operation
+
+- Convert a planned [NetWeevil or HSL Digitransit itinerary](tools/transit/README.md)
+  to validation events using authoritative zone data. Pipe them into `fare solve`
+  or pass them to Python.
+- Serve [stateless boarding requests](spec/edge.md) with a prepared policy. The
+  [worker and device guide](tools/edge/README.md) shows signed activation, local
+  provisional quotes, encrypted replay and a two-replica peak test.
+- See [measured performance and limits](docs/perf/boarding.md) and the
+  [decision byte-equality gate](docs/CONFORMANCE-GATE.md).
+
+These examples use illustrative M1 policies. A planned trip is hypothetical, and
+an offline quote can be revised when other devices reconnect. Account settlement
+and ticket issuance belong to the integrating system.
+
 ## Development
 
 ```sh
