@@ -1,0 +1,49 @@
+{
+  "service": {
+    "feed_id": "demo",
+    "service_start_date": "2026-06-10",
+    "service_days": 1,
+    "agency_timezone": "Europe/Helsinki",
+    "time_origin_unix_s": 1781038800,
+    "route_engine": "scheduled_connection_scan_street_transit",
+    "walking_geometry": "straight_line"
+  },
+  "result": {
+    "route_id": "demo-journey",
+    "time_context": {"agency_timezone": "Europe/Helsinki", "time_origin_unix_s": 1781038800},
+    "outcome": "scheduled",
+    "summary": {
+      "departure_s": 28200, "arrival_s": 34200, "total_travel_time_s": 6000,
+      "transit_time_s": 4200, "access_egress_time_s": 600, "transfer_time_s": 600,
+      "wait_time_s": 600, "boarding_count": 2, "indoor_time_s": 0
+    },
+    "legs": [
+      {
+        "leg_type": "access", "street_mode": "walk",
+        "from_id": "origin", "to_id": "HSL:101", "from_name": "Origin", "to_name": "One",
+        "departure_s": 28200, "arrival_s": 28500
+      },
+      {
+        "leg_type": "transit", "mode": "bus", "route_id": "HSL:10", "trip_id": "HSL:demo-1",
+        "from_id": "HSL:101", "to_id": "HSL:102", "from_name": "One", "to_name": "Two",
+        "departure_s": 28800, "arrival_s": 31500
+      },
+      {
+        "leg_type": "transfer", "street_mode": "walk",
+        "from_id": "HSL:102", "to_id": "HSL:103", "from_name": "Two", "to_name": "Three",
+        "departure_s": 31500, "arrival_s": 32100
+      },
+      {
+        "leg_type": "transit", "mode": "subway", "route_id": "HSL:M1", "trip_id": "HSL:demo-2",
+        "from_id": "HSL:103", "to_id": "HSL:104", "from_name": "Three", "to_name": "Four",
+        "departure_s": 32400, "arrival_s": 33900
+      },
+      {
+        "leg_type": "egress", "street_mode": "walk",
+        "from_id": "HSL:104", "to_id": "destination", "from_name": "Four", "to_name": "Destination",
+        "departure_s": 33900, "arrival_s": 34200
+      }
+    ],
+    "diagnostics": []
+  }
+}

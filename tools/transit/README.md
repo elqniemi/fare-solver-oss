@@ -1,0 +1,158 @@
+# Quote a NetWeevil or Digitransit itinerary
+
+Use this offline Python 3.10+ adapter to price a **planned** journey under a single-tap
+zone policy. It emits one hypothetical [`validate` event](../../spec/events.md) per
+transit boarding. You provide the complete zone coverage and a compatible fare policy.
+The adapter uses the standard library and makes no network calls.
+
+**Keep quotes separate from observed travel.** Never append these events to an account
+journal or submit the resulting settlement instruction for collection. A quote issues
+no ticket, validates no entitlement and authorizes no payment.
+
+## Try both formats
+
+Run from the repository root. The [NetWeevil](examples/netweevil.json) and
+[Digitransit](examples/digitransit.json) responses are synthetic examples of the same
+two boardings. Each command writes the full decision to stdout.
+
+```sh
+cargo build -p fare-solver-cli
+examples=tools/transit/examples
+policy=conformance/CF-SYS-HSL/ab-transfer/policy.json
+
+python3 -m tools.transit netweevil --coverage "$examples/coverage.json" \
+  < "$examples/netweevil.json" |
+  target/debug/fare solve "$policy" - --at 2026-06-10T09:00:00+03:00
+
+python3 -m tools.transit digitransit --coverage "$examples/coverage.json" \
+  < "$examples/digitransit.json" |
+  target/debug/fare solve "$policy" - --at 2026-06-10T09:00:00+03:00
+```
+
+Both return **320 EUR minor units** in `settlement_instruction.amount`. The two A+B
+boardings are 60 minutes apart, inside the [test policy’s 90-minute transfer window](../../conformance/CF-SYS-HSL/DERIVATION.md#ab-transfer).
+These are illustrative fares. Use the operator’s applicable policy and evaluation time
+for your own quote.
+
+## Supply authoritative zone coverage
+
+1. Save one planner response. Select a single itinerary with `--itinerary N` (default 0).
+   Run the same selection when listing and converting.
+   ```sh
+   python3 -m tools.transit netweevil --itinerary 0 --boardings < result.json
+   ```
+2. Use the returned rows as `legs` in a [coverage file](examples/coverage.json). For each
+   row, add the policy’s `operator_ref` and the complete, nonempty, duplicate-free
+   `zone_refs` from the authority for that route, trip, time and travelled segment.
+   Match the IDs returned by that feed, including any Digitransit feed prefixes.
+   Include required intermediate zones. Endpoint zone IDs, geometry, planner prices and
+   stop names cannot establish fare coverage. If coverage is unknown, stop the quote.
+3. Set an opaque test `account_ref` and a globally unique `quote_id`. Reuse the ID only
+   for retries of that exact quote. Assign a new ID whenever the account, schedule,
+   coverage or policy changes. Use [FareEvent identifiers](../../spec/fare-event.schema.json)
+   that fit the 128-character limit including prefixes. Keep personal and payment data out.
+4. Pass `--coverage coverage.json` with the original planner response. Each row must match
+   the boarding’s route, trip, stops, mapped mode and UTC departure exactly. Missing or
+   mismatched coverage, unsupported legs and invalid timestamps fail with a diagnostic on
+   stderr and no events on stdout.
+
+The event source is `quote:<provider>:<quote_id>:<itinerary>`. Each event ID appends
+`:<source_sequence>`, starting at 1. Route and stop IDs are prefixed with `route:` and
+`stop:` so numeric GTFS IDs work. Match these references in your policy. Zones are sorted
+by ASCII identifier. Walking legs create no event.
+
+| NetWeevil | Digitransit | Event mode |
+| --- | --- | --- |
+| `bus` | `BUS` | `bus` |
+| `tram` | `TRAM` | `tram` |
+| `subway` | `SUBWAY` | `metro` |
+| `rail` | `RAIL` | `rail` |
+| `ferry` | `FERRY` | `ferry` |
+
+## Planner contracts
+
+### NetWeevil
+
+The [CLI guide][net-guide] uses a [route request][net-request] with a loaded GTFS feed.
+Set `FEED_ID` and adjust [journey.json](examples/journey.json) to your feed and service date.
+
+```sh
+netweevil analyze transit-route --feed "$FEED_ID" \
+  --request tools/transit/examples/journey.json --out result.json
+```
+
+The adapter accepts that raw output or the `{service, result}` response from
+[`POST /v1/transit-route`][net-post]. Here is the equivalent HTTP request to a local
+NetWeevil service. Use a scheduled, single-feed request with walking connections
+and no realtime overlay. Preserve any feed attribution separately.
+
+```sh
+python3 -c 'import json, sys
+json.dump({"feed_id": sys.argv[1], "request": json.load(sys.stdin)}, sys.stdout)' \
+  "$FEED_ID" < tools/transit/examples/journey.json |
+  curl -fsS -H 'Content-Type: application/json' --data-binary @- \
+    http://127.0.0.1:8080/v1/transit-route > result.json
+```
+
+Index 0 selects the primary [route result][net-result]. Index 1 selects the first
+[alternative][net-alt], and so on. Only `leg_type: transit` creates an event. Each
+[leg][net-legs] supplies its own route ID. The top-level `route_id` identifies the
+request. The UTC instant is [`time_context.time_origin_unix_s + departure_s`][net-time]
+even for offsets beyond 24 hours.
+
+### HSL Digitransit / OpenTripPlanner 2
+
+Use [HSL’s routing endpoint][hsl-endpoint] and the [example GraphQL query](examples/hsl.graphql).
+Edit the locations and departure to match the available schedule. The hosting client
+must supply its own [subscription header][hsl-key] when using the public endpoint.
+
+```sh
+curl -fsS https://api.digitransit.fi/routing/v2/hsl/gtfs/v1 \
+  -H 'Content-Type: application/graphql' \
+  -H "digitransit-subscription-key: $DIGITRANSIT_KEY" \
+  --data-binary @tools/transit/examples/hsl.graphql > result.json
+python3 -m tools.transit digitransit --boardings < result.json
+```
+
+Index N selects [`data.planConnection.edges[N].node.legs`][hsl-plan].
+Use the [scheduled start and end][otp-legs] with explicit offsets and whole seconds.
+The query requests scheduled routing. The quote ignores live delay estimates.
+GraphQL and routing errors, missing stop or trip data, canceled trips, interlined
+legs where the rider can stay aboard, and walking-only itineraries fail explicitly.
+
+## Python and tests
+
+With the [Python bindings](../../bindings/python) installed, pass the same events to
+the Rust solver. `boardings(provider, response, itinerary=0)` returns the rows for your
+zone lookup. Both adapter functions raise `ValueError` on invalid input.
+
+```python
+import json
+from pathlib import Path
+
+import fare_solver as fs
+from tools.transit import quote_events
+
+examples = Path("tools/transit/examples")
+response = json.loads((examples / "netweevil.json").read_text())
+coverage = json.loads((examples / "coverage.json").read_text())
+rows = quote_events("netweevil", response, coverage)
+policy = fs.Policy.from_json_path("conformance/CF-SYS-HSL/ab-transfer/policy.json")
+events = [fs.Event.from_dict(row) for row in rows]
+print(fs.solve(policy, events, at="2026-06-10T09:00:00+03:00").total.to_dict())
+```
+
+Run `python3 -m unittest discover -s tools/transit -v`. The integration tests run when
+`jsonschema`, `fare_solver` and a built CLI (`target/debug/fare` or `FARE_BIN`) are available.
+
+[net-guide]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit.md#L280-L344
+[net-request]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/examples/requests/transit_openov_groningen.json
+[net-post]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L2826-L2895
+[net-result]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L13938-L13992
+[net-alt]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/router.rs#L1164-L1220
+[net-legs]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/model.rs#L1017-L1067
+[net-time]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit.md#L900-L925
+[hsl-endpoint]: https://github.com/HSLdevcom/digitransit-site/blob/3257170474bc631289780b76ab212e1eeb1fa58e/src/pages/en/developers/apis/1-routing-api/index.md#L21-L40
+[hsl-key]: https://github.com/HSLdevcom/digitransit-site/blob/3257170474bc631289780b76ab212e1eeb1fa58e/src/pages/en/developers/api-registration/index.md#L25
+[hsl-plan]: https://github.com/HSLdevcom/digitransit-site/blob/3257170474bc631289780b76ab212e1eeb1fa58e/src/pages/en/developers/apis/1-routing-api/itinerary-planning/index.md#L48-L83
+[otp-legs]: https://github.com/HSLdevcom/OpenTripPlanner/blob/9f7275baf6b6c60699847c0c79673f920181f5fb/application/src/main/resources/org/opentripplanner/apis/gtfs/schema.graphqls#L902-L1101
