@@ -205,6 +205,8 @@ def solve(
     price_epochs: Sequence[object] = ...,
 ) -> Decision: ...
 
+def solve_request(policy: Policy, request: bytes) -> bytes: ...
+
 def simulate(
     policy: Policy,
     histories: Iterable[Sequence[Event]],

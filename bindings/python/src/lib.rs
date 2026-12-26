@@ -219,14 +219,15 @@ impl PyPolicy {
         Self::load(py, &bytes, loader)
     }
 
-    fn solve(&self, events: &str, at: &str) -> Result<DecisionParts, EngineError> {
-        // Loading IR exposes metadata. Only evaluation requires executable policy validation.
-        let decision = self
-            .prepared
+    fn prepared(&self) -> Result<&PreparedPolicy, EngineError> {
+        self.prepared
             .get_or_init(|| PreparedPolicy::new(&self.compiled))
             .as_ref()
-            .map_err(Clone::clone)?
-            .solve(events.as_bytes(), at)?;
+            .map_err(Clone::clone)
+    }
+
+    fn solve(&self, events: &str, at: &str) -> Result<DecisionParts, EngineError> {
+        let decision = self.prepared()?.solve(events.as_bytes(), at)?;
         Ok((
             decision.to_json()?,
             decision.total_minor(),
@@ -380,6 +381,13 @@ fn solve(py: Python<'_>, policy: &PyPolicy, events: &str, at: &str) -> PyResult<
         .map_err(|error| event_error(py, &error))
 }
 
+/// Validate an edge request and return canonical provisional Decision bytes.
+#[pyfunction]
+fn solve_request(py: Python<'_>, policy: &PyPolicy, request: &[u8]) -> PyResult<Vec<u8>> {
+    py.detach(|| policy.prepared()?.solve_request(request))
+        .map_err(|error| boundary_error(py, error.code(), error.boundary_code().into()))
+}
+
 /// Solve independent histories while the Python GIL is detached.
 #[pyfunction(name = "_simulate", signature = (policy, histories, *, at))]
 fn simulate(
@@ -458,6 +466,7 @@ fn _fare_solver(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPolicy>()?;
     module.add_function(wrap_pyfunction!(engine_version, module)?)?;
     module.add_function(wrap_pyfunction!(solve, module)?)?;
+    module.add_function(wrap_pyfunction!(solve_request, module)?)?;
     module.add_function(wrap_pyfunction!(simulate, module)?)?;
     module.add_function(wrap_pyfunction!(solve_contract, module)?)?;
     Ok(())

@@ -165,3 +165,20 @@ def test_simulate_detaches_the_gil_for_independent_histories() -> None:
         thread.join()
     assert len(results) == len(histories)
     assert progress[0] > before
+
+
+def test_edge_bytes_and_boundary_codes() -> None:
+    policy = fs.Policy.from_ir_path(FLAT / "compiled-ir.bin")
+    data = {
+        "request_id": "req_test_1",
+        "compiled_ir_digest": policy.ir_digest,
+        "evaluation_time": AT,
+        "events": [event.to_dict() for event in flat_events()],
+    }
+    solved = fs.solve_request(policy, json.dumps(data).encode())
+    expected = json.loads((FLAT / "expected-decision.json").read_text())
+    assert solved == json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
+    data["compiled_ir_digest"] = "wrong"
+    with pytest.raises(fs.Error) as failure:
+        fs.solve_request(policy, json.dumps(data).encode())
+    assert failure.value.code == 6

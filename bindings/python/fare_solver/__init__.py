@@ -17,6 +17,7 @@ from ._fare_solver import (
     _solve,
     _solve_contract,
     engine_version,
+    solve_request,
 )
 
 _MIN_ERROR_CODE: Final = 1
@@ -591,5 +592,6 @@ __all__ = [
     "engine_version",
     "conformance",
     "solve",
+    "solve_request",
     "simulate",
 ]
