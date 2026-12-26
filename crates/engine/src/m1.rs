@@ -20,9 +20,7 @@ use crate::events::{canonical_events, Event, Input, Kind};
 use money::{CurrencyCode, Money};
 #[cfg(feature = "compiler")]
 use policy_core::CompiledPolicy;
-use policy_core::{
-    digest_bytes, parse_strict_json, ResourceCertificate, IR_PREFIX, MAX_SAFE_INTEGER,
-};
+use policy_core::{digest_bytes, parse_strict_json, ResourceCertificate, MAX_SAFE_INTEGER};
 use serde::Deserialize;
 use serde_json::Value;
 use solver::{CandidateAction, Obligation};
@@ -410,7 +408,7 @@ pub fn solve_conformance_json(
 ) -> Result<Vec<u8>, EngineError> {
     let value = parse_strict_json(policy_json)
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
-    if compiled_ir.starts_with(IR_PREFIX) {
+    if compiled_ir.starts_with(policy_core::IR_PREFIX) {
         return solve_ir(
             compiled_ir,
             &digest_bytes(&encode_json(&value)?),
@@ -494,18 +492,8 @@ fn solve_legacy_import(
 }
 
 pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
-    let body = bytes
-        .strip_prefix(IR_PREFIX)
-        .ok_or_else(|| EngineError::new("POLICY_INVALID", "compiled IR prefix is invalid"))?;
-    // A serde struct also accepts a positional array. FSIR requires a named object.
-    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
-        return Err(EngineError::new(
-            "POLICY_INVALID",
-            "compiled IR must be an object",
-        ));
-    }
-    let mut policy: IrPolicy = serde_json::from_slice(body)
-        .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
+    let mut policy: IrPolicy =
+        policy_core::read_ir(bytes).map_err(|error| EngineError::new("POLICY_INVALID", error))?;
     if policy.ir_version != "1" || policy.profile != "real-time-m1" {
         return Err(EngineError::new(
             "OUT_OF_PROFILE",

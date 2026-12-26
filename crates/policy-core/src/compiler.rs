@@ -160,18 +160,18 @@ impl CompiledPolicy {
     ///
     /// Returns a machine-readable policy error for malformed wire data or missing metadata.
     pub fn from_ir(ir: &[u8]) -> Result<Self, CompileError> {
-        let body = ir.strip_prefix(IR_PREFIX).ok_or_else(|| {
-            CompileError::one(invalid(
-                "INVALID_COMPILED_IR",
-                "",
-                "compiled IR prefix is invalid",
-                None,
-            ))
-        })?;
-        // Only read metadata here. The execution profile validates amounts and rules on prepare.
-        let value: Value = serde_json::from_slice(body).map_err(|error| {
-            CompileError::one(invalid("INVALID_COMPILED_IR", "", error.to_string(), None))
-        })?;
+        // Skip the rule arrays. The execution profile decodes them on prepare.
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Header {
+            authored_policy_digest: Value,
+            currency: Value,
+            timezone: Value,
+            tzdb_version: Value,
+            resource_certificate: Value,
+        }
+        let header: Header = crate::read_ir(ir)
+            .map_err(|error| CompileError::one(invalid("INVALID_COMPILED_IR", "", error, None)))?;
         let malformed = |field: &str| {
             CompileError::one(invalid(
                 "INVALID_COMPILED_IR",
@@ -180,27 +180,26 @@ impl CompiledPolicy {
                 None,
             ))
         };
-        let text = |field: &str| {
-            value[field]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| malformed(field))
+        let text = |value, field| match value {
+            Value::String(s) => Ok(s),
+            _ => Err(malformed(field)),
         };
-        let authored_policy_digest = text("authored_policy_digest")?;
+        let authored_policy_digest = text(header.authored_policy_digest, "authored_policy_digest")?;
         if !valid_digest(&authored_policy_digest) {
             return Err(malformed("authored_policy_digest"));
         }
-        let certificate = value["resource_certificate"]
+        let certificate = header
+            .resource_certificate
             .as_object()
-            .and_then(|_| ResourceCertificate::deserialize(&value["resource_certificate"]).ok())
+            .and_then(|_| ResourceCertificate::deserialize(&header.resource_certificate).ok())
             .ok_or_else(|| malformed("resource_certificate"))?;
         Ok(Self {
             ir: ir.to_vec(),
             authored_policy_digest,
             compiled_ir_digest: digest_bytes(ir),
-            currency: text("currency")?,
-            timezone: text("timezone")?,
-            tzdb_version: text("tzdb_version")?,
+            currency: text(header.currency, "currency")?,
+            timezone: text(header.timezone, "timezone")?,
+            tzdb_version: text(header.tzdb_version, "tzdb_version")?,
             certificate,
         })
     }

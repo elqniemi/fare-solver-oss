@@ -26,6 +26,23 @@ pub const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
 /// The crate's semantic API version.
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Read a typed projection of a named FSIR object. Callers validate the
+/// identity and rules needed for their operation separately.
+///
+/// # Errors
+///
+/// Reports an invalid wire prefix, JSON shape or field type.
+pub fn read_ir<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+    let body = bytes
+        .strip_prefix(IR_PREFIX)
+        .ok_or("compiled IR prefix is invalid")?;
+    // Serde structs also accept positional arrays. FSIR fields are named.
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err("compiled IR must be an object".into());
+    }
+    serde_json::from_slice(body).map_err(|error| error.to_string())
+}
+
 /// Canonical digest of the supplied bytes, including the algorithm label.
 #[must_use]
 pub fn digest_bytes(bytes: &[u8]) -> String {

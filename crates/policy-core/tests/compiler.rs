@@ -73,10 +73,38 @@ fn compiles_every_authored_m1_conformance_policy() {
                 let policy = ok(compile_json(&ok(fs::read(case.join("policy.json")))));
                 let expected = ok(fs::read(case.join("compiled-ir.bin")));
                 assert_eq!(policy.ir(), expected, "{}", case.display());
+                assert_eq!(ok(CompiledPolicy::from_ir(&expected)), policy);
                 compiled += 1;
             }
         }
         assert!(compiled >= 3, "missing CONF-01 cases in {family}");
+    }
+}
+
+#[test]
+fn metadata_loading_rejects_ambiguous_or_incomplete_artifacts() {
+    let policy = ok(compile_json(HSL.as_bytes()));
+    let ir = ok(std::str::from_utf8(policy.ir()));
+    let duplicate = ir.replacen(r#""timezone":"#, r#""timezone":"UTC","timezone":"#, 1);
+    rejected(CompiledPolicy::from_ir(duplicate.as_bytes()));
+    rejected(CompiledPolicy::from_ir(b"FSIR\0\x01[]"));
+    let mut data: Value = ok(policy_core::read_ir(policy.ir()));
+    for name in [
+        "currency",
+        "timezone",
+        "tzdb_version",
+        "resource_certificate",
+        "authored_policy_digest",
+    ] {
+        let value = data[name].take();
+        let mut bytes = policy_core::IR_PREFIX.to_vec();
+        ok(serde_json::to_writer(&mut bytes, &data));
+        let error = rejected(CompiledPolicy::from_ir(&bytes));
+        assert_eq!(
+            issue_at(&error, &format!("/{name}")).code(),
+            "INVALID_COMPILED_IR"
+        );
+        data[name] = value;
     }
 }
 
