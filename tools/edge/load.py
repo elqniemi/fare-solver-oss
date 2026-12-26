@@ -13,6 +13,7 @@ import json
 import math
 import sys
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -74,17 +75,26 @@ async def response(reader: asyncio.StreamReader) -> tuple[int, bytes, bool]:
 
 
 async def run(
-    ports: list[int], requests: int, concurrency: int, timeout: float, case: Path = DEFAULT_CASE
+    ports: list[int], requests: int, concurrency: int, timeout: float, cases: Sequence[Path] = (DEFAULT_CASE,)
 ) -> dict[str, Any]:
     if not ports or len(set(ports)) != len(ports) or any(not 1 <= p <= 65535 for p in ports):
         raise ValueError("supply distinct loopback ports in 1..65535")
     if not 1 <= concurrency <= requests or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("require 1 <= concurrency <= requests and a positive finite timeout")
-    template, expected = load_case(case)
+    samples = [load_case(case) for case in cases]
+    pins = {template["compiled_ir_digest"] for template, _ in samples}
+    if len(pins) != 1:
+        raise ValueError("load cases must use one compiled policy")
+    expected_health = {"compiled_ir_digest": pins.pop()}
     targets = [ports[i % len(ports)] for i in range(max(concurrency, len(ports)))]
     slots = range(len(targets))
     limit = asyncio.Semaphore(concurrency)
-    payloads = [post(template, targets[i % len(targets)], i) for i in range(requests)]
+    payloads = []
+    for i in range(requests):
+        # Rotate answers on each connection to detect stale or cross-request replies.
+        turn, slot = divmod(i, len(targets))
+        template, expected = samples[(turn + slot) % len(samples)]
+        payloads.append((post(template, targets[slot], i), expected))
     connections: dict[int, tuple[asyncio.StreamReader, asyncio.StreamWriter]] = {}
     verified_by_port = dict.fromkeys(ports, 0)
     active = peak = 0
@@ -101,9 +111,9 @@ async def run(
         reader, writer = await connect(slot)
         writer.write(f"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:{targets[slot]}\r\n\r\n".encode())
         await writer.drain()
-        status, _, close = await response(reader)
-        if status != 200 or close:
-            raise ValueError(f"port {targets[slot]} requires a healthy keep-alive worker")
+        status, body, close = await response(reader)
+        if status != 200 or close or json.loads(body) != expected_health:
+            raise ValueError(f"port {targets[slot]} requires a healthy worker with the requested policy")
 
     async def send(slot: int, payload: bytes) -> tuple[int, bytes, bool]:
         nonlocal active, peak
@@ -125,10 +135,11 @@ async def run(
             async with limit:
                 start = clock()
                 try:
-                    status, data, close = await asyncio.wait_for(send(slot, payloads[i]), timeout)
+                    payload, reference = payloads[i]
+                    status, data, close = await asyncio.wait_for(send(slot, payload), timeout)
                     statuses[status] += 1
                     if status == 200:
-                        if data == expected:
+                        if data == reference:
                             latencies.append(1000 * (clock() - start))
                             verified_by_port[targets[slot]] += 1
                         else:
@@ -157,7 +168,7 @@ async def run(
     latencies.sort()
     verified = len(latencies)
     return {
-        "case": case.name,
+        "cases": [case.name for case in cases],
         "verified_by_port": verified_by_port,
         "concurrency": concurrency,
         "peak_in_flight": peak,
@@ -187,7 +198,10 @@ def main() -> int:
     parser.add_argument("--requests", type=int, default=8192)
     parser.add_argument("--concurrency", type=int, default=4096)
     parser.add_argument("--timeout", type=float, default=30, help="seconds per HTTP request")
-    parser.add_argument("--case", type=Path, default=DEFAULT_CASE, help="conformance case directory")
+    parser.add_argument(
+        "--case", dest="cases", nargs="+", type=Path, default=(DEFAULT_CASE,),
+        help="conformance case directories sharing a policy",
+    )
     try:
         result = asyncio.run(run(**vars(parser.parse_args())))
     except (

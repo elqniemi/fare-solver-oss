@@ -27,7 +27,8 @@ class LoadTest(unittest.IsolatedAsyncioTestCase):
                 while line := await reader.readline():
                     headers = parse_headers(BytesIO(await reader.readuntil(b"\r\n\r\n")))
                     if line == b"GET /healthz HTTP/1.1\r\n":
-                        writer.write(reply(body=b"ok"))
+                        health = {"compiled_ir_digest": EXPECTED["compiled_ir_digest"]}
+                        writer.write(reply(body=json.dumps(health).encode()))
                     else:
                         self.assertEqual(line, b"POST /v1/solve HTTP/1.1\r\n")
                         self.assertEqual(headers["Content-Type"], "application/json")
@@ -79,6 +80,18 @@ class LoadTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(body["evaluation_time"], manifest["evaluation_at"])
             account = body["events"][0]["account_ref"]
             self.assertEqual(body["events"], [dict(e, account_ref=account) for e in events])
+
+    async def test_mixed_fares_reject_stale_responses(self) -> None:
+        async def stale(host: str, body: dict[str, Any]) -> bytes:
+            return reply()
+
+        port = await self.replica(stale)
+        first = load.DEFAULT_CASE
+        result = await load.run([port], 4, 1, 5, [first, first.parent / "overlapping-zone-transfers"])
+        self.assertEqual(result["verified"], 2)
+        self.assertEqual(result["mismatches"], 2)
+        with self.assertRaises(ValueError):
+            await load.run([port], 4, 1, 5, [first, first.parent / "ab-single"])
 
     async def test_counts_errors_without_retry_or_redirect(self) -> None:
         statuses = iter([200, 200, 400, 503, 307])

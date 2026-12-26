@@ -165,7 +165,8 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(self.run_client(root, "replay", "--port", str(active)), 0)
                 self.assertEqual([call.args[1] for call in post.call_args_list], [self.request] * 2)
                 self.assertEqual(queue.pending_count(), 0)
-                stats = asyncio.run(load.run([active], 128, 32, 15))
+                cases = [load.DEFAULT_CASE, load.DEFAULT_CASE.parent / "overlapping-zone-transfers"]
+                stats = asyncio.run(load.run([active], 128, 32, 15, cases))
                 self.assertEqual(stats["verified"], 128)
 
     @contextmanager
