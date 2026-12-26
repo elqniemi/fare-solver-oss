@@ -10,7 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Barrier
-from time import time_ns
+from time import sleep, time_ns
+from typing import Any
 from unittest.mock import patch
 
 from tools.edge.edge_queue import (
@@ -114,7 +115,17 @@ class OfflineTests(unittest.TestCase):
             "DELETE FROM deliveries",
             "DELETE FROM requests",
             "UPDATE deliveries SET request_id='other'",
+            "UPDATE deliveries SET turn=9223372036854775807",
             "UPDATE deliveries SET reconciled=2",
+            "UPDATE deliveries SET lease_until='malformed'",
+            "UPDATE deliveries SET lease_until='malformed', claim=zeroblob(16)",
+            "UPDATE deliveries SET lease_until=0.5, claim=zeroblob(16)",
+            "UPDATE deliveries SET lease_until=-1, claim=zeroblob(16)",
+            "UPDATE deliveries SET lease_until=1",
+            "UPDATE deliveries SET claim=zeroblob(16)",
+            "UPDATE deliveries SET lease_until=1, claim=X'01'",
+            "UPDATE deliveries SET lease_until=1, claim='0123456789abcdef'",
+            "UPDATE deliveries SET reconciled=1, lease_until=1, claim=zeroblob(16)",
         )):
             path = self.path.with_name(f"restore-{i}.db")
             if i:
@@ -136,6 +147,14 @@ class OfflineTests(unittest.TestCase):
         with self.assertRaises(QueueCorrupt):
             self.queue.submit(request(), unexpected)
         self.assertEqual(OfflineQueue(self.path, other_key, create=False).pending_count(), 0)
+
+    def test_restored_schema_cannot_mark_new_requests_as_reconciled(self) -> None:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            sql = db.execute("SELECT sql FROM sqlite_master WHERE name='deliveries'").fetchone()[0]
+            db.execute("DROP TABLE deliveries")
+            db.execute(sql.replace("DEFAULT 0", "DEFAULT 1", 1))
+        with self.assertRaises(QueueCorrupt):
+            OfflineQueue(self.path, self.key, create=False)
 
     def test_submit_and_reopen_without_network(self) -> None:
         with closing(sqlite3.connect(self.path)) as db:
@@ -178,6 +197,11 @@ class OfflineTests(unittest.TestCase):
             db.execute("""CREATE TRIGGER reject_delivery BEFORE INSERT ON deliveries
                           BEGIN SELECT RAISE(ABORT, 'test write failure'); END""")
             with self.assertRaises(sqlite3.IntegrityError):
+                self.queue.submit(request(), solve)
+            db.execute("DROP TRIGGER reject_delivery")
+            db.execute("""CREATE TRIGGER skip_delivery BEFORE INSERT ON deliveries
+                          BEGIN SELECT RAISE(IGNORE); END""")
+            with self.assertRaises(QueueCorrupt):
                 self.queue.submit(request(), solve)
             self.assertEqual(db.execute("SELECT count(*) FROM requests").fetchone()[0], 0)
         self.assertEqual(self.queue.pending_count(), 0)
@@ -258,6 +282,30 @@ class OfflineTests(unittest.TestCase):
                 self.assertCountEqual(exceptions, [type(None), outcome])
         self.assertEqual(self.queue.pending_count(), 2)
 
+    def test_device_threads_do_not_exhaust_sqlite_writer_timeout(self) -> None:
+        queue = OfflineQueue(self.path, self.key, capacity=8)
+        together = Barrier(8, timeout=10)
+        connect = sqlite3.connect
+
+        def delayed(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+            db: sqlite3.Connection = connect(*args, **kwargs)
+            db.execute("PRAGMA busy_timeout=0")
+            db.set_trace_callback(
+                lambda sql: sleep(0.01) if sql.startswith("INSERT INTO requests") else None
+            )
+            return db
+
+        def concurrent(data: bytes) -> bytes:
+            together.wait()
+            return solve(data)
+
+        with closing(connect(self.path)) as anchor, patch("sqlite3.connect", delayed):
+            anchor.execute("SELECT count(*) FROM requests").fetchone()
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                replies = list(pool.map(lambda i: queue.submit(request(str(i)), concurrent), range(8)))
+        self.assertEqual(replies, [DECISION] * 8)
+        self.assertEqual(queue.pending_count(), 8)
+
     def test_crash_after_delivery_is_replayable_after_lease_expiry(self) -> None:
         child = multiprocessing.get_context("spawn").Process(
             target=crash_before_ack, args=(self.path, self.key)
@@ -268,10 +316,12 @@ class OfflineTests(unittest.TestCase):
             child.kill()
             child.join()
         self.assertEqual(child.exitcode, 42)
-        self.assertEqual(self.queue.pending_count(), 1)
-        self.assertIsNone(self.queue.replay_one(unexpected))
+        recovered = OfflineQueue(self.path, self.key, create=False)
+        self.assertEqual(recovered.pending_count(), 1)
+        self.assertIsNone(recovered.replay_one(unexpected))
         with patch("tools.edge.edge_queue.time_ns", return_value=time_ns() + 3601 * 10**9):
-            self.assertEqual(self.queue.replay_one(solve), "req-1")
+            expired = OfflineQueue(self.path, self.key, create=False)
+            self.assertEqual(expired.replay_one(solve), "req-1")
         self.assertEqual(self.queue.pending_count(), 0)
 
     def test_stale_worker_cannot_acknowledge_replacement(self) -> None:

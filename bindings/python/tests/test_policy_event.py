@@ -43,7 +43,14 @@ def test_policy_compiles_through_rust_and_exposes_exact_metadata(tmp_path: Path)
     path = tmp_path / "policy.fsir"
     from_dict.save_ir(path)
     assert path.read_bytes() == from_dict.ir
-    assert fs.Policy.from_ir(path.read_bytes()) == from_dict
+    restored = fs.Policy.from_ir(path.read_bytes())
+    assert restored == from_dict
+    assert restored.currency == from_dict.currency
+    assert restored.timezone == from_dict.timezone
+    assert restored.tzdb_version == from_dict.tzdb_version
+    assert restored.certificate == from_dict.certificate
+    restored.certificate["profile"] = "modified-copy"
+    assert restored.certificate == from_dict.certificate
     assert fs.Policy.from_ir_path(path) == from_dict
     assert fs.Policy.from_json_path(FLAT / "policy.json") == from_dict
     assert fs.Policy.from_yaml_path(FLAT / "policy.json") == from_dict

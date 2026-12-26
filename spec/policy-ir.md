@@ -22,8 +22,50 @@ pointer, and the relevant taxonomy ID. The compiler never drops or approximates 
 Malformed values and semantic reference failures use stable issue codes and JSON pointers. All
 issues are returned in pointer/code order.
 
+The M1 solver checks executable terms before pricing any boarding, including
+for direct JSON, protobuf and Python calls. A compiled policy can describe
+more than the solver can execute. A boarding policy can have at most one
+unextended service day and one unrestricted free transfer rule. Paid transfers,
+return-trip restrictions and route-change requirements return `OUT_OF_PROFILE`.
+For example, charging a second 300-unit single when a transfer costs 100
+would overstate the two-ride total by 200. No decision is issued in that case.
+See the [boarding profile](edge.md#applicable-times-and-policy-support).
+
 Candidate product priority is compared as an ascending integer: a lower value wins. Equal priority
 continues to the canonical-ID component of the solver objective.
+
+For P-02 `highest_zone`, the applicable price is the smallest zone set
+covering all of the ticket's validations. If several such sets have the
+same minimum size and different prices, the schedule is ambiguous for
+that input. Stop with a typed policy error. A product without a covering
+row is unavailable for that journey. Other eligible products remain in
+the search. No price may depend on the serialized order of zone rows.
+
+A purchasable day pass or capped transferable single has one coverage
+scope for its lifetime. When zone-priced, it needs explicit eligibility
+zones, a row covering that entire set and a single applicable price
+across that set. An unrestricted matcher cannot establish this scope.
+For example, separate AB and BC rows at 320 each cannot cover a single
+ABC transfer. Reject unsupported scopes before quoting.
+
+For J-01 single-tap pricing, only a `validate` event creates a boarding.
+An inspection, purchase, paired tap, correction, cycle boundary or price
+epoch reference is outside this execution profile. Reject unsupported
+input without producing a debit. The event type must match its detail.
+After deduplicating retries, each source sequence must identify a single
+event on the account. See [event identity](events.md#deduplication-and-quarantine)
+and [independent reversals](ledger.md).
+
+Every boarding must include the complete ordered, nonempty zone set when
+zone prices or zone eligibility apply, and a mode when mode eligibility
+applies. Missing data cannot establish coverage. M1 rejects quotes tied to
+external prices, rider slots on boardings, distance observations and stop
+counts because it cannot apply their pricing rules.
+
+The event-only J-01 operation accepts one distinct imported entitlement with a
+nonempty [half-open validity interval](events.md). Retries of the same event
+are idempotent. Multiple distinct imports or a mix of imports and other events
+are outside M1. See the [grant derivation](../conformance/CF-J01/DERIVATION.md).
 
 ## Byte format
 
@@ -57,15 +99,33 @@ The `real-time-m1` certificate is derived from the normalized policy and records
 All certificate arithmetic is checked. The certificate is embedded in IR and therefore covered
 by the compiled-IR digest.
 
+The v1 ledger field counts a debit and cap effects. An uncapped pass can
+also grant an entitlement on purchase. Hosts reserving fixed ledger space
+must allow at least two entries per boarding for those policies. For example,
+the first boarding in `CF-SYS-HSL/ab-day-with-abc-single` produces both
+the AB day-pass debit and the corresponding grant.
+
 ## Overlapping J-03 windows
 
 A free transfer is an option. It does not force the next boarding to consume the
-first available ticket. For uncapped singles with competing products or zone prices,
+first available ticket. A rule with zero permitted transfers gives the same
+boarding prices as an absent rule, including under a spend cap. For uncapped
+singles with competing products or zone prices,
 consider the first validation of **each** potential ticket. Within each product and
 zone row, one ticket covers that boarding and the next eligible validations, stopping
 at the transfer limit or the exclusive time boundary. A shorter equal-price prefix
 cannot improve coverage. Different products, lower zone rows and later starts can
 improve the full-history optimum. Passes still cover their own service days.
+
+For a single uniform ticket with an unrestricted free transfer, take the
+longest eligible suffix ending at the last boarding, then repeat on the
+remaining prefix. Time and count limits both permit every shorter suffix.
+No ticket covering the last boarding can start earlier. Removing this suffix
+therefore leaves the smallest possible prefix for the other purchases. By
+induction this minimizes ticket count and gives the earliest start sequence
+among tied plans. The same ticket ID, rule and priority occur at every start,
+so the earlier action IDs break the tie. See
+[`earliest-renewal`](../conformance/CF-J03/DERIVATION.md#earliest-renewal).
 
 The FSIR product bound counts products per boarding. When expanding transfer states
 into kernel candidates, a boarding can belong to at most `maximum_transfers + 1`

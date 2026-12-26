@@ -20,10 +20,9 @@ StartResponse = Callable[[str, list[tuple[str, str]]], object]
 Application = Callable[[dict[str, Any], StartResponse], list[bytes]]
 
 
-def application(verified_ir: bytes) -> Application:
-    """Load one immutable artifact per worker process and share it across native threads."""
-    policy = fs.Policy.from_ir(verified_ir)
-    policy.prepare_requests()
+def application(package: bytes, public_key: bytes) -> Application:
+    """Verify on every worker start and share the prepared policy across its threads."""
+    policy = bundle.verify_pem(package, public_key)
     health = json.dumps({"compiled_ir_digest": policy.ir_digest}).encode()
 
     def handle(env: dict[str, Any], start: StartResponse) -> list[bytes]:
@@ -82,14 +81,16 @@ def main() -> None:
     args = parser.parse_args()
     if args.processes < 1 or not 1 <= args.workers <= args.capacity or not 1 <= args.port <= 65535:
         parser.error("require a valid port, positive process count and 1 <= workers <= capacity")
-    policy = bundle.load(args.bundle, args.public_key)
+    # Preflight before binding. Reuse these exact files even after a worker crash.
+    package, public_key = args.bundle.read_bytes(), args.public_key.read_bytes()
+    bundle.verify_pem(package, public_key)
     server = Granian(
         "tools.edge.worker:application", address="127.0.0.1", port=args.port,
         interface=Interfaces.WSGI, http=HTTPModes.http1, websockets=False,
         workers=args.processes, blocking_threads=args.workers, backpressure=args.capacity,
         backlog=max(128, args.capacity), respawn_failed_workers=True, log_access=False,
     )
-    server.serve(target_loader=partial(application, policy.ir), wrap_loader=False)
+    server.serve(target_loader=partial(application, package, public_key), wrap_loader=False)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ repository.workspace = true
 
 [features]
 default = ["compiler"]
-compiler = ["dep:policy-core", "dep:jsonschema"]
+compiler = ["policy-core/compiler", "dep:jsonschema"]
 conformance = []
 
 [dependencies]
@@ -16,11 +16,10 @@ jsonschema = { version = "=0.23.0", default-features = false, features = ["draft
 explanation = { version = "0.1.0", path = "../explanation" }
 fare-solver-proto-smoke = { version = "0.1.0", path = "../../spec" }
 money = { version = "0.1.0", path = "../money" }
-policy-core = { version = "0.1.0", path = "../policy-core", optional = true }
+policy-core = { version = "0.1.0", path = "../policy-core", default-features = false }
 prost = "0.13.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sha2 = "0.10"
 solver = { version = "0.1.0", path = "../solver" }
 timebase = { version = "0.1.0", path = "../timebase" }
 

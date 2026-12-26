@@ -1,0 +1,139 @@
+{
+  "schema_version": "1",
+  "decision_id": "decision_cf_edge_replay_adversarial_reversal",
+  "account_version": 3,
+  "coverage_status": "covered",
+  "finality": "provisional",
+  "ledger_delta": [
+    {
+      "entry_id": "entry_cf_edge_replay_adversarial_reversal_1",
+      "type": "debit",
+      "effective_at": "2026-03-10T08:00:00Z",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_replay_adversarial_reversal_1"
+      ],
+      "details": {
+        "obligation_ref": "obligation_1",
+        "product_ref": "SINGLE"
+      }
+    },
+    {
+      "entry_id": "entry_cf_edge_replay_adversarial_reversal_2",
+      "type": "credit",
+      "effective_at": "2026-03-10T09:00:00Z",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_replay_adversarial_reversal_2"
+      ],
+      "details": {
+        "obligation_ref": "obligation_2",
+        "product_ref": "SINGLE"
+      }
+    },
+    {
+      "entry_id": "entry_cf_edge_replay_adversarial_reversal_3",
+      "type": "debit",
+      "effective_at": "2026-03-10T10:00:00Z",
+      "amount": {
+        "minor_units": 300,
+        "currency": "EUR"
+      },
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_replay_adversarial_reversal_3"
+      ],
+      "details": {
+        "obligation_ref": "obligation_3",
+        "product_ref": "SINGLE"
+      }
+    }
+  ],
+  "period_totals": [],
+  "settlement_instruction": {
+    "action": "collect",
+    "amount": {
+      "minor_units": 300,
+      "currency": "EUR"
+    }
+  },
+  "entitlements": [],
+  "plan": [
+    {
+      "obligation_ref": "obligation_1",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_replay_adversarial_reversal_1"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_2",
+      "action": "reverse:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_replay_adversarial_reversal_2"
+      ]
+    },
+    {
+      "obligation_ref": "obligation_3",
+      "action": "purchase:SINGLE",
+      "rule_ids": [
+        "rule_authored"
+      ],
+      "event_ids": [
+        "evt_cf_edge_replay_adversarial_reversal_3"
+      ]
+    }
+  ],
+  "explanation": {
+    "root_node_id": "node_cf_edge_replay_adversarial_reversal_root",
+    "nodes": [
+      {
+        "node_id": "node_cf_edge_replay_adversarial_reversal_root",
+        "code": "HAND_DERIVED_M1_OUTCOME",
+        "child_node_ids": [],
+        "rule_ids": [
+          "rule_authored"
+        ],
+        "event_ids": [
+          "evt_cf_edge_replay_adversarial_reversal_1",
+          "evt_cf_edge_replay_adversarial_reversal_2",
+          "evt_cf_edge_replay_adversarial_reversal_3"
+        ],
+        "ledger_entry_ids": [
+          "entry_cf_edge_replay_adversarial_reversal_1",
+          "entry_cf_edge_replay_adversarial_reversal_2",
+          "entry_cf_edge_replay_adversarial_reversal_3"
+        ]
+      }
+    ]
+  },
+  "authored_policy_digest": "sha256:84c464dda42aac7bd1816fff35e581ac4c0ece96c12e28bc3d95c2cabb071cde",
+  "compiled_ir_digest": "sha256:7a67573dfb97ccf052f0964b07fc37debf1d84ba90083ee160c3eea4b40c67fa",
+  "policy_schema_version": "1.0",
+  "tzdb_version": "2026a",
+  "solver_version": "0.1.0",
+  "solver_profile": "real-time",
+  "engine_artifact": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "price_epoch_digests": [],
+  "snapshot": "AA=="
+}

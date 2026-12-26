@@ -13,8 +13,6 @@ use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyType};
-use serde::Deserialize;
-use serde_json::Value;
 
 const INVALID_ARGUMENT: i32 = 1;
 const ARITHMETIC_OVERFLOW: i32 = 14;
@@ -159,23 +157,11 @@ impl PyMoney {
 type PolicyLoader = fn(&[u8]) -> Result<CompiledPolicy, CompileError>;
 type DecisionParts = (Vec<u8>, i64, String);
 
-#[derive(Deserialize)]
-struct PolicyMetadata {
-    currency: String,
-    timezone: String,
-    tzdb_version: String,
-    resource_certificate: Value,
-}
-
 /// Immutable Python wrapper around one compiler-produced policy artifact.
 #[pyclass(name = "Policy", module = "fare_solver", frozen)]
 struct PyPolicy {
     compiled: CompiledPolicy,
     prepared: OnceLock<Result<PreparedPolicy, EngineError>>,
-    currency: String,
-    timezone: String,
-    tzdb_version: String,
-    certificate_json: String,
 }
 
 impl PyPolicy {
@@ -183,21 +169,9 @@ impl PyPolicy {
         let compiled = py
             .detach(|| loader(source))
             .map_err(|error| policy_error(py, &error))?;
-        let body = compiled
-            .ir()
-            .strip_prefix(b"FSIR\0\x01")
-            .ok_or_else(|| PyValueError::new_err("compiled IR prefix is invalid"))?;
-        let metadata: PolicyMetadata = serde_json::from_slice(body)
-            .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        let certificate_json = serde_json::to_string(&metadata.resource_certificate)
-            .map_err(|error| PyValueError::new_err(error.to_string()))?;
         Ok(Self {
             compiled,
             prepared: OnceLock::new(),
-            currency: metadata.currency,
-            timezone: metadata.timezone,
-            tzdb_version: metadata.tzdb_version,
-            certificate_json,
         })
     }
 
@@ -305,22 +279,24 @@ impl PyPolicy {
 
     #[getter]
     fn currency(&self) -> &str {
-        &self.currency
+        self.compiled.currency()
     }
 
     #[getter]
     fn timezone(&self) -> &str {
-        &self.timezone
+        self.compiled.timezone()
     }
 
     #[getter]
     fn tzdb_version(&self) -> &str {
-        &self.tzdb_version
+        self.compiled.tzdb_version()
     }
 
     #[getter]
     fn certificate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        PyModule::import(py, "json")?.call_method1("loads", (&self.certificate_json,))
+        let json = serde_json::to_string(self.compiled.certificate())
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        PyModule::import(py, "json")?.call_method1("loads", (json,))
     }
 
     #[getter]

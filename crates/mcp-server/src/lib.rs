@@ -7,12 +7,13 @@
 use std::sync::LazyLock;
 
 use fare_solver_engine::PreparedPolicy;
-use policy_core::{compile, CompiledPolicy, SourceFormat};
+use policy_core::{compile, digest_json, CompiledPolicy, SourceFormat};
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
 const MCP_VERSION: &str = "2025-11-25";
 const PROFILE_VERSION: &str = "1.0";
+const SUCCESS_MEDIA: &str = "application/vnd.fare-solver.faip+json;version=1";
+const ERROR_MEDIA: &str = "application/vnd.fare-solver.error+json;version=1";
 
 /// Process one JSON-RPC request. Notifications deliberately produce no response.
 #[must_use]
@@ -301,6 +302,7 @@ fn read_resource(params: &Value) -> RpcResult {
 }
 
 fn tool_definitions() -> Vec<Value> {
+    let digest = json!({"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"});
     [
         (
             "fare.explain",
@@ -343,6 +345,16 @@ fn tool_definitions() -> Vec<Value> {
             "outputSchema": {
                 "type": "object",
                 "required": ["profile_version", "protocol", "operation", "request_digest", "result_digest", "status", "media_type", "payload"],
+                "properties": {
+                    "profile_version": {"const": PROFILE_VERSION},
+                    "protocol": {"const": {"name": "mcp", "version": MCP_VERSION}},
+                    "operation": {"const": name},
+                    "request_digest": digest,
+                    "result_digest": digest,
+                    "status": {"enum": ["success", "error"]},
+                    "media_type": {"enum": [SUCCESS_MEDIA, ERROR_MEDIA]},
+                    "payload": {"type": "object"}
+                },
                 "additionalProperties": false
             },
             "annotations": {"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}
@@ -363,10 +375,10 @@ fn envelope(operation: &str, status: &str, arguments: &Value, payload: Value) ->
         "profile_version": PROFILE_VERSION,
         "protocol": {"name": "mcp", "version": MCP_VERSION},
         "operation": operation,
-        "request_digest": digest(arguments)?,
-        "result_digest": digest(&payload)?,
+        "request_digest": digest_json(arguments).map_err(internal_failure)?,
+        "result_digest": digest_json(&payload).map_err(internal_failure)?,
         "status": status,
-        "media_type": if status == "success" { "application/vnd.fare-solver.faip+json;version=1" } else { "application/vnd.fare-solver.error+json;version=1" },
+        "media_type": if status == "success" { SUCCESS_MEDIA } else { ERROR_MEDIA },
     });
     envelope["payload"] = payload;
     Ok(envelope)
@@ -478,12 +490,6 @@ fn rpc_error(id: Option<&Value>, code: i64, message: &str, data: Option<Value>) 
         error["data"] = data;
     }
     json!({"jsonrpc": "2.0", "id": id, "error": error})
-}
-
-fn digest(value: &Value) -> Result<String, RpcFailure> {
-    let mut hash = Sha256::new();
-    serde_json::to_writer(&mut hash, value).map_err(internal_failure)?;
-    Ok(format!("sha256:{:x}", hash.finalize()))
 }
 
 fn hex(bytes: &[u8]) -> String {

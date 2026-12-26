@@ -4,6 +4,9 @@ Run from the repository root with Python 3.10+, the native wheel and the package
 [`requirements.txt`](requirements.txt) on a device with private local storage. Provision a
 dedicated random 32-byte key through the device's secret store and keep it across restarts.
 Load the verified, pinned policy before accepting new requests.
+Share one queue instance among device threads. It serializes local write
+transactions while allowing independent solves, reads and network requests
+to overlap. Other processes open their own instance on the same local file.
 
 ```python
 import fare_solver as fs
@@ -35,8 +38,9 @@ for investigation and back off between retries. A crash or expired lease can cau
 delivery. The endpoint must support idempotent retries. A superseded worker raises `LeaseLost`
 on attempted acknowledgement. Reconciliation never settles a fare.
 
-The CLI can use a second local gateway as a backup. A connection failure, socket
-timeout or HTTP 409, 502, 503 or 504 permits one attempt with the same bytes on
+The CLI allows five seconds for each complete exchange with a local gateway,
+including the headers and body. A connection failure, timeout or HTTP 409,
+502, 503 or 504 permits one attempt with the same bytes on
 the other port. A successful backup becomes the first choice for the rest of that
 run. Without a backup the first failure stops replay. A rejected input, malformed
 reply or decision mismatch stops replay even with a backup. Only a complete,
@@ -63,7 +67,9 @@ guard against deletion or rollback and the device clock must support lease expir
 
 Use `create=False` for replay, pruning and any device that expects an existing queue.
 The CLI uses it for replay and pruning. With the default `create=True`, submission can
-initialize a new queue. Opening a queue checks the schema, key proof and pairing of
-requests with deliveries. On `QueueCorrupt` or a SQLite error, stop admission and
+initialize a new queue. Use a dedicated database and preserve its table definitions
+in backups. Opening a queue checks those definitions, rejects extra tables, views
+or triggers and verifies the key proof and pairing of requests with deliveries.
+On `QueueCorrupt` or a SQLite error, stop admission and
 preserve the database, WAL and key for recovery. Stop workers before restoring a
 consistent backup and reopen the queue before resuming.

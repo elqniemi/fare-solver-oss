@@ -1,0 +1,18 @@
+{
+  "format_version": "1",
+  "family": "CF-EDGE-REPLAY",
+  "case": "reversal-followed-by-boarding",
+  "taxonomy_ids": [
+    "C-08",
+    "J-01"
+  ],
+  "description": "A retried reversal between two flat boardings credits the first debit and leaves the second payable.",
+  "evaluation_at": "2026-03-10T10:00:00Z",
+  "expected_decision_digest": "sha256:908a8415a821da90b7405198928fbe6cee2209468f6f69abf77c00bb91c6b223",
+  "submission_order": [
+    "evt_cf_edge_replay_adversarial_reversal_3",
+    "evt_cf_edge_replay_adversarial_reversal_2",
+    "evt_cf_edge_replay_adversarial_reversal_1",
+    "evt_cf_edge_replay_adversarial_reversal_2"
+  ]
+}

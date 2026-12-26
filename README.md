@@ -9,14 +9,15 @@ criteria are tracked in [`PLAN.md`](PLAN.md).
 
 ## Python quickstart
 
-Install the wheel, load an authored policy, and obtain an exact typed decision:
+Install the wheel and run this example from the repository root.
 
 ```python
 import fare_solver as fs
 
-policy = fs.Policy.from_json_path("policy.json")
-events = [fs.Event.tap_in(at="2026-03-10T10:00:00Z", zones=["A"])]
+policy = fs.Policy.from_json_path("conformance/CF-P01/flat-single/policy.json")
+events = [fs.Event.validate(at="2026-03-10T10:00:00Z", mode="bus", source_sequence=1)]
 decision = fs.solve(policy, events, at="2026-03-10T10:00:00Z")
+assert decision.total == fs.Money(300, "EUR")
 ```
 
 See the [Python guide](docs/PYTHON-API.md), generated [API reference](docs/PYTHON-REFERENCE.md),

@@ -233,7 +233,6 @@ dependencies = [
  "prost",
  "serde",
  "serde_json",
- "sha2",
  "solver",
  "timebase",
 ]
@@ -253,9 +252,9 @@ name = "fare-solver-mcp-server"
 version = "0.1.0"
 dependencies = [
  "fare-solver-engine",
+ "jsonschema",
  "policy-core",
  "serde_json",
- "sha2",
  "tempfile",
 ]
 
@@ -278,7 +277,6 @@ dependencies = [
  "money",
  "policy-core",
  "pyo3",
- "serde",
  "serde_json",
 ]
 

@@ -49,11 +49,16 @@ def verify(bundle: bytes, trusted_key: Ed25519PublicKey) -> fs.Policy:
     return policy
 
 
-def load(bundle: Path, public_key: Path) -> fs.Policy:
-    key = serialization.load_pem_public_key(public_key.read_bytes())
+def verify_pem(bundle: bytes, public_key: bytes) -> fs.Policy:
+    """Verify a snapshot of the deployment files against this process's engine."""
+    key = serialization.load_pem_public_key(public_key)
     if not isinstance(key, Ed25519PublicKey):
         raise ValueError("an Ed25519 verification key is required")
-    return verify(bundle.read_bytes(), key)
+    return verify(bundle, key)
+
+
+def load(bundle: Path, public_key: Path) -> fs.Policy:
+    return verify_pem(bundle.read_bytes(), public_key.read_bytes())
 
 
 def main() -> None:

@@ -39,14 +39,12 @@ policy.save_ir("hsl.fsir") # compiled IR round-trip: fs.Policy.from_ir_path("hsl
 
 # ── Build events ──────────────────────────────────────────────────────────────
 events = [
-    fs.Event.tap_in(
+    fs.Event.validate(
         at="2026-07-16T08:00:00+03:00",       # str with offset, or aware datetime
-        stop="stop-456", zones=["A"], mode="metro", route="M1",
-        operator="operator-1",
+        stop="stop-456", zones=["A", "B"], mode="metro", route="M1",
+        operator="operator-1", source_sequence=1,
     ),
-    fs.Event.tap_out(at="2026-07-16T08:24:00+03:00", stop="stop-981", zones=["B"]),
-    fs.Event.validate(at="2026-07-16T11:00:00+03:00", zones=["B"]),   # single-tap systems
-    fs.Event.purchase(at=..., product="AB_DAY", quoted_price=fs.Money(800, "EUR")),
+    fs.Event.validate(at="2026-07-16T11:00:00+03:00", zones=["B"], source_sequence=2),
 ]
 # Full generality: fs.Event.from_dict({...}) accepts the canonical event schema verbatim
 # (rider_slots, credential_ref, source sequences, reversals, corrections, imported passes, …).
@@ -84,6 +82,20 @@ results = fs.simulate(policy, histories, at=..., on_error="collect")
 fs.engine_version()        # "1.0.0"; fs.engine_artifact_digest() -> wasm-equivalent build digest
 fs.conformance.run("path/to/conformance")   # verify an install reproduces the corpus
 ```
+
+### M1 event support
+
+Use `Event.validate` for single-tap boardings. Assign distinct source sequences
+to different events from the same source. Resubmit an identical event for a
+retry. The `tap_in`, `tap_out` and `purchase` constructors represent other
+J-01 facts. Passing them to the M1 solver raises `EventError`. See the
+[supported operations](../spec/policy-ir.md#m1-semantic-profile) for reversals
+and imported entitlements.
+
+Provide all traversed zones in sorted order for zone-based policies and a
+mode for mode-restricted products. Missing or malformed fare inputs raise
+`EventError` on solve. Do not attach quoted prices, rider slots, distance
+observations or stop counts to a single-tap boarding.
 
 ### Stateless boarding quotes
 

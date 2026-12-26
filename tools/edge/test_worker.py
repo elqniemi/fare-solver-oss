@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from http.client import HTTPConnection, HTTPResponse
+from importlib import import_module
+from importlib.util import find_spec
 from io import BytesIO, StringIO
 import json
 import os
@@ -13,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from time import monotonic
+from typing import Any
 import unittest
 from unittest.mock import Mock, patch
 
@@ -28,6 +31,7 @@ from tools.edge.edge_queue import MAX_DECISION_BYTES, MAX_REQUEST_BYTES, Offline
 class WorkerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.key = Ed25519PrivateKey.generate()
+        self.pem = self.key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
         source = (load.DEFAULT_CASE / "policy.json").read_text(encoding="utf-8")
         self.package = bundle.sign(source, self.key)
         self.policy = bundle.verify(self.package, self.key.public_key())
@@ -41,7 +45,9 @@ class WorkerTests(unittest.TestCase):
             bundle.verify(self.package[:-1] + b"!", self.key.public_key())
         payload = self.package[64:].replace(b'"native_sha256":"', b'"native_sha256":"0')
         with self.assertRaisesRegex(ValueError, "engine"):
-            bundle.verify(self.key.sign(payload) + payload, self.key.public_key())
+            worker.application(self.key.sign(payload) + payload, self.pem)
+        with self.assertRaises(InvalidSignature):
+            worker.application(self.package[:-1] + b"!", self.pem)
 
     def test_unsupported_policy_is_rejected_before_publication(self) -> None:
         source = json.loads((load.DEFAULT_CASE / "policy.json").read_bytes())
@@ -49,8 +55,67 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(fs.Error):
             bundle.sign(json.dumps(source), self.key)
 
+    @unittest.skipUnless(find_spec("jsonschema"), "install the spec test requirements")
+    def test_openapi_contract(self) -> None:
+        from referencing import Registry
+        from referencing.jsonschema import DRAFT202012
+
+        spec = load.ROOT / "spec"
+        document = spec / "edge.openapi.json"
+        files = (document, spec / "fare-event.schema.json", spec / "decision.schema.json")
+        registry: Registry[Any] = Registry().with_contents(
+            ((p.as_uri(), json.loads(p.read_bytes())) for p in files),
+            default_specification=DRAFT202012,
+        )
+
+        def schema(pointer: str) -> Any:
+            ref = f"{document.as_uri()}#/paths/{pointer}/content/application~1json/schema"
+            return import_module("jsonschema").Draft202012Validator({"$ref": ref}, registry=registry)
+
+        solve = "~1v1~1solve/post"
+        app = worker.application(self.package, self.pem)
+
+        def post(raw: bytes, status: int) -> bytes:
+            start = Mock()
+            (reply,) = app({
+                "REQUEST_METHOD": "POST", "PATH_INFO": "/v1/solve",
+                "CONTENT_TYPE": "application/json", "CONTENT_LENGTH": str(len(raw)),
+                "wsgi.input": BytesIO(raw),
+            }, start)
+            self.assertEqual(int(start.call_args.args[0][:3]), status)
+            schema(f"{solve}/responses/{status}").validate(json.loads(reply))
+            return reply
+
+        request = schema(f"{solve}/requestBody")
+        health = schema("~1healthz/get/responses/200")
+        (ready,) = app({"REQUEST_METHOD": "GET", "PATH_INFO": "/healthz"}, Mock())
+        health.validate(json.loads(ready))
+        self.assertFalse(health.is_valid({"compiled_ir_digest": "bad"}))
+        data = json.loads(self.request)
+        request.validate(data)
+        self.assertEqual(post(self.request, 200), self.expected)
+        first = data["events"][0]
+        request.validate(data | {"events": [first] * 128})
+        changes: list[dict[str, Any]] = [
+            {"extra": True}, {"request_id": "bad:id"}, {"request_id": "a" * 129},
+            {"evaluation_time": "2026-06-10T18:00:00"}, {"compiled_ir_digest": "invalid"},
+            {"events": []}, {"events": [first] * 129}, {"events": [dict(first, source={})]},
+            {"events": [dict(first, rider_slot_refs=["one"])]},
+            {"events": [dict(first, event_type="tap_in", event_data={"kind": "tap_in"})]},
+        ]
+        for change in changes:
+            invalid = data | change
+            self.assertFalse(request.is_valid(invalid))
+            post(json.dumps(invalid).encode(), 409 if "compiled_ir_digest" in change else 422)
+
+        decision = schema(f"{solve}/responses/200")
+        self.assertFalse(decision.is_valid(dict(json.loads(self.expected), finality="finalized")))
+        self.assertFalse(decision.is_valid({"finality": "provisional", "coverage_status": "covered"}))
+        for status in (400, 411, 413, 415, 500):
+            schema(f"{solve}/responses/{status}").validate({"code": 15} if status == 500 else {})
+
     def test_admission_does_not_return_partial_decisions(self) -> None:
-        app = worker.application(self.policy.ir)
+        app = worker.application(self.package, self.pem)
         request = json.loads(self.request)
         request["events"][0]["service"]["zone_refs"] = ["outside-network"]
         data = json.dumps(request).encode()
@@ -123,6 +188,20 @@ class WorkerTests(unittest.TestCase):
         with patch.object(sys, "argv", command), redirect_stdout(StringIO()):
             return client.main()
 
+    def test_replica_deadline_limits_the_complete_response(self) -> None:
+        # A partial response can outlive a per-read timeout. Leave the peer
+        # open so only the exchange deadline can interrupt the client.
+        for prefix in [b"HTTP/1.1 200", b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na"]:
+            local, peer = socket.socketpair()
+            with local, peer, closing(HTTPConnection("127.0.0.1")) as connection:
+                local.settimeout(3)
+                connection.sock = local
+                peer.sendall(prefix)
+                with patch.object(client, "_ATTEMPT_SECONDS", 0.05):
+                    with self.assertRaisesRegex(TimeoutError, "deadline"):
+                        client._attempt(connection, self.request)
+                self.assertEqual(local.gettimeout(), 3)
+
     def test_cli_retention(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -162,7 +241,7 @@ class WorkerTests(unittest.TestCase):
             with (
                 self.replica(root, self.package) as active,
                 self.replica(root, bundle.sign(other.read_text(encoding="utf-8"), self.key)) as wrong,
-                patch.object(client, "post", wraps=client.post) as post,
+                patch.object(client, "_attempt", wraps=client._attempt) as post,
             ):
                 with self.assertRaisesRegex(OSError, "409"):
                     self.run_client(root, "replay", "--port", str(wrong))
@@ -190,7 +269,7 @@ class WorkerTests(unittest.TestCase):
         package, public = root / f"{port}.bundle", root / f"{port}.pem"
         package.write_bytes(signed)
         key = self.key.public_key()
-        public.write_bytes(key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        public.write_bytes(self.pem)
         process = subprocess.Popen([
             sys.executable, "-m", "tools.edge.worker", str(package),
             "--public-key", str(public), "--port", str(port), "--workers", "2",

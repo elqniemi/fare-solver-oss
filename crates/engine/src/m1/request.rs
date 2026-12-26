@@ -1,12 +1,12 @@
 //! Strict, bounded single-tap requests shared by online workers and offline replay.
 
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use serde_json::Value;
 
 use super::{
-    canonical_events, capped, evaluate, validate_time, EngineError, Input, IrPolicy, PreparedPolicy,
+    canonical_events, capped, evaluate, unsupported, validate_time, EngineError, Input,
+    PreparedPolicy,
 };
 
 const MAX_REQUEST: usize = 128 * 1024;
@@ -26,80 +26,19 @@ static EVENT_SCHEMA: LazyLock<Result<jsonschema::Validator, EngineError>> = Lazy
         .map_err(|_| EngineError::new("INTERNAL", "cannot compile embedded event schema"))
 });
 
-fn unsupported(message: &str) -> EngineError {
-    EngineError::new("OUT_OF_PROFILE", message)
-}
-
-// Resolve policy restrictions once, including for direct users who skip warmup.
-#[derive(Clone, Debug)]
-pub(super) struct Profile {
-    zones: bool,
-    modes: bool,
-}
-
-impl Profile {
-    fn new(policy: &IrPolicy) -> Result<Self, EngineError> {
-        EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
-        if policy.windows.len() > 1
-            || policy
-                .windows
-                .iter()
-                .any(|w| w.straddle_rule != "obligation_start" || w.grace_seconds != 0)
-        {
-            return Err(unsupported("expected at most one unextended service day"));
-        }
-        for window in &policy.windows {
-            super::service_calendar(policy, &window.id)?;
-        }
-        if policy.transfers.len() > 1 || policy.transfers.iter().any(|t| !t.unrestricted_free()) {
-            return Err(unsupported("expected one unrestricted free transfer rule"));
-        }
-        if policy.products.iter().any(|product| {
-            !matches!(
-                (product.kind.as_str(), product.charging_basis.as_str()),
-                ("single", "boarding") | ("pass", "journey")
-            ) || !product.eligibility.product_ids.is_empty()
-        }) {
-            return Err(unsupported("unsupported boarding product"));
-        }
-        if !policy.caps.is_empty() {
-            capped::Offer::new(policy)?;
-        } else if policy
-            .products
-            .iter()
-            .any(|product| product.kind == "pass" && !capped::one_price(policy, product))
-        {
-            return Err(unsupported("expected a fixed price per purchasable pass"));
-        }
-        Ok(Self {
-            zones: policy.price_schedules.iter().any(|p| p.base.kind == "zone")
-                || policy
-                    .products
-                    .iter()
-                    .any(|p| !p.eligibility.zone_ids.is_empty()),
-            modes: policy
-                .products
-                .iter()
-                .any(|p| !p.eligibility.mode_ids.is_empty()),
-        })
-    }
-}
-
 impl PreparedPolicy {
-    fn boarding_profile(&self) -> Result<&Profile, EngineError> {
-        self.boarding
-            .get_or_init(|| Profile::new(&self.policy))
-            .as_ref()
-            .map_err(Clone::clone)
-    }
-
     /// Initialize immutable edge resources before a worker reports readiness.
     ///
     /// # Errors
     ///
     /// Returns a typed failure if any rule, calendar or schema cannot serve boarding quotes.
     pub fn prepare_requests(&self) -> Result<(), EngineError> {
-        self.boarding_profile().map(|_| ())
+        EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
+        self.policy.check_execution()?;
+        if !self.policy.caps.is_empty() {
+            capped::Offer::new(&self.policy)?;
+        }
+        Ok(())
     }
 
     /// Validate and evaluate a complete stateless boarding request (see `spec/edge.md`).
@@ -138,7 +77,7 @@ impl PreparedPolicy {
         let events = request["events"]
             .as_array()
             .ok_or_else(|| invalid("expected events array"))?;
-        self.boarding_profile()?.validate_boardings(events)?;
+        validate_boardings(events)?;
         let evaluation = validate_time(at)?;
         let accepted = canonical_events(events.iter().map(Input::Json))?;
         if accepted
@@ -154,53 +93,21 @@ impl PreparedPolicy {
     }
 }
 
-impl Profile {
-    fn validate_boardings(&self, events: &[Value]) -> Result<(), EngineError> {
-        if !(1..=MAX_EVENTS).contains(&events.len()) {
-            return Err(EngineError::new(
-                "OUT_OF_PROFILE",
-                "expected 1 to 128 events",
-            ));
-        }
-        let schema = EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
-        let mut sources = BTreeMap::new();
-        for event in events {
-            if !schema.is_valid(event) {
-                return Err(invalid("invalid FareEvent"));
-            }
-            if event["event_type"] != "validate"
-                || event.get("quoted_price").is_some()
-                || event.get("rider_slot_refs").is_some()
-            {
-                return Err(EngineError::new(
-                    "OUT_OF_PROFILE",
-                    "expected an unquoted single-rider validation",
-                ));
-            }
-            let service = &event["service"];
-            if (self.zones && !service["zone_refs"].is_array())
-                || (self.modes && !service["mode"].is_string())
-            {
-                return Err(invalid(
-                    "missing service attributes required by this policy",
-                ));
-            }
-            if service["zone_refs"].as_array().is_some_and(|ids| {
-                !ids.windows(2)
-                    .all(|pair| pair[0].as_str() < pair[1].as_str())
-            }) {
-                return Err(invalid("zone_refs must be sorted and unique"));
-            }
-            let source = &event["source"];
-            let key = (
-                source["source_id"].as_str(),
-                source["source_sequence"].as_u64(),
-            );
-            let id = &event["event_id"];
-            if sources.insert(key, id).is_some_and(|prior| prior != id) {
-                return Err(invalid("source sequence conflict"));
-            }
-        }
-        Ok(())
+fn validate_boardings(events: &[Value]) -> Result<(), EngineError> {
+    if !(1..=MAX_EVENTS).contains(&events.len()) {
+        return Err(EngineError::new(
+            "OUT_OF_PROFILE",
+            "expected 1 to 128 events",
+        ));
     }
+    let schema = EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
+    for event in events {
+        if !schema.is_valid(event) {
+            return Err(invalid("invalid FareEvent"));
+        }
+        if event["event_type"] != "validate" {
+            return Err(unsupported("expected a single-tap validation"));
+        }
+    }
+    Ok(())
 }

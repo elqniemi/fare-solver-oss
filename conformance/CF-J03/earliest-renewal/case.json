@@ -1,0 +1,9 @@
+{
+  "format_version": "1",
+  "family": "CF-J03",
+  "case": "earliest-renewal",
+  "taxonomy_ids": ["J-03"],
+  "description": "Two equal-price plans charge the earlier pair of hourly boardings.",
+  "evaluation_at": "2026-03-10T08:00:00Z",
+  "expected_decision_digest": "sha256:1290e5cd94909b66f73c5d87c201b4cd5a89f207b000c3ab2f4a8c4e25c104f7"
+}

@@ -3,7 +3,7 @@ use std::fmt::{self, Display, Formatter};
 
 use crate::decision::{self, EntryKind};
 use crate::events::Input;
-use crate::m1::{decode_ir, digest_bytes, validate_time, IrPolicy};
+use crate::m1::{decode_ir, validate_time, IrPolicy};
 use crate::EngineError;
 use fare_solver_proto_smoke::v1::{
     self, fare_event, solve_response, CompiledPolicyInput, CoverageStatus, Decision,
@@ -12,6 +12,7 @@ use fare_solver_proto_smoke::v1::{
     LedgerEntryType, PeriodTotal, PlanStep, SettlementInstruction, SolveRequest, SolveResponse,
     SolverProfile,
 };
+use policy_core::{digest_bytes, valid_digest};
 use prost::encoding::{decode_key, DecodeContext, WireType};
 use prost::Message;
 
@@ -195,7 +196,7 @@ fn validate_header(
     } else {
         let body = policy
             .compiled_ir
-            .strip_prefix(crate::m1::IR_PREFIX)
+            .strip_prefix(policy_core::IR_PREFIX)
             .ok_or_else(invalid)?;
         header = serde_json::from_slice(body).map_err(|_| invalid())?;
         if header["profile"] != "real-time-m1" {
@@ -213,14 +214,6 @@ fn validate_header(
         ));
     }
     Ok(())
-}
-
-fn valid_digest(value: &str) -> bool {
-    value.len() == 71
-        && value.starts_with("sha256:")
-        && value[7..]
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 impl EngineError {
@@ -268,11 +261,10 @@ fn validate_event(event: &FareEvent) -> Result<(), ResponseError> {
             "event source is required",
         ));
     }
-    if event
-        .service
-        .as_ref()
-        .is_some_and(|service| !service.zone_refs.windows(2).all(|pair| pair[0] < pair[1]))
-    {
+    if event.service.as_ref().is_some_and(|service| {
+        service.zone_refs.first().is_some_and(String::is_empty)
+            || !service.zone_refs.windows(2).all(|pair| pair[0] < pair[1])
+    }) {
         return Err(ResponseError::new(
             FareErrorCode::EventInvalid,
             "service zone_refs must be sorted and unique",
@@ -639,6 +631,22 @@ mod tests {
     }
 
     #[test]
+    fn a_valid_inspection_is_outside_single_tap_pricing() -> Result<(), Box<dyn Error>> {
+        let mut request = request()?;
+        request.events[0].event_type = EventType::Inspection.into();
+        request.events[0].detail = Some(fare_event::Detail::Inspection(v1::InspectionData {
+            outcome: "valid".into(),
+            inspection_ref: None,
+        }));
+        let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
+        let Some(solve_response::Outcome::Error(error)) = response.outcome else {
+            return Err("billed an inspection".into());
+        };
+        assert_eq!(error.code(), v1::FareErrorCode::OutOfProfile);
+        Ok(())
+    }
+
+    #[test]
     fn malformed_headers_keep_abi_error_categories() -> Result<(), Box<dyn Error>> {
         use v1::FareErrorCode::{OutOfProfile, PolicyDigestMismatch, PolicyInvalid};
         for (body, expected) in [
@@ -652,9 +660,9 @@ mod tests {
         ] {
             let mut request = request()?;
             let input = request.policy.as_mut().ok_or("missing policy")?;
-            input.compiled_ir = crate::m1::IR_PREFIX.to_vec();
+            input.compiled_ir = policy_core::IR_PREFIX.to_vec();
             serde_json::to_writer(&mut input.compiled_ir, &body)?;
-            input.compiled_ir_digest = crate::m1::digest_bytes(&input.compiled_ir);
+            input.compiled_ir_digest = policy_core::digest_bytes(&input.compiled_ir);
             let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
             let Some(solve_response::Outcome::Error(error)) = response.outcome else {
                 return Err("accepted invalid header".into());

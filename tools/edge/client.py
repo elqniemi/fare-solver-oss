@@ -1,15 +1,20 @@
 """Persist, replay and prune local boarding quotes."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from http.client import HTTPConnection
 from pathlib import Path
+from socket import SHUT_RDWR
 import sys
+from threading import Timer
+from time import monotonic
 
 import fare_solver as fs
 
 from . import bundle
 from .edge_queue import MAX_DECISION_BYTES, MAX_REQUEST_BYTES, OfflineQueue
+
+_ATTEMPT_SECONDS = 5.0
 
 
 def post(connection: HTTPConnection, request: bytes) -> bytes:
@@ -31,6 +36,31 @@ def post(connection: HTTPConnection, request: bytes) -> bytes:
         if len(data) != size:
             raise OSError("truncated decision")
         return data
+
+
+def _attempt(connection: HTTPConnection, request: bytes) -> bytes:
+    # Socket timeouts restart on every read. Bound the whole exchange so a
+    # trickling header or body cannot consume the lease before failover.
+    deadline = monotonic() + _ATTEMPT_SECONDS
+    if connection.sock is None:
+        connection.connect()
+    sock = connection.sock
+    if sock is None:
+        raise ConnectionError("replica unavailable")
+
+    def interrupt() -> None:
+        with suppress(OSError):
+            sock.shutdown(SHUT_RDWR)
+
+    timer = Timer(deadline - monotonic(), interrupt)
+    timer.start()
+    try:
+        return post(connection, request)
+    finally:
+        timer.cancel()
+        timer.join()
+        if monotonic() >= deadline:
+            raise TimeoutError("replica deadline exceeded")
 
 
 def main() -> int:
@@ -71,19 +101,19 @@ def main() -> int:
         print(f"{queue.prune(keep=args.keep)} reconciled records removed")
         return 0
     with ExitStack() as stack:
-        replicas = [HTTPConnection("127.0.0.1", port, timeout=5) for port in args.port]
+        replicas = [HTTPConnection("127.0.0.1", port, timeout=_ATTEMPT_SECONDS) for port in args.port]
         for connection in replicas:
             stack.callback(connection.close)
 
         def send(raw: bytes) -> bytes:
             try:
-                return post(replicas[0], raw)
+                return _attempt(replicas[0], raw)
             except (ConnectionError, TimeoutError):
                 if len(replicas) == 1:
                     raise
                 replicas.reverse()
                 replicas[1].close()
-                return post(replicas[0], raw)
+                return _attempt(replicas[0], raw)
 
         for _ in range(queue.pending_count()):
             if queue.replay_one(send) is None:

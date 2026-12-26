@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{EngineError, Event, IrPolicy, PriceSchedule, Transfer};
+use super::{BasePrice, EngineError, Event, IrPolicy, Transfer};
 use timebase::Interval;
 
 pub(super) struct Transfers<'a> {
@@ -12,6 +12,10 @@ pub(super) struct Transfers<'a> {
 }
 
 impl Transfer {
+    pub(super) fn active(policy: &IrPolicy) -> Option<&Self> {
+        policy.transfers.first().filter(|t| t.maximum_transfers > 0)
+    }
+
     pub(super) fn unrestricted_free(&self) -> bool {
         self.anchor == "first_validation"
             && !self.route_change_required
@@ -41,39 +45,24 @@ impl<'a> Transfers<'a> {
         let invalid =
             || EngineError::new("POLICY_INVALID", "invalid transfer resource certificate");
         let cert = &policy.resource_certificate;
-        let products = cert.max_candidates_per_obligation as usize;
-        let rule = policy.transfers.first().filter(|t| {
-            t.maximum_transfers > 0
-                && t.discount.kind == "set_price"
-                && t.discount.price.amount_minor == 0
-        });
+        let products = cert.max_candidates_per_obligation() as usize;
+        let rule = Transfer::active(policy);
         let mut result = Self {
             rule,
             overlap: false,
             bound: products,
         };
         let Some(t) = rule else { return Ok(result) };
-        if t.route_change_required
-            || (policy.products.len() == 1 && cert.zone_price_entry_count <= 1)
-        {
+        if policy.products.len() == 1 && cert.zone_price_entry_count() <= 1 {
             return Ok(result);
         }
         // No two eligible validations can overlap if even adjacent ones are too far apart.
         for pair in events.windows(2) {
             if t.contains(pair[0], pair[1])? {
-                let rows = cert.zone_price_entry_count as usize;
-                if products < policy.products.len()
-                    || cert.max_transfer_state_entries <= t.maximum_transfers
-                    || policy
-                        .price_schedules
-                        .iter()
-                        .any(|s| s.base.zone_prices.len() > rows)
-                {
-                    return Err(invalid());
-                }
+                let rows = cert.zone_price_entry_count() as usize;
                 // One covering window per possible anchor, product and zone row.
                 result.bound = products
-                    .checked_mul(cert.max_transfer_state_entries as usize)
+                    .checked_mul(cert.max_transfer_state_entries() as usize)
                     .and_then(|b| b.checked_mul(rows.max(1)))
                     .ok_or_else(invalid)?;
                 result.overlap = true;
@@ -87,55 +76,58 @@ impl<'a> Transfers<'a> {
         &self,
         events: &[&Event<'_>],
         eligible: &[usize],
-        schedule: Option<&PriceSchedule>,
+        base: &BasePrice,
         mut add: impl FnMut(Vec<usize>) -> Result<(), EngineError>,
     ) -> Result<(), EngineError> {
         let Some(rule) = self.rule else {
             return eligible.iter().try_for_each(|&i| add(vec![i]));
         };
+        // Uniform tickets form consecutive groups. The longest suffix gives
+        // the earliest possible last renewal, recursively (spec/policy-ir.md).
+        if !self.overlap {
+            let mut end = eligible.len();
+            while end > 0 {
+                let mut start = end - 1;
+                let last = events[eligible[start]];
+                while start > 0
+                    && end - start <= rule.maximum_transfers as usize
+                    && rule.contains(events[eligible[start - 1]], last)?
+                {
+                    start -= 1;
+                }
+                add(eligible[start..end].to_vec())?;
+                end = start;
+            }
+            return Ok(());
+        }
         let mut windows = BTreeSet::new();
         let mut emit = |indices: &[usize]| {
-            let mut rest = indices;
-            while let Some((&start, next)) = rest.split_first() {
+            for (position, &start) in indices.iter().enumerate() {
                 let mut covers = vec![start];
-                for &i in next.iter().take(rule.maximum_transfers as usize) {
+                for &i in indices[position + 1..]
+                    .iter()
+                    .take(rule.maximum_transfers as usize)
+                {
                     if !rule.contains(events[start], events[i])? {
-                        break;
-                    }
-                    if rule.route_change_required && events[i].route == events[start].route {
                         break;
                     }
                     covers.push(i);
                 }
-                if self.overlap {
-                    windows.insert(covers);
-                    rest = next;
-                } else {
-                    rest = &rest[covers.len()..];
-                    add(covers)?;
-                }
+                windows.insert(covers);
             }
             Ok::<_, EngineError>(())
         };
-        if let Some(rows) = schedule
-            .map(|s| &s.base.zone_prices)
-            .filter(|r| self.overlap && !r.is_empty())
-        {
-            for row in rows {
+        if base.zone_prices.is_empty() {
+            emit(eligible)?;
+        } else {
+            for row in &base.zone_prices {
                 let valid: Vec<_> = eligible
                     .iter()
                     .copied()
-                    .filter(|&i| {
-                        events[i]
-                            .zones
-                            .iter()
-                            .all(|z| row.zone_ids.iter().any(|id| id == z))
-                    })
+                    .filter(|&i| row.covers(events[i]))
                     .collect();
                 emit(&valid)?;
             }
-        } else {
-            emit(eligible)?;
         }
         windows.into_iter().try_for_each(add)
     }

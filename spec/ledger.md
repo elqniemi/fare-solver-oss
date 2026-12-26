@@ -32,9 +32,20 @@ original start, then the greater canonical action ID. Anchor every purchase,
 debit and grant at its first assigned boarding. Record the purchases in this
 order. A later anchor preserves the service day for a pass and cannot shorten
 a single ticket's remaining validity. The price must still cover every assigned
-boarding. A positive charge always has an exclusive boarding, since removing
-an entirely redundant charge would improve the objective. A zero-cost action
+boarding. If removing a shared boarding leaves equally narrow zone rows with
+conflicting prices, reject the ambiguous input. If the assigned scope requires
+a different price, reject that policy profile. A positive charge always has an
+exclusive boarding, since removing an entirely redundant charge would
+improve the objective. A zero-cost action
 with no assigned boarding produces no purchase.
+
+An M1 reversal consumes its target debit once. Repeating the identical event
+is idempotent under canonical deduplication. Two distinct reversal IDs for
+the same debit are conflicting facts and must fail without a decision.
+For independent single-ticket debits, number the ledger and plan in canonical
+event order, including each reversal at its effective time. Its target must
+precede it in that order. A reversal affecting a shared ticket, grant or period
+requires repricing those dependent effects and is outside this M1 operation.
 
 ## Coverage and finality
 

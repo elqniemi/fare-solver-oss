@@ -50,6 +50,20 @@ class TransitTests(unittest.TestCase):
             self.assertEqual([r["mode"] for r in rows], ["bus", "metro"])
             self.assertEqual([r["occurred_at"] for r in rows],
                              ["2026-06-10T05:00:00Z", "2026-06-10T06:00:00Z"])
+            self.assertEqual([r["alighted_at"] for r in rows],
+                             ["2026-06-10T05:45:00Z", "2026-06-10T06:25:00Z"])
+
+    def test_coverage_distinguishes_two_visits_to_the_same_stop(self) -> None:
+        # A loop can reach the same destination again after crossing another zone.
+        self.net["legs"][3]["arrival_s"] -= 300
+        self.legs[2]["end"]["scheduledTime"] = "2026-06-10T09:20:00+03:00"
+        for provider, data in zip(PROVIDERS, (self.http, self.digi)):
+            coverage = example(f"coverage-{provider}")
+            with self.assertRaisesRegex(ValueError, "boarding 2 field alighted_at"):
+                quote_events(provider, data, coverage)
+            del coverage["legs"][1]["alighted_at"]
+            with self.assertRaisesRegex(ValueError, "alighted_at"):
+                quote_events(provider, data, coverage)
 
     def test_netweevil_rejects_missing_or_mismatched_feed(self) -> None:
         with self.assertRaisesRegex(ValueError, "feed_id"):
@@ -65,6 +79,39 @@ class TransitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "feed_id"):
             boardings("netweevil", self.http, feed_id="demo")
 
+    def test_netweevil_distinguishes_frequency_runs_with_identical_times(self) -> None:
+        # T1 runs every 30 minutes on A-C-B-A-D-B. At 08:30–08:40 the first
+        # vehicle travels A-D-B while the next travels A-C-B.
+        leg = {
+            "leg_type": "transit", "mode": "bus", "route_id": "R", "trip_id": "T1",
+            "from_id": "A", "to_id": "B", "departure_s": 30600, "arrival_s": 31200,
+            "run_index": 0,
+        }
+        result = {
+            "outcome": "scheduled", "time_context": {"time_origin_unix_s": 1778450400},
+            "summary": {"boarding_count": 1}, "legs": [leg],
+        }
+        row = boardings("netweevil", result, feed_id="demo")[0]
+        self.assertEqual(row["run_index"], 0)
+        coverage = self.coverage | {"legs": [row | {"operator_ref": "op", "zone_refs": ["A", "B"]}]}
+        leg["run_index"] = 1
+        with self.assertRaisesRegex(ValueError, "boarding 1 field run_index"):
+            quote_events("netweevil", result, coverage, feed_id="demo")
+        coverage["legs"][0].update(run_index=1, zone_refs=["A", "B", "C"])
+        (event,) = quote_events("netweevil", result, coverage, feed_id="demo")
+        self.assertEqual(event["service"]["zone_refs"], ["A", "B", "C"])
+
+    def test_netweevil_requires_unsigned_integer_run_index(self) -> None:
+        for data in (self.net["legs"][1], self.coverage["legs"][0]):
+            del data["run_index"]
+            with self.assertRaisesRegex(ValueError, "run_index"):
+                quote_events("netweevil", self.http, self.coverage)
+            for value in (None, False, 0.0, "0", -1, 2**32):
+                data["run_index"] = value
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "run_index"):
+                    quote_events("netweevil", self.http, self.coverage)
+            data["run_index"] = 0
+
     def test_netweevil_catalog_selection_needs_one_stored_feed_id(self) -> None:
         self.http["service"]["feed_id"] = "fi_hsl"
         self.assertEqual(
@@ -77,6 +124,24 @@ class TransitTests(unittest.TestCase):
         self.http["service"]["feed_ids"] = ["fi_hsl", "fi_nysse"]
         with self.assertRaisesRegex(ValueError, "single NetWeevil feed"):
             boardings("netweevil", self.http)
+
+    def test_netweevil_rejects_reroutes_with_unchanged_trip_ids_and_times(self) -> None:
+        edits = {"applied": [{"edit_id": "detour", "version": 1, "base_changed": False}]}
+        self.http["service"]["edits"] = edits
+        for data in (self.http, self.net | {"edits": edits}):
+            with self.assertRaisesRegex(ValueError, "timetable edits"):
+                quote_events("netweevil", data, self.coverage, feed_id="demo")
+
+    def test_netweevil_rejects_conflicting_sources(self) -> None:
+        self.http["service"]["time_origin_unix_s"] += 86400
+        with self.assertRaisesRegex(ValueError, "time_origin_unix_s"):
+            boardings("netweevil", self.http)
+        for index, key in [(1, "feed_id"), (1, "from_feed_id"), (2, "to_feed_id")]:
+            leg = self.net["legs"][index]
+            leg[key] = "other"
+            with self.assertRaisesRegex(ValueError, "single-feed"):
+                boardings("netweevil", self.net, feed_id="demo")
+            del leg[key]
 
     def test_single_tap_quote_is_repeatable_and_keeps_complete_zones(self) -> None:
         self.coverage["legs"][0]["zone_refs"] = ["C", "A", "B"]
@@ -120,11 +185,13 @@ class TransitTests(unittest.TestCase):
             leg["arrival_s"] += 86400
         first = boardings("netweevil", self.http)[0]
         self.assertEqual(first["occurred_at"], "2026-06-11T05:00:00Z")
+        self.assertEqual(first["alighted_at"], "2026-06-11T05:45:00Z")
         del self.legs[1:]
         self.legs[0]["start"]["scheduledTime"] = "2026-10-25T03:50:00+03:00"
         self.legs[0]["end"]["scheduledTime"] = "2026-10-25T03:05:00+02:00"
         first = boardings("digitransit", self.digi)[0]
         self.assertEqual(first["occurred_at"], "2026-10-25T00:50:00Z")
+        self.assertEqual(first["alighted_at"], "2026-10-25T01:05:00Z")
 
     def test_digitransit_whole_seconds_survive_iso_serialization(self) -> None:
         coverage = example("coverage-digitransit")
@@ -191,6 +258,53 @@ class TransitTests(unittest.TestCase):
         self.legs[:] = [walk]
         with self.assertRaisesRegex(ValueError, "no transit"):
             boardings("digitransit", self.digi)
+
+    def test_digitransit_rejects_changed_trips_and_canceled_endpoints(self) -> None:
+        ride = self.legs[0]
+        state = ride["tripOnServiceDate"]["realTimeTripState"]
+        for key in ("added", "tripPatternModified"):
+            state[key] = True
+            with self.assertRaisesRegex(ValueError, key):
+                boardings("digitransit", self.digi)
+            state[key] = False
+        for call in ride["stopCalls"]:
+            call["realTime"] = {"canceled": True}
+            with self.assertRaisesRegex(ValueError, "canceled"):
+                boardings("digitransit", self.digi)
+            call["realTime"] = None
+
+    def test_digitransit_checks_explicit_pickup_and_dropoff_restrictions(self) -> None:
+        coverage = example("coverage-digitransit")
+        expected = quote_events("digitransit", self.digi, coverage)
+        ride = self.legs[0]
+        for key in ("pickupType", "dropoffType"):
+            for value in ("NONE", "CALL_AGENCY", "COORDINATE_WITH_DRIVER"):
+                ride[key] = value
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    quote_events("digitransit", self.digi, coverage)
+            ride[key] = None
+            self.assertEqual(quote_events("digitransit", self.digi, coverage), expected)
+            del ride[key]
+            self.assertEqual(quote_events("digitransit", self.digi, coverage), expected)
+
+    def test_saved_digitransit_response_needs_full_status_for_quotes(self) -> None:
+        expected = boardings("digitransit", self.digi)
+        coverage = example("coverage-digitransit")
+        ride = self.legs[0]
+        state = ride["tripOnServiceDate"]["realTimeTripState"]
+        for source, key in [(ride, "stopCalls"), (state, "tripPatternModified"), (state, "added")]:
+            value = source.pop(key)
+            self.assertEqual(boardings("digitransit", self.digi), expected)
+            with self.assertRaisesRegex(ValueError, key):
+                quote_events("digitransit", self.digi, coverage)
+            source[key] = value
+
+    def test_digitransit_rejects_incomplete_call_status(self) -> None:
+        endpoint = {"realTime": None}
+        for calls in ([], [endpoint], [{}, endpoint], [endpoint, {"realTime": {}}]):
+            self.legs[0]["stopCalls"] = calls
+            with self.assertRaises(ValueError):
+                quote_events("digitransit", self.digi, example("coverage-digitransit"))
 
     def test_cli_writes_only_json_or_fails_without_partial_events(self) -> None:
         rows = cli("netweevil", "--boardings", "--feed-id", "demo", raw=json.dumps(self.net))

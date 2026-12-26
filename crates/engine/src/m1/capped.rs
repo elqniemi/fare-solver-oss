@@ -4,25 +4,22 @@
 use std::collections::BTreeMap;
 
 use super::{
-    matches_event, price, rule_id, service_date, Cap, Choice, EngineError, Event, IrPolicy,
-    Matcher, Product, Ride, Transfer, FUEL,
+    matches_event, service_date, Cap, Choice, EngineError, Event, IrPolicy, Matcher, Product, Ride,
+    Transfer, FUEL,
 };
 
 // A purchase priced once for the entire period must not hide a cheaper
 // zone choice. Broader rows cannot set the price of an eligible subset.
 pub(super) fn one_price(policy: &IrPolicy, product: &Product) -> bool {
-    let Some(schedule) = policy
-        .price_schedules
-        .iter()
-        .find(|p| p.id == product.price_schedule_id)
-    else {
-        return false;
-    };
-    if schedule.base.kind == "flat" {
+    let base = policy.base_price(product);
+    if base.kind == "flat" {
         return true;
     }
     let allowed = &product.eligibility.zone_ids;
-    let rows = &schedule.base.zone_prices;
+    if allowed.is_empty() {
+        return false;
+    }
+    let rows = &base.zone_prices;
     let Some(full) = rows
         .iter()
         .filter(|row| allowed.iter().all(|id| row.zone_ids.contains(id)))
@@ -32,9 +29,8 @@ pub(super) fn one_price(policy: &IrPolicy, product: &Product) -> bool {
     };
     rows.iter().all(|row| {
         row.price.amount_minor == full.price.amount_minor
-            || (!allowed.is_empty()
-                && (row.zone_ids.len() > full.zone_ids.len()
-                    || row.zone_ids.iter().all(|id| !allowed.contains(id))))
+            || row.zone_ids.len() > full.zone_ids.len()
+            || row.zone_ids.iter().all(|id| !allowed.contains(id))
     })
 }
 
@@ -43,7 +39,7 @@ pub(super) struct Offer<'a> {
     single: &'a Product,
     grant: &'a Product,
     transfer: Option<&'a Transfer>,
-    rule: String,
+    rule: &'a str,
 }
 
 #[derive(Clone, Copy, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -151,26 +147,16 @@ impl<'a> Offer<'a> {
         {
             return Err(unsupported());
         }
-        let transfer = match policy.transfers.as_slice() {
-            [] => None,
-            [t] if t.unrestricted_free() && one_price(policy, single) => Some(t),
-            _ => return Err(unsupported()),
-        };
-        let cert = &policy.resource_certificate;
-        if cert.max_candidates_per_obligation < 2
-            || transfer.is_some_and(|t| t.maximum_transfers >= cert.max_transfer_state_entries)
-        {
-            return Err(EngineError::new(
-                "POLICY_INVALID",
-                "invalid cap resource certificate",
-            ));
+        let transfer = Transfer::active(policy);
+        if transfer.is_some() && !one_price(policy, single) {
+            return Err(unsupported());
         }
         Ok(Self {
             cap,
             single,
             grant,
             transfer,
-            rule: rule_id(policy, &single.id),
+            rule: policy.names.rule(&single.id),
         })
     }
 
@@ -179,17 +165,16 @@ impl<'a> Offer<'a> {
         policy: &IrPolicy,
         events: &[&Event<'_>],
     ) -> Result<Vec<(usize, Choice)>, EngineError> {
-        let schedule = policy
-            .price_schedules
-            .iter()
-            .find(|s| s.id == self.single.price_schedule_id);
+        let base = policy.base_price(self.single);
         let mut boardings = Vec::with_capacity(events.len());
         let mut previous = None;
         for (index, event) in events.iter().enumerate() {
             let day = service_date(policy, &self.cap.window_id, event.instant)?;
-            let fare = matches_event(&self.single.eligibility, event)
-                .then(|| price(schedule, events, &[index]))
-                .transpose()?;
+            let fare = if matches_event(&self.single.eligibility, event) {
+                base.price_for(events, &[index])?
+            } else {
+                None
+            };
             boardings.push(Boarding {
                 new_day: previous.replace(day) != Some(day),
                 fare,
@@ -237,10 +222,7 @@ impl<'a> Offer<'a> {
                     path.clone().extend(&mut next, state, choice);
                 }
                 path.cost = cost;
-                let ticket = self
-                    .transfer
-                    .filter(|t| t.maximum_transfers > 0)
-                    .map(|t| (index, t.maximum_transfers));
+                let ticket = self.transfer.map(|t| (index, t.maximum_transfers));
                 path.extend(
                     &mut next,
                     State {
@@ -269,7 +251,7 @@ impl<'a> Offer<'a> {
             } else {
                 &self.single.id
             },
-            rule_id: &self.rule,
+            rule_id: self.rule,
             covers: std::slice::from_ref(index),
             choice: *choice,
         })

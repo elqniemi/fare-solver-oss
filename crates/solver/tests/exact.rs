@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use money::{CurrencyCode, Money};
 use solver::{
-    select, solve, CandidateAction, LedgerEntry, Obligation, ResourceCertificate, SolveError,
-    SolveRequest,
+    select, select_by_coverage, solve, CandidateAction, LedgerEntry, Obligation,
+    ResourceCertificate, SolveError, SolveRequest,
 };
 
 fn currency(code: &str) -> CurrencyCode {
@@ -59,6 +59,7 @@ fn request(obligations: usize, candidates: Vec<CandidateAction>) -> SolveRequest
 fn solved(request: &SolveRequest) -> solver::SolveResult {
     let result = solve(request).unwrap_or_else(|error| panic!("solve failed: {error:?}"));
     let indices = select(request).unwrap_or_else(|error| panic!("select failed: {error:?}"));
+    assert_eq!(select_by_coverage(request), Ok(indices.clone()));
     let ids: Vec<_> = indices
         .iter()
         .map(|&i| request.candidates[i].action_id.as_str())
@@ -70,6 +71,7 @@ fn solved(request: &SolveRequest) -> solver::SolveResult {
 #[track_caller]
 fn rejected(request: &SolveRequest, expected: SolveError) {
     assert_eq!(solve(request), Err(expected.clone()));
+    assert_eq!(select_by_coverage(request), Err(expected.clone()));
     assert_eq!(select(request), Err(expected));
 }
 
@@ -115,22 +117,21 @@ fn tie_breaks_follow_each_new_best_plan() {
 
 #[test]
 fn redundant_zero_cost_actions_remain_reachable_after_complete_coverage() {
-    let input = request(
-        2,
-        vec![
-            action("cover_all", "PASS", 10, "rule", 100, &[0, 1]),
-            action("free_late", "TRANSFER", 0, "rule", 0, &[1]),
-        ],
-    );
-    let expected = brute_force_oracle(2, &input.candidates);
-    assert_eq!(
-        expected,
-        Some(vec!["cover_all".to_owned(), "free_late".to_owned()])
-    );
-    assert_eq!(
-        solved(&input).selected_action_ids,
-        expected.unwrap_or_default()
-    );
+    for pass_price in [0, 100] {
+        let input = request(
+            2,
+            vec![
+                action("cover_all", "PASS", 10, "rule", pass_price, &[0, 1]),
+                action("free_late", "TRANSFER", 0, "rule", 0, &[1]),
+            ],
+        );
+        let expected = ["cover_all".to_owned(), "free_late".to_owned()];
+        assert_eq!(
+            brute_force_oracle(2, &input.candidates),
+            Some(expected.to_vec())
+        );
+        assert_eq!(solved(&input).selected_action_ids, expected);
+    }
 }
 
 #[test]
@@ -172,6 +173,87 @@ fn fuel_exhaustion_discards_an_already_found_plan() {
     let result = solved(&input);
     assert_eq!(result.selected_action_ids, ["a_pass"]);
     assert_eq!(result.fuel_consumed, 5);
+}
+
+#[test]
+fn all_pairs_of_five_obligation_subsets_match_direct_search() {
+    // Charging one unit per index ties exact covers, including noncontiguous ones.
+    let bundle = |id: &str, mask: usize| {
+        let covers: Vec<_> = (0..5).filter(|i| mask & (1 << i) != 0).collect();
+        let product = if mask % 2 == 0 { "A" } else { "Z" };
+        action(
+            id,
+            product,
+            as_u32(mask % 3),
+            "rule",
+            as_i64(covers.len()),
+            &covers,
+        )
+    };
+    for left in 1..32 {
+        for right in 1..32 {
+            let check = |input: &SolveRequest| {
+                assert_eq!(select_by_coverage(input), select(input), "{left}, {right}");
+            };
+            let mut candidates = vec![bundle("z", left), bundle("a", right)];
+            candidates.extend((0..5).map(|i| action(&format!("s{i}"), "M", 1, "rule", 1, &[i])));
+            let mut input = request(5, candidates);
+            check(&input);
+            for candidate in &mut input.candidates {
+                candidate.cost = Money::new(0, input.currency.clone());
+                candidate.product_priority = 1;
+            }
+            check(&input);
+        }
+    }
+}
+
+#[test]
+fn coverage_frontier_shares_prefixes_through_the_high_bit() {
+    for (n, price) in [(64, 1), (128, 1), (128, 0)] {
+        let windows = (0..n)
+            .map(|i| {
+                let covers: Vec<_> = (i..(i + 4).min(n)).collect();
+                action(&format!("t{i:03}"), "SINGLE", 3, "rule", price, &covers)
+            })
+            .collect();
+        let mut input = request(n, windows);
+        // Empty root, one first ticket, four choices at each prefix 4..n.
+        input.fuel = 2 + 4 * (n as u64 - 4);
+        let expected = (0..n).step_by(4).collect::<Vec<_>>();
+        assert_eq!(select_by_coverage(&input), Ok(expected));
+        input.fuel -= 1;
+        assert_eq!(
+            select_by_coverage(&input),
+            Err(SolveError::FuelExhausted {
+                consumed: input.fuel
+            })
+        );
+    }
+}
+
+#[test]
+fn a_full_frontier_restarts_with_only_the_remaining_fuel() {
+    // Distinct masks cover 0, each omitting 1. Every branch then needs z.
+    let mut choices: Vec<_> = (0..1_025)
+        .map(|mask| {
+            let mut covers = vec![0];
+            covers.extend((2..13).filter(|i| mask & (1 << (i - 2)) != 0));
+            action(&format!("a{mask:04}"), "A", 0, "rule", 1, &covers)
+        })
+        .collect();
+    choices.push(action("z", "B", 0, "rule", 1, &(1..13).collect::<Vec<_>>()));
+    let mut input = request(13, choices);
+    // Each search has a root. The ordinary search visits two nodes per branch.
+    input.fuel = 1 + 1_025 + 1 + 2 * 1_025;
+    assert_eq!(select_by_coverage(&input), Ok(vec![0, 1_025]));
+    for consumed in [1_026, input.fuel - 1] {
+        input.fuel = consumed;
+        assert_eq!(
+            select_by_coverage(&input),
+            Err(SolveError::FuelExhausted { consumed })
+        );
+    }
 }
 
 #[test]
@@ -506,6 +588,7 @@ fn exact_search_matches_independent_subset_oracle_through_eight_obligations() {
                 &(0..=(obligation_count / 2)).collect::<Vec<_>>(),
             ));
         }
+        check_subset_oracle(obligation_count, seed, candidates.clone());
         candidates.push(action(
             "free_late",
             "TRANSFER",
@@ -522,12 +605,16 @@ fn exact_search_matches_independent_subset_oracle_through_eight_obligations() {
             0,
             &(0..obligation_count).collect::<Vec<_>>(),
         ));
-        let Some(expected) = brute_force_oracle(obligation_count, &candidates) else {
-            panic!("oracle found no plan for seed {seed}");
-        };
-        let actual = solved(&request(obligation_count, candidates));
-        assert_eq!(actual.selected_action_ids, expected, "seed {seed}");
+        check_subset_oracle(obligation_count, seed, candidates);
     }
+}
+
+fn check_subset_oracle(n: usize, seed: usize, candidates: Vec<CandidateAction>) {
+    let Some(expected) = brute_force_oracle(n, &candidates) else {
+        panic!("oracle found no plan for seed {seed}");
+    };
+    let actual = solved(&request(n, candidates));
+    assert_eq!(actual.selected_action_ids, expected, "seed {seed}");
 }
 
 #[test]
