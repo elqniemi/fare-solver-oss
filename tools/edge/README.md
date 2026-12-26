@@ -93,7 +93,9 @@ the disposable keys and database when you no longer need them.
 * **Vertical scaling.** Set `--processes` and `--workers` (native solve threads per
   process) to fit CPU quota. Start with one thread per available core in total. The
   solver releases the GIL and shares a prepared policy per process. Granian restarts
-  failed worker processes. Supervise the parent separately.
+  failed worker processes. The parent takes a signed bundle and key snapshot
+  before binding. Every child checks that snapshot against its native engine
+  before serving. Use immutable deployments and supervise the parent separately.
 * **Horizontal scaling.** Run identical replicas behind authenticated TLS gateways.
   Each worker binds loopback and accepts HTTP/1.1. Use a gateway on each host or in
   each pod. Route by the expected policy digest, verify readiness before adding a

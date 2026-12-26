@@ -28,6 +28,7 @@ from tools.edge.edge_queue import MAX_DECISION_BYTES, MAX_REQUEST_BYTES, Offline
 class WorkerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.key = Ed25519PrivateKey.generate()
+        self.pem = self.key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
         source = (load.DEFAULT_CASE / "policy.json").read_text(encoding="utf-8")
         self.package = bundle.sign(source, self.key)
         self.policy = bundle.verify(self.package, self.key.public_key())
@@ -41,7 +42,9 @@ class WorkerTests(unittest.TestCase):
             bundle.verify(self.package[:-1] + b"!", self.key.public_key())
         payload = self.package[64:].replace(b'"native_sha256":"', b'"native_sha256":"0')
         with self.assertRaisesRegex(ValueError, "engine"):
-            bundle.verify(self.key.sign(payload) + payload, self.key.public_key())
+            worker.application(self.key.sign(payload) + payload, self.pem)
+        with self.assertRaises(InvalidSignature):
+            worker.application(self.package[:-1] + b"!", self.pem)
 
     def test_unsupported_policy_is_rejected_before_publication(self) -> None:
         source = json.loads((load.DEFAULT_CASE / "policy.json").read_bytes())
@@ -50,7 +53,7 @@ class WorkerTests(unittest.TestCase):
             bundle.sign(json.dumps(source), self.key)
 
     def test_admission_does_not_return_partial_decisions(self) -> None:
-        app = worker.application(self.policy.ir)
+        app = worker.application(self.package, self.pem)
         request = json.loads(self.request)
         request["events"][0]["service"]["zone_refs"] = ["outside-network"]
         data = json.dumps(request).encode()
@@ -190,7 +193,7 @@ class WorkerTests(unittest.TestCase):
         package, public = root / f"{port}.bundle", root / f"{port}.pem"
         package.write_bytes(signed)
         key = self.key.public_key()
-        public.write_bytes(key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        public.write_bytes(self.pem)
         process = subprocess.Popen([
             sys.executable, "-m", "tools.edge.worker", str(package),
             "--public-key", str(public), "--port", str(port), "--workers", "2",
