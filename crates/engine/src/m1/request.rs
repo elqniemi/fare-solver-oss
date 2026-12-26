@@ -54,22 +54,21 @@ impl Profile {
         if policy.transfers.len() > 1 || policy.transfers.iter().any(|t| !t.unrestricted_free()) {
             return Err(unsupported("expected one unrestricted free transfer rule"));
         }
-        if policy.products.iter().any(|product| {
-            !matches!(
-                (product.kind.as_str(), product.charging_basis.as_str()),
-                ("single", "boarding") | ("pass", "journey")
-            ) || !product.eligibility.product_ids.is_empty()
-        }) {
-            return Err(unsupported("unsupported boarding product"));
+        for product in &policy.products {
+            let supported = match (product.kind.as_str(), product.charging_basis.as_str()) {
+                ("single", "boarding") => product.validity_window_id.is_none(),
+                ("pass", "journey") => policy
+                    .windows
+                    .first()
+                    .is_some_and(|window| product.validity_window_id.as_ref() == Some(&window.id)),
+                _ => false,
+            };
+            if !supported || !product.eligibility.product_ids.is_empty() {
+                return Err(unsupported("unsupported boarding product"));
+            }
         }
         if !policy.caps.is_empty() {
             capped::Offer::new(policy)?;
-        } else if policy
-            .products
-            .iter()
-            .any(|product| product.kind == "pass" && !capped::one_price(policy, product))
-        {
-            return Err(unsupported("expected a fixed price per purchasable pass"));
         }
         Ok(Self {
             zones: policy.price_schedules.iter().any(|p| p.base.kind == "zone")
@@ -178,6 +177,9 @@ impl Profile {
                 ));
             }
             let service = &event["service"];
+            if service.get("distance").is_some() || service.get("stop_sequence").is_some() {
+                return Err(unsupported("unsupported distance or stop observation"));
+            }
             if (self.zones && !service["zone_refs"].is_array())
                 || (self.modes && !service["mode"].is_string())
             {

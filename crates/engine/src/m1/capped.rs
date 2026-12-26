@@ -18,6 +18,9 @@ pub(super) fn one_price(policy: &IrPolicy, product: &Product) -> bool {
         return true;
     }
     let allowed = &product.eligibility.zone_ids;
+    if allowed.is_empty() {
+        return false;
+    }
     let rows = &base.zone_prices;
     let Some(full) = rows
         .iter()
@@ -28,9 +31,8 @@ pub(super) fn one_price(policy: &IrPolicy, product: &Product) -> bool {
     };
     rows.iter().all(|row| {
         row.price.amount_minor == full.price.amount_minor
-            || (!allowed.is_empty()
-                && (row.zone_ids.len() > full.zone_ids.len()
-                    || row.zone_ids.iter().all(|id| !allowed.contains(id))))
+            || row.zone_ids.len() > full.zone_ids.len()
+            || row.zone_ids.iter().all(|id| !allowed.contains(id))
     })
 }
 

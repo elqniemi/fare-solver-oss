@@ -32,6 +32,13 @@ that input. Stop with a typed policy error. A product without a covering
 row is unavailable for that journey. Other eligible products remain in
 the search. No price may depend on the serialized order of zone rows.
 
+A purchasable day pass or capped transferable single has one coverage
+scope for its lifetime. When zone-priced, it needs explicit eligibility
+zones, a row covering that entire set and a single applicable price
+across that set. An unrestricted matcher cannot establish this scope.
+For example, separate AB and BC rows at 320 each cannot cover a single
+ABC transfer. Reject unsupported scopes before quoting.
+
 ## Byte format
 
 Compiled IR is the byte prefix `FSIR`, zero, major version `1`, followed immediately by Fare

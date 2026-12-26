@@ -93,6 +93,20 @@ fn boarding_requests_fail_closed() -> Result<()> {
         ),
         ("/events/0/service", json!({"mode":"bus"}), "EVENT_INVALID"),
         (
+            "/events/0/service",
+            json!({"zone_refs":["A","B"], "distance":{
+                "value":1000, "unit":"metre", "source":"network_table"
+            }}),
+            "OUT_OF_PROFILE",
+        ),
+        (
+            "/events/0/service",
+            json!({"zone_refs":["A","B"], "stop_sequence":{
+                "origin_sequence":4, "destination_sequence":11, "stops_travelled":7
+            }}),
+            "OUT_OF_PROFILE",
+        ),
+        (
             "/events/0/service/zone_refs",
             json!(["B", "A"]),
             "EVENT_INVALID",
@@ -199,6 +213,7 @@ fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
             json!(true),
         ),
         ("/windows/0/grace_seconds", json!(180)),
+        ("/products/0/validity_window_id", json!("service-day")),
         ("/products/0/eligibility/zone_ids", json!(["A", "B", "C"])),
         (
             "/caps/0/eligibility/accrual_scope",
@@ -210,7 +225,11 @@ fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
         ),
     ] {
         let mut policy = source.clone();
-        *policy.pointer_mut(pointer).ok_or("missing policy field")? = value;
+        if pointer == "/products/0/validity_window_id" {
+            policy["products"][0]["validity_window_id"] = value;
+        } else {
+            *policy.pointer_mut(pointer).ok_or("missing policy field")? = value;
+        }
         let compiled = policy_core::compile_json(&serde_json::to_vec(&policy)?)?;
         request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
         let prepared = PreparedPolicy::new(&compiled)?;
@@ -233,6 +252,48 @@ fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
             "{pointer}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn zone_priced_tickets_require_one_declared_coverage_set() -> Result<()> {
+    let read = |case: &str| -> Result<Value> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance/CF-SYS-HSL")
+            .join(case)
+            .join("policy.json");
+        Ok(serde_json::from_slice(&fs::read(path)?)?)
+    };
+    let activate = |policy: &Value| -> Result<_> {
+        let compiled = policy_core::compile_json(&serde_json::to_vec(policy)?)?;
+        Ok(PreparedPolicy::new(&compiled).and_then(|p| p.prepare_requests()))
+    };
+    let mut policy = read("ab-day-with-abc-single")?;
+    let mut row = json!({"zone_ids":["A","B"],"price":{"currency":"EUR","amount_minor":800}});
+    policy["price_schedules"][1]["base"] = json!({
+        "kind":"zone", "zone_selection":"highest_zone", "zone_prices":[row]
+    });
+    activate(&policy)??;
+    // A bus in C must not remove the AB pass as an option on the same day.
+    let buses = json!({"mode_ids":["bus"]});
+    policy["products"][2]["eligibility"] = buses.clone();
+    assert_eq!(
+        activate(&policy)?.err().ok_or("unbounded pass")?.code(),
+        "OUT_OF_PROFILE"
+    );
+
+    // Equal AB and BC prices do not make a single transferable ABC ticket.
+    let mut policy = read("ab-single")?;
+    row["zone_ids"] = json!(["B", "C"]);
+    row["price"]["amount_minor"] = json!(320);
+    policy["price_schedules"][0]["base"]["zone_prices"][1] = row;
+    policy["products"][0]["eligibility"] = buses.clone();
+    policy["products"][1]["eligibility"] = buses.clone();
+    policy["caps"][0]["eligibility"]["benefit_scope"] = buses;
+    assert_eq!(
+        activate(&policy)?.err().ok_or("unbounded transfer")?.code(),
+        "OUT_OF_PROFILE"
+    );
     Ok(())
 }
 

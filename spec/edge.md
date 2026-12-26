@@ -19,7 +19,8 @@ Duplicate object keys and unknown fields are invalid. The four required fields a
 
 Use `validate` events with one rider, one account, no attached price quote and no
 external price epochs. Provide every zone traversed for zone-based policies in sorted,
-unique order. Include the mode when eligibility rules use it.
+unique order. Include the mode when eligibility rules use it. Omit distance and
+stop-count observations, which require a separate network data source.
 A source sequence belongs to one event ID. Identical repeated events are deduplicated.
 Conflicts, unknown products, missing fare inputs and unsupported event kinds fail closed.
 
@@ -58,6 +59,8 @@ Using an existing day grant does not purchase a single and cannot start or renew
 transfer window. The grant expires at the exclusive service-day boundary. A genuine
 paid transfer can remain valid past that boundary. In this profile each purchasable
 pass and each capped single with transfers must have one price over its eligible zones.
+Zone-priced versions of these products must declare the full eligible zone set.
+Only a pass may specify a service-day validity window.
 Before reaching the cap, choosing to buy a ticket during a transfer window can
 cost less across the boundary. The [cap selection rule](policy-ir.md#spend-caps-with-single-ticket-transfers)
 compares both choices. A grant may cover a wider zone set than the paid single.

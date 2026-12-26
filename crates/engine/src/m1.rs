@@ -500,6 +500,17 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
         ));
     }
     policy.validate_amounts()?;
+    if policy.caps.is_empty()
+        && policy
+            .products
+            .iter()
+            .any(|product| product.kind == "pass" && !capped::one_price(&policy, product))
+    {
+        return Err(EngineError::new(
+            "OUT_OF_PROFILE",
+            "expected one price covering the entire scope of each purchasable pass",
+        ));
+    }
     Ok(policy)
 }
 
