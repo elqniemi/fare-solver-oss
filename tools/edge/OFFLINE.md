@@ -4,6 +4,9 @@ Run from the repository root with Python 3.10+, the native wheel and the package
 [`requirements.txt`](requirements.txt) on a device with private local storage. Provision a
 dedicated random 32-byte key through the device's secret store and keep it across restarts.
 Load the verified, pinned policy before accepting new requests.
+Share one queue instance among device threads. It serializes local write
+transactions while allowing independent solves, reads and network requests
+to overlap. Other processes open their own instance on the same local file.
 
 ```python
 import fare_solver as fs

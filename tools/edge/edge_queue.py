@@ -5,8 +5,9 @@ import os
 import re
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
+from threading import Lock
 from time import monotonic, sleep, time_ns
 
 from cryptography.exceptions import InvalidTag
@@ -112,6 +113,7 @@ class OfflineQueue:
         self._cipher = AESGCM(key)
         self._capacity = capacity
         self._lease_ns = lease_seconds * 1_000_000_000
+        self._writer = Lock()
         self._proof: bytes | None = None
         with self._db(write=True, create=create) as db:
             # Recheck under the write lock in case another opener initialized first.
@@ -153,8 +155,10 @@ class OfflineQueue:
                 raise QueueCorrupt("expected a WAL queue")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA foreign_keys=ON")
-            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            with db:
+            # A device has one WAL writer. Queue its threads before SQLite's
+            # busy timeout, reserving that budget for other connections.
+            with (self._writer if write else nullcontext()), db:
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 # Do not write to a different queue restored at the same path.
                 if self._proof is not None and db.execute(
                     "SELECT proof FROM queue_key LIMIT 2"

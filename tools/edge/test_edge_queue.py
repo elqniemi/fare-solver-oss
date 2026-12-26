@@ -10,7 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Barrier
-from time import time_ns
+from time import sleep, time_ns
+from typing import Any
 from unittest.mock import patch
 
 from tools.edge.edge_queue import (
@@ -280,6 +281,30 @@ class OfflineTests(unittest.TestCase):
                 exceptions = [type(future.exception()) for future in futures]
                 self.assertCountEqual(exceptions, [type(None), outcome])
         self.assertEqual(self.queue.pending_count(), 2)
+
+    def test_device_threads_do_not_exhaust_sqlite_writer_timeout(self) -> None:
+        queue = OfflineQueue(self.path, self.key, capacity=8)
+        together = Barrier(8, timeout=10)
+        connect = sqlite3.connect
+
+        def delayed(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+            db: sqlite3.Connection = connect(*args, **kwargs)
+            db.execute("PRAGMA busy_timeout=0")
+            db.set_trace_callback(
+                lambda sql: sleep(0.01) if sql.startswith("INSERT INTO requests") else None
+            )
+            return db
+
+        def concurrent(data: bytes) -> bytes:
+            together.wait()
+            return solve(data)
+
+        with closing(connect(self.path)) as anchor, patch("sqlite3.connect", delayed):
+            anchor.execute("SELECT count(*) FROM requests").fetchone()
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                replies = list(pool.map(lambda i: queue.submit(request(str(i)), concurrent), range(8)))
+        self.assertEqual(replies, [DECISION] * 8)
+        self.assertEqual(queue.pending_count(), 8)
 
     def test_crash_after_delivery_is_replayable_after_lease_expiry(self) -> None:
         child = multiprocessing.get_context("spawn").Process(
