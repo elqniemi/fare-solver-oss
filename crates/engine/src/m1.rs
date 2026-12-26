@@ -1127,9 +1127,12 @@ fn apply_reversals(
         let target =
             target.ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target is absent"))?;
         let debit = debits
-            .get(target)
+            .get_mut(target)
             .ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target is unknown"))?
-            .ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target has no debit"))?;
+            .take()
+            .ok_or_else(|| {
+                EngineError::new("EVENT_INVALID", "reversal target has no outstanding debit")
+            })?;
         let debit = &effects.ledger[debit];
         let (Details::Charge { product_ref, .. }, Some(amount)) = (&debit.details, &debit.amount)
         else {

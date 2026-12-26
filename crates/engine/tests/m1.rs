@@ -86,6 +86,26 @@ fn deduplication_compares_all_event_fields() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn a_replayed_reversal_can_only_credit_its_debit_once() -> Result<(), Box<dyn Error>> {
+    let path = corpus().join("CF-EDGE-REPLAY/adversarial-reversal");
+    let policy = policy_core::compile_json(&fs::read(path.join("policy.json"))?)?;
+    let prepared = fare_solver_engine::PreparedPolicy::new(&policy)?;
+    let mut events: Vec<Value> = serde_json::from_slice(&fs::read(path.join("events.json"))?)?;
+    events.push(events[1].clone());
+    let solve = |values: &[Value]| prepared.solve_values(values, "2026-03-10T10:00:00Z");
+    assert_eq!(solve(&events)?.to_json()?, solve(&events[..2])?.to_json()?);
+    events[2]["event_id"] = Value::from("evt_other_reversal");
+    events[2]["source"]["source_sequence"] = Value::from(3);
+    for history in [&events, &events.iter().rev().cloned().collect()] {
+        assert_eq!(
+            solve(history).err().ok_or("credited a debit twice")?.code(),
+            "EVENT_INVALID"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn raw_events_reject_ambiguous_json_before_replay() -> Result<(), Box<dyn Error>> {
     let directory = corpus().join("CF-P01/flat-single");
     let policy = policy_core::compile_json(&fs::read(directory.join("policy.json"))?)?;

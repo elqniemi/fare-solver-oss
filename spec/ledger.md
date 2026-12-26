@@ -35,9 +35,13 @@ a single ticket's remaining validity. The price must still cover every assigned
 boarding. If removing a shared boarding leaves equally narrow zone rows with
 conflicting prices, reject the ambiguous input. If the assigned scope requires
 a different price, reject that policy profile. A positive charge always has an
-exclusive boarding, since removing
-an entirely redundant charge would improve the objective. A zero-cost action
+exclusive boarding, since removing an entirely redundant charge would
+improve the objective. A zero-cost action
 with no assigned boarding produces no purchase.
+
+An M1 reversal consumes its target debit once. Repeating the identical event
+is idempotent under canonical deduplication. Two distinct reversal IDs for
+the same debit are conflicting facts and must fail without a decision.
 
 ## Coverage and finality
 
