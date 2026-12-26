@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
@@ -52,8 +53,9 @@ impl LedgerEvidence {
 /// A deterministic proof graph included in a Decision.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ExplanationGraph {
-    root_node_id: String,
+    // Struct fields follow canonical JSON key order, including nested nodes.
     nodes: Vec<ExplanationNode>,
+    root_node_id: String,
 }
 
 impl ExplanationGraph {
@@ -75,20 +77,19 @@ impl ExplanationGraph {
     ///
     /// Returns an error only if the statically serializable graph cannot be represented as JSON.
     pub fn canonical_json(&self) -> Result<Vec<u8>, serde_json::Error> {
-        let value = serde_json::to_value(self)?;
-        serde_json::to_vec(&value)
+        serde_json::to_vec(self)
     }
 }
 
 /// One typed node in a deterministic explanation graph.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ExplanationNode {
-    node_id: String,
-    code: String,
     child_node_ids: Vec<String>,
-    rule_ids: Vec<String>,
+    code: String,
     event_ids: Vec<String>,
     ledger_entry_ids: Vec<String>,
+    node_id: String,
+    rule_ids: Vec<String>,
 }
 
 impl ExplanationNode {
@@ -194,10 +195,35 @@ impl Error for BuildError {}
 /// # Errors
 ///
 /// Returns [`BuildError`] for an empty root/code or duplicate ledger evidence.
+#[allow(clippy::needless_pass_by_value)] // Preserve the public owned-evidence signature.
 pub fn build_graph(
     root_node_id: impl Into<String>,
     code: impl Into<String>,
     evidence: Vec<LedgerEvidence>,
+) -> Result<ExplanationGraph, BuildError> {
+    build_shared_graph(
+        root_node_id,
+        code,
+        evidence
+            .iter()
+            .map(|e| (e.ledger_entry_id.as_str(), e.rule_ids.as_slice())),
+        evidence
+            .iter()
+            .flat_map(|e| e.event_ids.iter().map(String::as_str)),
+    )
+}
+
+/// Build a single-root graph when the whole ledger shares one causal event history.
+/// IDs retain first-use order. The history is consumed once, regardless of ledger size.
+///
+/// # Errors
+///
+/// Returns [`BuildError`] for an empty root/code, missing evidence, or duplicate ledger IDs.
+pub fn build_shared_graph<'a>(
+    root_node_id: impl Into<String>,
+    code: impl Into<String>,
+    ledger: impl IntoIterator<Item = (&'a str, &'a [String])>,
+    events: impl IntoIterator<Item = &'a str>,
 ) -> Result<ExplanationGraph, BuildError> {
     let root_node_id = root_node_id.into();
     if root_node_id.is_empty() {
@@ -208,18 +234,43 @@ pub fn build_graph(
         return Err(BuildError::EmptyCode);
     }
 
-    let mut ledger_entry_ids = Vec::with_capacity(evidence.len());
+    let mut seen_entries = BTreeSet::new();
+    let mut seen_rules = BTreeSet::new();
+    let mut seen_events = BTreeSet::new();
+    let mut ledger_entry_ids = Vec::new();
     let mut rule_ids = Vec::new();
-    let mut event_ids = Vec::new();
-    for item in evidence {
-        if ledger_entry_ids.contains(&item.ledger_entry_id) {
-            return Err(BuildError::DuplicateLedgerEntry {
-                ledger_entry_id: item.ledger_entry_id,
+    let event_ids: Vec<_> = events
+        .into_iter()
+        .filter(|id| seen_events.insert(*id))
+        .map(str::to_owned)
+        .collect();
+    let missing_events = event_ids.is_empty() || seen_events.contains("");
+    for (id, rules) in ledger {
+        if id.is_empty() {
+            return Err(BuildError::EmptyLedgerEntryId);
+        }
+        if rules.is_empty() || rules.iter().any(String::is_empty) {
+            return Err(BuildError::MissingRuleEvidence {
+                ledger_entry_id: id.to_owned(),
             });
         }
-        ledger_entry_ids.push(item.ledger_entry_id);
-        append_unique(&mut rule_ids, item.rule_ids);
-        append_unique(&mut event_ids, item.event_ids);
+        if missing_events {
+            return Err(BuildError::MissingEventEvidence {
+                ledger_entry_id: id.to_owned(),
+            });
+        }
+        if !seen_entries.insert(id) {
+            return Err(BuildError::DuplicateLedgerEntry {
+                ledger_entry_id: id.to_owned(),
+            });
+        }
+        ledger_entry_ids.push(id.to_owned());
+        rule_ids.extend(
+            rules
+                .iter()
+                .filter(|rule| seen_rules.insert(*rule))
+                .cloned(),
+        );
     }
 
     Ok(ExplanationGraph {
@@ -235,18 +286,10 @@ pub fn build_graph(
     })
 }
 
-fn ordered_unique(values: Vec<String>) -> Vec<String> {
-    let mut output = Vec::with_capacity(values.len());
-    append_unique(&mut output, values);
-    output
-}
-
-fn append_unique(output: &mut Vec<String>, values: Vec<String>) {
-    for value in values {
-        if !output.contains(&value) {
-            output.push(value);
-        }
-    }
+fn ordered_unique(mut values: Vec<String>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    values.retain(|value| seen.insert(value.clone()));
+    values
 }
 
 #[cfg(test)]
@@ -280,6 +323,26 @@ mod tests {
         assert!(root.child_node_ids().is_empty());
         assert_eq!(root.node_id(), graph.root_node_id());
         assert_eq!(root.code(), "FARE_PLAN_SELECTED");
+        Ok(())
+    }
+
+    #[test]
+    fn shared_history_retains_first_use_order() -> Result<(), BuildError> {
+        let rules = ["z".to_owned(), "a".to_owned()];
+        let graph = super::build_shared_graph(
+            "root",
+            "code",
+            [("second", rules.as_slice()), ("first", &rules[..1])],
+            ["event_b", "event_a", "event_b"],
+        )?;
+        let root = &graph.nodes()[0];
+        assert_eq!(root.ledger_entry_ids(), ["second", "first"]);
+        assert_eq!(root.event_ids(), ["event_b", "event_a"]);
+        assert_eq!(root.rule_ids(), ["z", "a"]);
+        assert!(matches!(
+            super::build_shared_graph("root", "code", [("entry", rules.as_slice())], []),
+            Err(BuildError::MissingEventEvidence { .. })
+        ));
         Ok(())
     }
 
