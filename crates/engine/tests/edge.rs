@@ -76,6 +76,12 @@ fn boarding_requests_fail_closed() -> Result<()> {
             json!("unknown"),
             "POLICY_DIGEST_MISMATCH",
         ),
+        (
+            "/evaluation_time",
+            json!("2026-06-10T00:00:00Z"),
+            "EVENT_INVALID",
+        ),
+        ("/events/0/service/zone_refs", json!(["Z"]), "EVENT_INVALID"),
         ("/events", json!([]), "OUT_OF_PROFILE"),
         (
             "/events",
@@ -169,6 +175,59 @@ fn repeated_passes_progress_and_flat_debits_keep_causal_ids() -> Result<()> {
             .ok_or("missing events")?
             .reverse();
         assert_eq!(bytes, policy.solve_request(&serde_json::to_vec(&request)?)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_rules_fail_on_activation_and_first_request() -> Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/CF-SYS-HSL/ab-single/policy.json");
+    let source: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let (_, mut request, _) = fixture("CF-SYS-HSL/ab-single")?;
+    for (pointer, value) in [
+        (
+            "/journey_rules/transfers/0/discount/price/amount_minor",
+            json!(100),
+        ),
+        ("/journey_rules/transfers/0/allow_return_trip", json!(false)),
+        (
+            "/journey_rules/transfers/0/route_change_required",
+            json!(true),
+        ),
+        ("/windows/0/grace_seconds", json!(180)),
+        (
+            "/caps/0/eligibility/accrual_scope",
+            json!({"mode_ids":["tram"]}),
+        ),
+        (
+            "/caps/0/eligibility/benefit_scope",
+            json!({"zone_ids":["B"]}),
+        ),
+    ] {
+        let mut policy = source.clone();
+        *policy.pointer_mut(pointer).ok_or("missing policy field")? = value;
+        let compiled = policy_core::compile_json(&serde_json::to_vec(&policy)?)?;
+        request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
+        let prepared = PreparedPolicy::new(&compiled)?;
+        assert_eq!(
+            prepared
+                .prepare_requests()
+                .err()
+                .ok_or("unsupported activation")?
+                .code(),
+            "OUT_OF_PROFILE",
+            "{pointer}"
+        );
+        assert_eq!(
+            prepared
+                .solve_request(&serde_json::to_vec(&request)?)
+                .err()
+                .ok_or("unsupported solve")?
+                .code(),
+            "OUT_OF_PROFILE",
+            "{pointer}"
+        );
     }
     Ok(())
 }

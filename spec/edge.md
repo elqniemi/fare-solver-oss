@@ -19,7 +19,7 @@ Duplicate object keys and unknown fields are invalid. The four required fields a
 
 Use `validate` events with one rider, one account, no attached price quote and no
 external price epochs. Provide every zone traversed for zone-based policies in sorted,
-unique order. Include the mode or route when eligibility or transfer rules use it.
+unique order. Include the mode when eligibility rules use it.
 A source sequence belongs to one event ID. Identical repeated events are deduplicated.
 Conflicts, unknown products, missing fare inputs and unsupported event kinds fail closed.
 
@@ -36,3 +36,19 @@ If the sender cannot read the full history or verify its active policy, hold the
 at its source. A valid local history may still lack events recorded elsewhere during an
 outage. An account system must deduplicate and replay the merged history before final
 settlement. A matching replay proves agreement on one input, not global completeness.
+
+## Applicable times and policy support
+
+The evaluation instant must be at or after the last boarding. For a planning quote
+use the end of the planned journey, with an explicit UTC offset. Compare J-03 windows
+as half-open intervals on the UTC timeline at full timestamp precision, including
+fractional seconds. Replaying a request uses its original evaluation instant.
+
+A worker can serve one free transfer rule anchored at first validation, one service-day
+window without extensions, and a single fare-account spend cap with a day grant.
+Different transfer prices, multiple transfer or cap rules, return-trip restrictions,
+route-change requirements and conditional accrual outside this profile are unsupported.
+A capped policy uses one paid single and one day pass. Accrual, benefit and pass
+eligibility must include the paid single's scope.
+An uncovered journey is a rejected boarding request. When the exact search budget
+is exhausted, no price is issued.

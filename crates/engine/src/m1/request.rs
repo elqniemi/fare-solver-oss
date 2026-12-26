@@ -5,7 +5,10 @@ use std::sync::LazyLock;
 
 use serde_json::Value;
 
-use super::{EngineError, PreparedPolicy};
+use super::{
+    canonical_events, evaluate, validate_time, EngineError, Input, IrPolicy, Matcher,
+    PreparedPolicy,
+};
 
 const MAX_REQUEST: usize = 128 * 1024;
 const MAX_EVENTS: usize = 128;
@@ -24,18 +27,112 @@ static EVENT_SCHEMA: LazyLock<Result<jsonschema::Validator, EngineError>> = Lazy
         .map_err(|_| EngineError::new("INTERNAL", "cannot compile embedded event schema"))
 });
 
+fn unsupported(message: &str) -> EngineError {
+    EngineError::new("OUT_OF_PROFILE", message)
+}
+
+// Resolve policy restrictions once, including for direct users who skip warmup.
+#[derive(Clone, Debug)]
+pub(super) struct Profile {
+    zones: bool,
+    modes: bool,
+}
+
+impl Profile {
+    fn new(policy: &IrPolicy) -> Result<Self, EngineError> {
+        EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
+        if policy.windows.len() > 1
+            || policy
+                .windows
+                .iter()
+                .any(|w| w.straddle_rule != "obligation_start" || w.grace_seconds != 0)
+        {
+            return Err(unsupported("expected at most one unextended service day"));
+        }
+        for window in &policy.windows {
+            super::service_calendar(policy, &window.id)?;
+        }
+        if policy.transfers.len() > 1
+            || policy.transfers.iter().any(|t| {
+                t.anchor != "first_validation"
+                    || t.discount.kind != "set_price"
+                    || t.discount.price.amount_minor != 0
+                    || !t.allow_return_trip
+                    || t.route_change_required
+            })
+        {
+            return Err(unsupported("expected one unrestricted free transfer rule"));
+        }
+        if policy.products.iter().any(|product| {
+            !matches!(
+                (product.kind.as_str(), product.charging_basis.as_str()),
+                ("single", "boarding") | ("pass", "journey")
+            ) || !product.eligibility.product_ids.is_empty()
+        }) {
+            return Err(unsupported("unsupported boarding product"));
+        }
+        if let Some(cap) = policy.caps.first() {
+            // M1 accrues paid singles, then clips and grants coverage. Competing
+            // purchases or narrower benefit scopes require a different optimization.
+            let product = |id: &str| policy.products.iter().find(|p| p.id == id);
+            let grant =
+                product(&cap.on_reach.product_id).ok_or_else(|| unsupported("missing grant"))?;
+            let mut paid = policy.products.iter().filter(|p| p.id != grant.id);
+            let single = paid
+                .next()
+                .ok_or_else(|| unsupported("missing paid product"))?;
+            let covers = |scope: &Matcher| {
+                let includes = |allowed: &[String], required: &[String]| {
+                    allowed.is_empty()
+                        || (!required.is_empty() && required.iter().all(|id| allowed.contains(id)))
+                };
+                (scope.product_ids.is_empty() || scope.product_ids.contains(&single.id))
+                    && includes(&scope.mode_ids, &single.eligibility.mode_ids)
+                    && includes(&scope.zone_ids, &single.eligibility.zone_ids)
+            };
+            if policy.caps.len() != 1
+                || paid.next().is_some()
+                || single.kind != "single"
+                || grant.kind != "pass"
+                || grant.validity_window_id.as_ref() != Some(&cap.window_id)
+                || !covers(&cap.eligibility.accrual_scope)
+                || !covers(&cap.eligibility.benefit_scope)
+                || !covers(&grant.eligibility)
+            {
+                return Err(unsupported(
+                    "expected a single spend cap with full day coverage",
+                ));
+            }
+        }
+        Ok(Self {
+            zones: policy.price_schedules.iter().any(|p| p.base.kind == "zone")
+                || policy
+                    .products
+                    .iter()
+                    .any(|p| !p.eligibility.zone_ids.is_empty()),
+            modes: policy
+                .products
+                .iter()
+                .any(|p| !p.eligibility.mode_ids.is_empty()),
+        })
+    }
+}
+
 impl PreparedPolicy {
+    fn boarding_profile(&self) -> Result<&Profile, EngineError> {
+        self.boarding
+            .get_or_init(|| Profile::new(&self.policy))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     /// Initialize immutable edge resources before a worker reports readiness.
     ///
     /// # Errors
     ///
-    /// Returns a typed failure if a calendar or the embedded schema is invalid.
+    /// Returns a typed failure if any rule, calendar or schema cannot serve boarding quotes.
     pub fn prepare_requests(&self) -> Result<(), EngineError> {
-        EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
-        for window in &self.policy.windows {
-            super::service_calendar(&self.policy, &window.id)?;
-        }
-        Ok(())
+        self.boarding_profile().map(|_| ())
     }
 
     /// Validate and evaluate a complete stateless boarding request (see `spec/edge.md`).
@@ -74,10 +171,23 @@ impl PreparedPolicy {
         let events = request["events"]
             .as_array()
             .ok_or_else(|| invalid("expected events array"))?;
-        self.validate_boardings(events)?;
-        self.solve_values(events, at)?.to_json()
+        self.boarding_profile()?.validate_boardings(events)?;
+        let evaluation = validate_time(at)?;
+        let accepted = canonical_events(events.iter().map(Input::Json))?;
+        if accepted
+            .last()
+            .is_some_and(|last| last.instant > evaluation)
+        {
+            return Err(invalid("boarding after evaluation time"));
+        }
+        match evaluate(&self.policy, &accepted, &self.compiled_ir_digest) {
+            Err(error) if error.code() == "INFEASIBLE" => Err(invalid("no eligible fare")),
+            result => result?.to_json(),
+        }
     }
+}
 
+impl Profile {
     fn validate_boardings(&self, events: &[Value]) -> Result<(), EngineError> {
         if !(1..=MAX_EVENTS).contains(&events.len()) {
             return Err(EngineError::new(
@@ -86,23 +196,6 @@ impl PreparedPolicy {
             ));
         }
         let schema = EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
-        let policy = &self.policy;
-        let zones = policy
-            .price_schedules
-            .iter()
-            .any(|schedule| schedule.base.kind == "zone")
-            || policy
-                .products
-                .iter()
-                .any(|p| !p.eligibility.zone_ids.is_empty());
-        let modes = policy
-            .products
-            .iter()
-            .any(|p| !p.eligibility.mode_ids.is_empty());
-        let routes = policy
-            .transfers
-            .iter()
-            .any(|rule| rule.route_change_required);
         let mut sources = BTreeMap::new();
         for event in events {
             if !schema.is_valid(event) {
@@ -118,9 +211,8 @@ impl PreparedPolicy {
                 ));
             }
             let service = &event["service"];
-            if (zones && !service["zone_refs"].is_array())
-                || (modes && !service["mode"].is_string())
-                || (routes && !service["route_ref"].is_string())
+            if (self.zones && !service["zone_refs"].is_array())
+                || (self.modes && !service["mode"].is_string())
             {
                 return Err(invalid(
                     "missing service attributes required by this policy",

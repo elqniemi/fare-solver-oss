@@ -81,27 +81,18 @@ pub(super) struct IrPolicy {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(dead_code)]
 struct IrCertificate {
-    #[allow(dead_code)]
     profile: String,
     max_candidates_per_obligation: u32,
-    #[allow(dead_code)]
     price_schedule_count: u32,
-    #[allow(dead_code)]
     product_count: u32,
-    #[allow(dead_code)]
     zone_price_entry_count: u32,
-    #[allow(dead_code)]
     window_count: u32,
-    #[allow(dead_code)]
     cap_count: u32,
-    #[allow(dead_code)]
     transfer_rule_count: u32,
-    #[allow(dead_code)]
     grant_action_count: u32,
-    #[allow(dead_code)]
     max_transfer_state_entries: u32,
-    #[allow(dead_code)]
     max_ledger_entries_per_event: u32,
 }
 
@@ -260,6 +251,7 @@ struct ActivePeriod<'a> {
 #[derive(Clone, Debug)]
 pub struct PreparedPolicy {
     policy: IrPolicy,
+    boarding: OnceLock<Result<request::Profile, EngineError>>,
     compiled_ir_digest: String,
 }
 
@@ -273,6 +265,7 @@ impl PreparedPolicy {
     pub fn new(compiled: &CompiledPolicy) -> Result<Self, EngineError> {
         Ok(Self {
             policy: decode_ir(compiled.ir())?,
+            boarding: OnceLock::new(),
             compiled_ir_digest: compiled.compiled_ir_digest().to_owned(),
         })
     }
@@ -304,9 +297,8 @@ impl PreparedPolicy {
     }
 }
 
-pub(super) fn validate_time(evaluation_time: &str) -> Result<(), EngineError> {
+pub(super) fn validate_time(evaluation_time: &str) -> Result<Instant, EngineError> {
     Instant::parse_rfc3339(evaluation_time)
-        .map(|_| ())
         .map_err(|error| EngineError::new("INVALID_EVALUATION_TIME", error.to_string()))
 }
 
