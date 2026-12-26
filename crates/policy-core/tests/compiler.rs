@@ -228,6 +228,29 @@ fn complete_policy_schema_is_enforced_before_profile_validation() {
 }
 
 #[test]
+fn conditional_schema_requirements_report_the_missing_field() {
+    for (source, parent, field) in [
+        (AUTHORED, "/price_schedules/0/base", "price"),
+        (HSL, "/price_schedules/0/base", "zone_selection"),
+        (HSL, "/price_schedules/0/base", "zone_prices"),
+        (HSL, "/products/1", "validity_window_id"),
+        (HSL, "/windows/0", "start_local_time"),
+        (HSL, "/caps/0/on_reach", "product_id"),
+        (HSL, "/journey_rules/transfers/0/discount", "price"),
+    ] {
+        let mut policy: Value = ok(serde_json::from_str(source));
+        let removed = policy
+            .pointer_mut(parent)
+            .and_then(Value::as_object_mut)
+            .and_then(|object| object.remove(field));
+        assert!(removed.is_some(), "missing fixture field {parent}/{field}");
+        let error = rejected_policy(&policy);
+        let issue = issue_at(&error, &format!("{parent}/{field}"));
+        assert_eq!(issue.code(), "POLICY_SCHEMA_VIOLATION");
+    }
+}
+
+#[test]
 fn yaml_tags_and_non_string_mapping_keys_are_rejected_at_decode() {
     let text = AUTHORED;
     let tagged = text.replacen(
