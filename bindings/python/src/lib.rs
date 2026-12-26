@@ -287,6 +287,12 @@ impl PyPolicy {
         Self::from_text(&text, "JSON", compile_json)
     }
 
+    /// Prepare a stateless worker before admitting boarding requests.
+    fn prepare_requests(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.prepared()?.prepare_requests())
+            .map_err(|error| request_error(py, &error))
+    }
+
     #[getter]
     fn digest(&self) -> &str {
         self.compiled.authored_policy_digest()
@@ -385,7 +391,11 @@ fn solve(py: Python<'_>, policy: &PyPolicy, events: &str, at: &str) -> PyResult<
 #[pyfunction]
 fn solve_request(py: Python<'_>, policy: &PyPolicy, request: &[u8]) -> PyResult<Vec<u8>> {
     py.detach(|| policy.prepared()?.solve_request(request))
-        .map_err(|error| boundary_error(py, error.code(), error.boundary_code().into()))
+        .map_err(|error| request_error(py, &error))
+}
+
+fn request_error(py: Python<'_>, error: &EngineError) -> PyErr {
+    boundary_error(py, error.code(), error.boundary_code().into())
 }
 
 /// Solve independent histories while the Python GIL is detached.

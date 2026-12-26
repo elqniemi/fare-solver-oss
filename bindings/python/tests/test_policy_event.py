@@ -169,6 +169,8 @@ def test_simulate_detaches_the_gil_for_independent_histories() -> None:
 
 def test_edge_bytes_and_boundary_codes() -> None:
     policy = fs.Policy.from_ir_path(FLAT / "compiled-ir.bin")
+    policy.prepare_requests()
+    policy.prepare_requests()
     data = {
         "request_id": "req_test_1",
         "compiled_ir_digest": policy.ir_digest,

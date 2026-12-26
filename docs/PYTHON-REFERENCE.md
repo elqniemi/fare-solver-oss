@@ -325,6 +325,14 @@ Property.
 def ir(self) -> bytes
 ```
 
+### `Policy.prepare_requests`
+
+Method.
+
+```python
+def prepare_requests(self) -> None
+```
+
 ### `Policy.save_ir`
 
 Method.

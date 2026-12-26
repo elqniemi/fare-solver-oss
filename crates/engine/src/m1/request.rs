@@ -25,6 +25,19 @@ static EVENT_SCHEMA: LazyLock<Result<jsonschema::Validator, EngineError>> = Lazy
 });
 
 impl PreparedPolicy {
+    /// Initialize immutable edge resources before a worker reports readiness.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed failure if a calendar or the embedded schema is invalid.
+    pub fn prepare_requests(&self) -> Result<(), EngineError> {
+        EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
+        for window in &self.policy.windows {
+            super::service_calendar(&self.policy, &window.id)?;
+        }
+        Ok(())
+    }
+
     /// Validate and evaluate a complete stateless boarding request (see `spec/edge.md`).
     ///
     /// # Errors

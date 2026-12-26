@@ -4,6 +4,7 @@ mod request;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
+use std::sync::OnceLock;
 
 use crate::decision::{
     Amount, Details, Effects, EntryKind, Grant, Identity, LedgerItem, Outcome, Period, Step,
@@ -168,6 +169,8 @@ struct Window {
     #[serde(rename = "type")]
     kind: String,
     start_local_time: String,
+    #[serde(skip)]
+    calendar: OnceLock<Result<ServiceDayCalendar, EngineError>>,
     #[allow(dead_code)]
     straddle_rule: String,
     #[allow(dead_code)]
@@ -1116,12 +1119,23 @@ fn service_date(
         .map_err(|error| EngineError::new("ARITHMETIC_OVERFLOW", error.to_string()))
 }
 
-fn service_calendar(policy: &IrPolicy, window_id: &str) -> Result<ServiceDayCalendar, EngineError> {
+fn service_calendar<'a>(
+    policy: &'a IrPolicy,
+    window_id: &str,
+) -> Result<&'a ServiceDayCalendar, EngineError> {
     let window = policy
         .windows
         .iter()
         .find(|window| window.id == window_id)
         .ok_or_else(|| EngineError::new("POLICY_INVALID", "unknown service-day window"))?;
+    window
+        .calendar
+        .get_or_init(|| build_calendar(policy, window))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn build_calendar(policy: &IrPolicy, window: &Window) -> Result<ServiceDayCalendar, EngineError> {
     if window.kind != "service_day" {
         return Err(EngineError::new(
             "OUT_OF_PROFILE",
