@@ -13,7 +13,7 @@ crate-type = ["cdylib", "staticlib"]
 fare-solver-engine = { version = "0.1.0", path = "../engine" }
 
 [dev-dependencies]
-fare-solver-proto-smoke = { version = "0.1.0", path = "../../spec/rust-codegen-smoke" }
+fare-solver-proto-smoke = { version = "0.1.0", path = "../../spec" }
 policy-core = { version = "0.1.0", path = "../policy-core" }
 prost = "0.13.5"
 

@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
+# Cargo source packages include the contracts read by the compiler and bindings.
+include = ["src/lib.rs", "build.rs", "proto/**/*.proto", "fare-event.schema.json", "policy.schema.json"]
 
 [dependencies]
 prost = "0.13.5"
