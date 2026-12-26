@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 import fare_solver as fs
 from tools.edge import bundle, client, load, worker
-from tools.edge.edge_queue import MAX_DECISION_BYTES, MAX_REQUEST_BYTES, OfflineQueue
+from tools.edge.edge_queue import MAX_DECISION_BYTES, MAX_REQUEST_BYTES, OfflineQueue, QueueCorrupt
 
 
 class WorkerTests(unittest.TestCase):
@@ -131,6 +131,11 @@ class WorkerTests(unittest.TestCase):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 self.run_client(root, "replay")
             self.assertFalse((root / "queue.db").exists())
+            (root / "queue.db").touch()
+            for command in [("replay",), ("prune", "--keep", "0")]:
+                with self.assertRaises(QueueCorrupt):
+                    self.run_client(root, *command)
+                self.assertEqual((root / "queue.db").stat().st_size, 0)
             queue = OfflineQueue(root / "queue.db", key, capacity=2)
             for trip in (b"trip-1", b"trip-2"):
                 queue.submit(self.request.replace(b"trip-1", trip), lambda _: self.expected)
@@ -162,8 +167,16 @@ class WorkerTests(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "409"):
                     self.run_client(root, "replay", "--port", str(wrong))
                 self.assertEqual(queue.pending_count(), 1)
-                self.assertEqual(self.run_client(root, "replay", "--port", str(active)), 0)
-                self.assertEqual([call.args[1] for call in post.call_args_list], [self.request] * 2)
+                self.assertEqual(self.run_client(root, "replay", "--port", str(wrong), str(active)), 0)
+                self.assertEqual([call.args[1] for call in post.call_args_list], [self.request] * 3)
+                with socket.socket() as down:
+                    down.bind(("127.0.0.1", 0))
+                    missing = down.getsockname()[1]
+                    for trip in (b"trip-2", b"trip-3"):
+                        queue.submit(self.request.replace(b"trip-1", trip), lambda _: self.expected)
+                    post.reset_mock()
+                    self.assertEqual(self.run_client(root, "replay", "--port", str(missing), str(active)), 0)
+                    self.assertEqual([call.args[0].port for call in post.call_args_list], [missing, active, active])
                 self.assertEqual(queue.pending_count(), 0)
                 cases = [load.DEFAULT_CASE, load.DEFAULT_CASE.parent / "overlapping-zone-transfers"]
                 stats = asyncio.run(load.run([active], 128, 32, 15, cases))

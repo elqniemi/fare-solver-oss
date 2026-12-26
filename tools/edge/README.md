@@ -64,7 +64,9 @@ curl --noproxy 127.0.0.1 --retry 10 --retry-connrefused --retry-delay 1 -fsS htt
 device replay --port 18991
 ```
 
-Successful replay prints `0 pending`. A timeout, wrong policy, truncated reply or byte
+Successful replay prints `0 pending`. If a second local gateway is available,
+`device replay --port 18991 18992` permits one retry for a connection failure,
+socket timeout, policy mismatch or HTTP 502–504. A truncated reply or byte
 difference leaves the request pending. Keep the original bundle and engine available
 through the retry horizon. See [retention, leases and disaster recovery](OFFLINE.md).
 Only prune reconciled records after your idempotency and audit retention period.
