@@ -91,3 +91,10 @@ Keep the cheaper prefix, then the one with fewer purchases, then the earliest
 purchase indices in canonical order. All purchases use the same product and
 rule. This implements the solver objective without retaining equal continuations.
 Every explored state consumes fuel. An exhausted budget issues no fare.
+
+When every validation qualifies for the single, purchasing one whenever the
+daily transfer window or count runs out gives an upper bound. Start a fresh
+ticket each service day. Reaching the cap can only reduce charges and the
+number of purchases in that day. Discard a prefix only if its cost and
+purchase count already lose to this bound. A grant-only ride disables the
+bound because the corresponding purchase sequence may be infeasible.

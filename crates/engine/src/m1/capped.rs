@@ -53,20 +53,52 @@ struct State {
     ticket: Option<(usize, u32)>,
 }
 
+struct Boarding {
+    new_day: bool,
+    fare: Option<i64>,
+    benefit: bool,
+}
+
+// A lexicographic upper bound from a legal journey. Within each day, use
+// every available transfer. A grant can only reduce the bill and the number
+// of purchases: this cover starts afresh at every cutoff. A grant-only ride
+// needs the full search, so it supplies no bound.
+fn ceiling(
+    rule: Option<&Transfer>,
+    events: &[&Event<'_>],
+    boardings: &[Boarding],
+) -> Result<(i128, usize), EngineError> {
+    let unbounded = (i128::MAX, usize::MAX);
+    let Some(rule) = rule else {
+        return Ok(unbounded);
+    };
+    let mut start = 0;
+    let mut bound = (0_i128, 0_usize);
+    for (i, boarding) in boardings.iter().enumerate() {
+        let Some(fare) = boarding.fare else {
+            return Ok(unbounded);
+        };
+        if boarding.new_day
+            || i - start > rule.maximum_transfers as usize
+            || !rule.contains(events[start], events[i])?
+        {
+            start = i;
+            // At most usize::MAX nonnegative i64 prices fit in i128.
+            bound.0 += i128::from(fare);
+            bound.1 += 1;
+        }
+    }
+    Ok(bound)
+}
+
 #[derive(Clone, Default, Eq, Ord, PartialEq, PartialOrd)]
 struct Path {
-    total: i128,
-    purchases: usize,
+    cost: (i128, usize),
     steps: Vec<(usize, Choice)>,
 }
 
 impl Path {
     fn extend(mut self, next: &mut BTreeMap<State, Self>, state: State, choice: Choice) {
-        if let Choice::Buy { amount, .. } = choice {
-            // The state budget bounds this sum by FUEL * i64::MAX, within i128.
-            self.total += i128::from(amount);
-            self.purchases += 1;
-        }
         self.steps.push((self.steps.len(), choice));
         match next.entry(state) {
             std::collections::btree_map::Entry::Vacant(slot) => {
@@ -152,36 +184,54 @@ impl<'a> Offer<'a> {
             .price_schedules
             .iter()
             .find(|s| s.id == self.single.price_schedule_id);
-        let mut paths = BTreeMap::from([(State::default(), Path::default())]);
+        let mut boardings = Vec::with_capacity(events.len());
         let mut previous = None;
-        let mut fuel = FUEL;
-        let limit = self.cap.threshold.value;
         for (index, event) in events.iter().enumerate() {
             let day = service_date(policy, &self.cap.window_id, event.instant)?;
-            let single = matches_event(&self.single.eligibility, event)
+            let fare = matches_event(&self.single.eligibility, event)
                 .then(|| price(policy, schedule, events, &[index]))
                 .transpose()?;
-            let benefit = matches_event(&self.cap.eligibility.benefit_scope, event)
-                && matches_event(&self.grant.eligibility, event);
+            if fare.is_some_and(|amount| amount < 0) {
+                return Err(EngineError::new("POLICY_INVALID", "negative single fare"));
+            }
+            boardings.push(Boarding {
+                new_day: previous.replace(day) != Some(day),
+                fare,
+                benefit: matches_event(&self.cap.eligibility.benefit_scope, event)
+                    && matches_event(&self.grant.eligibility, event),
+            });
+        }
+        let bound = ceiling(self.transfer, events, &boardings)?;
+        let mut paths = BTreeMap::from([(State::default(), Path::default())]);
+        let mut fuel = FUEL;
+        let limit = self.cap.threshold.value;
+        for (index, boarding) in boardings.into_iter().enumerate() {
             let mut next = BTreeMap::new();
-            for (mut state, path) in paths {
+            for (mut state, mut path) in paths {
                 fuel = fuel.checked_sub(1).ok_or_else(|| {
                     EngineError::new("FUEL_EXHAUSTED", "cap state budget exhausted")
                 })?;
-                if previous != Some(day) {
+                if boarding.new_day {
                     state.paid = None;
                 }
                 let granted = state.paid == Some(limit);
-                let mut free = (granted && benefit).then_some(Choice::Grant);
+                let mut free = (granted && boarding.benefit).then_some(Choice::Grant);
                 if let (Some((anchor, left)), Some(rule)) = (state.ticket, self.transfer) {
-                    if !rule.contains(events[anchor], event)? {
+                    if !rule.contains(events[anchor], events[index])? {
                         state.ticket = None;
-                    } else if single.is_some() {
+                    } else if boarding.fare.is_some() {
                         free = Some(Choice::Transfer);
                         state.ticket = (left > 1).then_some((anchor, left - 1));
                     }
                 }
-                let Some(fare) = single.filter(|_| !granted) else {
+                let paid = state.paid.unwrap_or(0);
+                let purchase = boarding.fare.filter(|_| !granted).and_then(|fare| {
+                    // Initially zero, spend stays in 0..=limit by construction.
+                    let amount = fare.min(limit - paid);
+                    let cost = (path.cost.0 + i128::from(amount), path.cost.1 + 1);
+                    (cost <= bound).then_some((amount, amount < fare, cost))
+                });
+                let Some((amount, clipped, cost)) = purchase else {
                     if let Some(choice) = free {
                         path.extend(&mut next, state, choice);
                     }
@@ -190,12 +240,7 @@ impl<'a> Offer<'a> {
                 if let Some(choice) = free {
                     path.clone().extend(&mut next, state, choice);
                 }
-                let paid = state.paid.unwrap_or(0);
-                if fare < 0 {
-                    return Err(EngineError::new("POLICY_INVALID", "negative single fare"));
-                }
-                // Initially zero, spend stays in 0..=limit by construction.
-                let amount = fare.min(limit - paid);
+                path.cost = cost;
                 let ticket = self
                     .transfer
                     .filter(|t| t.maximum_transfers > 0)
@@ -206,17 +251,13 @@ impl<'a> Offer<'a> {
                         paid: Some(paid + amount),
                         ticket,
                     },
-                    Choice::Buy {
-                        amount,
-                        clipped: amount < fare,
-                    },
+                    Choice::Buy { amount, clipped },
                 );
             }
             paths = next;
             if paths.is_empty() {
                 break;
             }
-            previous = Some(day);
         }
         paths
             .into_values()

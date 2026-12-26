@@ -306,3 +306,36 @@ fn capped_transfer_ties_use_the_earliest_purchase_sequence() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn one_ticket_covers_a_full_batch_under_a_high_cap() -> Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/CF-SYS-HSL/ab-single/policy.json");
+    let mut source: Value = serde_json::from_slice(&fs::read(path)?)?;
+    source["journey_rules"]["transfers"][0]["maximum_transfers"] = json!(127);
+    source["caps"][0]["threshold"]["value"] = json!(1_000_000);
+    let compiled = policy_core::compile_json(&serde_json::to_vec(&source)?)?;
+    let (_, mut request, _) = fixture("CF-SYS-HSL/ab-single")?;
+    request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
+    request["events"] = (0..128)
+        .map(|i| {
+            let mut event = request["events"][0].clone();
+            event["event_id"] = json!(format!("evt_{i}"));
+            event["source"]["source_sequence"] = json!(i);
+            event
+        })
+        .collect();
+    let result = PreparedPolicy::new(&compiled)?.solve_request(&serde_json::to_vec(&request)?)?;
+    let decision: Value = serde_json::from_slice(&result)?;
+    assert_eq!(
+        decision["settlement_instruction"]["amount"]["minor_units"],
+        320
+    );
+    let steps = decision["plan"].as_array().ok_or("missing plan")?;
+    assert_eq!(steps.len(), 128);
+    assert_eq!(steps[0]["action"], "purchase:AB_SINGLE");
+    assert!(steps[1..]
+        .iter()
+        .all(|step| step["action"] == "reuse:HSL_TRANSFER"));
+    Ok(())
+}
