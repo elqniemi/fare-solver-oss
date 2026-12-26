@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
+use crate::m1::{decode_ir, digest_bytes, validate_time, IrPolicy};
+use crate::EngineError;
 use base64::Engine as _;
 use fare_solver_proto_smoke::v1::{
     self, fare_event, solve_response, CompiledPolicyInput, CoverageStatus, Decision,
@@ -13,9 +15,6 @@ use fare_solver_proto_smoke::v1::{
 use prost::Message;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
-
-use crate::{solve_ir, EngineError};
 
 /// Supported engine-boundary ABI major.
 pub const ABI_MAJOR: u32 = 1;
@@ -152,25 +151,22 @@ fn execute_request(request: SolveRequest) -> Result<Decision, ResponseError> {
             "compiled policy is required",
         )
     })?;
-    validate_policy_input(&policy)?;
+    let ir = validate_policy_input(&policy)?;
     let events = request
         .events
         .into_iter()
         .map(event_to_json)
         .collect::<Result<Vec<_>, _>>()?;
-    let events_json = serde_json::to_vec(&events)
-        .map_err(|error| ResponseError::new(FareErrorCode::Internal, error.to_string()))?;
-    let decision_json = solve_ir(
-        &policy.compiled_ir,
-        &policy.authored_policy_digest,
-        &events_json,
-        &request.evaluation_time,
-    )
-    .map_err(|error| engine_response_error(&error))?;
-    decision_from_json(&decision_json)
+    validate_time(&request.evaluation_time).map_err(|error| engine_response_error(&error))?;
+    ir.check_digest(&policy.authored_policy_digest)
+        .map_err(|error| engine_response_error(&error))?;
+    let decision = ir
+        .solve_values(events, &policy.compiled_ir_digest)
+        .map_err(|error| engine_response_error(&error))?;
+    decision_from_json(decision)
 }
 
-fn validate_policy_input(policy: &CompiledPolicyInput) -> Result<(), ResponseError> {
+fn validate_policy_input(policy: &CompiledPolicyInput) -> Result<IrPolicy, ResponseError> {
     if policy.policy_schema_version != "1.0" {
         return Err(ResponseError::new(
             FareErrorCode::UnsupportedSchemaVersion,
@@ -189,30 +185,14 @@ fn validate_policy_input(policy: &CompiledPolicyInput) -> Result<(), ResponseErr
             "compiled IR does not match compiled_ir_digest",
         ));
     }
-    let body = policy
-        .compiled_ir
-        .strip_prefix(b"FSIR\0\x01")
-        .ok_or_else(|| {
-            ResponseError::new(
-                FareErrorCode::PolicyInvalid,
-                "compiled IR prefix is invalid",
-            )
-        })?;
-    let ir: Value = serde_json::from_slice(body)
-        .map_err(|error| ResponseError::new(FareErrorCode::PolicyInvalid, error.to_string()))?;
-    if ir.get("profile").and_then(Value::as_str) != Some("real-time-m1") {
-        return Err(ResponseError::new(
-            FareErrorCode::OutOfProfile,
-            "compiled IR profile is not real-time-m1",
-        ));
-    }
-    if ir.get("tzdb_version").and_then(Value::as_str) != Some(policy.tzdb_version.as_str()) {
+    let ir = decode_ir(&policy.compiled_ir).map_err(|error| engine_response_error(&error))?;
+    if ir.tzdb_version != policy.tzdb_version {
         return Err(ResponseError::new(
             FareErrorCode::PolicyDigestMismatch,
             "compiled IR tzdb_version differs from policy input",
         ));
     }
-    Ok(())
+    Ok(ir)
 }
 
 fn valid_digest(value: &str) -> bool {
@@ -221,11 +201,6 @@ fn valid_digest(value: &str) -> bool {
         && value[7..]
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-}
-
-fn digest_bytes(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    format!("sha256:{digest:x}")
 }
 
 fn engine_response_error(error: &EngineError) -> ResponseError {
@@ -544,8 +519,8 @@ struct NodeJson {
     ledger_entry_ids: Vec<String>,
 }
 
-fn decision_from_json(bytes: &[u8]) -> Result<Decision, ResponseError> {
-    let value: DecisionJson = serde_json::from_slice(bytes)
+fn decision_from_json(json: Value) -> Result<Decision, ResponseError> {
+    let value: DecisionJson = serde_json::from_value(json)
         .map_err(|error| ResponseError::new(FareErrorCode::Internal, error.to_string()))?;
     let coverage_status = match value.coverage_status.as_str() {
         "covered" => CoverageStatus::Covered,
@@ -779,7 +754,6 @@ mod tests {
     };
     use policy_core::compile_json;
     use prost::Message;
-    use sha2::{Digest, Sha256};
     use std::error::Error;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -800,7 +774,7 @@ mod tests {
             policy: Some(CompiledPolicyInput {
                 compiled_ir: policy.ir().to_vec(),
                 authored_policy_digest: policy.authored_policy_digest().to_owned(),
-                compiled_ir_digest: format!("sha256:{:x}", Sha256::digest(policy.ir())),
+                compiled_ir_digest: policy.compiled_ir_digest().to_owned(),
                 policy_schema_version: "1.0".to_owned(),
                 tzdb_version: "2026a".to_owned(),
             }),
@@ -841,9 +815,9 @@ mod tests {
         let Some(solve_response::Outcome::Decision(actual)) = response.outcome else {
             return Err("expected successful Decision outcome".into());
         };
-        let expected = decision_from_json(&fs::read(
+        let expected = decision_from_json(serde_json::from_slice(&fs::read(
             repository().join("conformance/CF-P01/flat-single/expected-decision.json"),
-        )?)
+        )?)?)
         .map_err(|error| error.message)?;
         assert_eq!(actual, expected);
         Ok(())

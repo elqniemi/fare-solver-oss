@@ -56,14 +56,14 @@ impl Error for EngineError {}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct IrPolicy {
+pub(super) struct IrPolicy {
     ir_version: String,
     profile: String,
     policy_id: String,
     authored_policy_digest: String,
     currency: String,
     timezone: String,
-    tzdb_version: String,
+    pub(super) tzdb_version: String,
     price_schedules: Vec<PriceSchedule>,
     products: Vec<Product>,
     windows: Vec<Window>,
@@ -267,6 +267,93 @@ struct CapState {
     last_event_index: Option<usize>,
 }
 
+/// A decoded M1 policy reusable across independent histories.
+#[cfg(feature = "compiler")]
+#[derive(Clone, Debug)]
+pub struct PreparedPolicy {
+    policy: IrPolicy,
+    compiled_ir_digest: String,
+}
+
+#[cfg(feature = "compiler")]
+impl PreparedPolicy {
+    /// Decode one immutable compiler artifact. Its identity is already computed by the compiler.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed failure for invalid or out-of-profile IR.
+    pub fn new(compiled: &CompiledPolicy) -> Result<Self, EngineError> {
+        Ok(Self {
+            policy: decode_ir(compiled.ir())?,
+            compiled_ir_digest: compiled.compiled_ir_digest().to_owned(),
+        })
+    }
+
+    /// Solve an independent event history with this policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed failure for invalid input, exhausted resources or infeasibility.
+    pub fn solve_json(
+        &self,
+        events_json: &[u8],
+        evaluation_time: &str,
+    ) -> Result<Vec<u8>, EngineError> {
+        validate_time(evaluation_time)?;
+        self.policy
+            .solve_events(events_json, &self.compiled_ir_digest)
+    }
+}
+
+pub(super) fn validate_time(evaluation_time: &str) -> Result<(), EngineError> {
+    Instant::parse_rfc3339(evaluation_time)
+        .map(|_| ())
+        .map_err(|error| EngineError::new("INVALID_EVALUATION_TIME", error.to_string()))
+}
+
+fn parse_events(bytes: &[u8]) -> Result<Vec<Value>, EngineError> {
+    serde_json::from_slice(bytes)
+        .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))
+}
+
+fn encode_json(value: &impl serde::Serialize) -> Result<Vec<u8>, EngineError> {
+    serde_json::to_vec(value)
+        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
+}
+
+impl IrPolicy {
+    fn solve_events(
+        &self,
+        events_json: &[u8],
+        compiled_ir_digest: &str,
+    ) -> Result<Vec<u8>, EngineError> {
+        encode_json(&self.solve_values(parse_events(events_json)?, compiled_ir_digest)?)
+    }
+
+    pub(super) fn solve_values(
+        &self,
+        events: Vec<Value>,
+        compiled_ir_digest: &str,
+    ) -> Result<Value, EngineError> {
+        evaluate(
+            self,
+            &canonical_events(events)?,
+            &self.authored_policy_digest,
+            compiled_ir_digest,
+        )
+    }
+
+    pub(super) fn check_digest(&self, expected: &str) -> Result<(), EngineError> {
+        if self.authored_policy_digest != expected {
+            return Err(EngineError::new(
+                "POLICY_DIGEST_MISMATCH",
+                "compiled IR does not match the declared authored policy digest",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Execute canonical event JSON with a compiler-produced policy artifact.
 ///
 /// # Errors
@@ -278,12 +365,8 @@ pub fn solve_json(
     events_json: &[u8],
     evaluation_time: &str,
 ) -> Result<Vec<u8>, EngineError> {
-    solve_ir(
-        policy.ir(),
-        policy.authored_policy_digest(),
-        events_json,
-        evaluation_time,
-    )
+    validate_time(evaluation_time)?;
+    decode_ir(policy.ir())?.solve_events(events_json, policy.compiled_ir_digest())
 }
 
 /// Execute canonical event JSON with exact compiled IR bytes and its authored-policy digest.
@@ -297,27 +380,10 @@ pub fn solve_ir(
     events_json: &[u8],
     evaluation_time: &str,
 ) -> Result<Vec<u8>, EngineError> {
-    Instant::parse_rfc3339(evaluation_time)
-        .map_err(|error| EngineError::new("INVALID_EVALUATION_TIME", error.to_string()))?;
+    validate_time(evaluation_time)?;
     let policy = decode_ir(compiled_ir)?;
-    if policy.authored_policy_digest != authored_policy_digest {
-        return Err(EngineError::new(
-            "POLICY_DIGEST_MISMATCH",
-            "compiled IR does not match the declared authored policy digest",
-        ));
-    }
-    let submitted: Vec<Value> = serde_json::from_slice(events_json)
-        .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))?;
-    let events = canonical_events(submitted)?;
-    let compiled_ir_digest = digest_bytes(compiled_ir);
-    let decision = evaluate(
-        &policy,
-        &events,
-        authored_policy_digest,
-        &compiled_ir_digest,
-    )?;
-    serde_json::to_vec(&decision)
-        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
+    policy.check_digest(authored_policy_digest)?;
+    policy.solve_events(events_json, &digest_bytes(compiled_ir))
 }
 
 /// Execute one trusted conformance vector without linking the authored-policy compiler.
@@ -338,36 +404,21 @@ pub fn solve_conformance_json(
 ) -> Result<Vec<u8>, EngineError> {
     let value: Value = serde_json::from_slice(policy_json)
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
-    let canonical_policy = serde_json::to_vec(&value)
-        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))?;
     if compiled_ir.starts_with(IR_PREFIX) {
         return solve_ir(
             compiled_ir,
-            &digest_bytes(&canonical_policy),
+            &digest_bytes(&encode_json(&value)?),
             events_json,
             evaluation_time,
         );
     }
-    if value.get("policy_id").and_then(Value::as_str) != Some("cf-j01-imported-entitlement") {
-        return Err(EngineError::new(
-            "POLICY_INVALID",
-            "non-FSIR conformance artifact is unsupported",
-        ));
-    }
-    Instant::parse_rfc3339(evaluation_time)
-        .map_err(|error| EngineError::new("INVALID_EVALUATION_TIME", error.to_string()))?;
-    let policy = legacy_import_policy(&value)?;
-    let submitted = serde_json::from_slice(events_json)
-        .map_err(|error| EngineError::new("EVENT_INVALID", error.to_string()))?;
-    let events = canonical_events(submitted)?;
-    let decision = imported_entitlement_decision(
-        &policy,
-        &events,
-        &digest_bytes(&canonical_policy),
-        &digest_bytes(compiled_ir),
-    )?;
-    serde_json::to_vec(&decision)
-        .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))
+    solve_legacy_import(
+        &value,
+        compiled_ir,
+        events_json,
+        evaluation_time,
+        "non-FSIR conformance artifact is unsupported",
+    )
 }
 
 /// Compile and execute authored policy JSON against an independently supplied IR artifact.
@@ -399,74 +450,42 @@ pub fn solve_authored_json(
         Err(error) => {
             let value: Value = serde_json::from_slice(policy_json)
                 .map_err(|parse| EngineError::new("POLICY_INVALID", parse.to_string()))?;
-            if value.get("policy_id").and_then(Value::as_str) != Some("cf-j01-imported-entitlement")
-            {
-                return Err(EngineError::new("POLICY_INVALID", error.to_string()));
-            }
-            Instant::parse_rfc3339(evaluation_time)
-                .map_err(|time| EngineError::new("INVALID_EVALUATION_TIME", time.to_string()))?;
-            let policy = legacy_import_policy(&value)?;
-            let submitted = serde_json::from_slice(events_json)
-                .map_err(|parse| EngineError::new("EVENT_INVALID", parse.to_string()))?;
-            let events = canonical_events(submitted)?;
-            let canonical_policy = serde_json::to_vec(&value).map_err(|serialize| {
-                EngineError::new("INTERNAL_SERIALIZATION", serialize.to_string())
-            })?;
-            let decision = imported_entitlement_decision(
-                &policy,
-                &events,
-                &digest_bytes(&canonical_policy),
-                &digest_bytes(compiled_ir),
-            )?;
-            serde_json::to_vec(&decision).map_err(|serialize| {
-                EngineError::new("INTERNAL_SERIALIZATION", serialize.to_string())
-            })
+            solve_legacy_import(&value, compiled_ir, events_json, evaluation_time, error)
         }
     }
 }
 
 #[cfg(any(feature = "compiler", feature = "conformance"))]
-fn legacy_import_policy(value: &Value) -> Result<IrPolicy, EngineError> {
+fn solve_legacy_import(
+    value: &Value,
+    compiled_ir: &[u8],
+    events_json: &[u8],
+    evaluation_time: &str,
+    failure: impl Display,
+) -> Result<Vec<u8>, EngineError> {
+    if value.get("policy_id").and_then(Value::as_str) != Some("cf-j01-imported-entitlement") {
+        return Err(EngineError::new("POLICY_INVALID", failure.to_string()));
+    }
+    validate_time(evaluation_time)?;
     let required = |name: &str| {
         value
             .get(name)
             .and_then(Value::as_str)
-            .map(str::to_owned)
             .ok_or_else(|| EngineError::new("POLICY_INVALID", format!("{name} is absent")))
     };
-    Ok(IrPolicy {
-        ir_version: "1".to_owned(),
-        profile: "real-time-m1".to_owned(),
-        policy_id: required("policy_id")?,
-        authored_policy_digest: digest_bytes(
-            &serde_json::to_vec(value)
-                .map_err(|error| EngineError::new("INTERNAL_SERIALIZATION", error.to_string()))?,
-        ),
-        currency: required("currency")?,
-        timezone: required("timezone")?,
-        tzdb_version: required("tzdb_version")?,
-        price_schedules: Vec::new(),
-        products: Vec::new(),
-        windows: Vec::new(),
-        caps: Vec::new(),
-        transfers: Vec::new(),
-        resource_certificate: IrCertificate {
-            profile: "real-time-m1".to_owned(),
-            max_candidates_per_obligation: 0,
-            price_schedule_count: 0,
-            product_count: 0,
-            zone_price_entry_count: 0,
-            window_count: 0,
-            cap_count: 0,
-            transfer_rule_count: 0,
-            grant_action_count: 0,
-            max_transfer_state_entries: 0,
-            max_ledger_entries_per_event: 1,
-        },
-    })
+    let currency = required("currency")?;
+    required("timezone")?;
+    let tzdb_version = required("tzdb_version")?;
+    encode_json(&imported_entitlement_decision(
+        currency,
+        tzdb_version,
+        &canonical_events(parse_events(events_json)?)?,
+        &digest_bytes(&encode_json(value)?),
+        &digest_bytes(compiled_ir),
+    )?)
 }
 
-fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
+pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
     let body = bytes
         .strip_prefix(IR_PREFIX)
         .ok_or_else(|| EngineError::new("POLICY_INVALID", "compiled IR prefix is invalid"))?;
@@ -552,7 +571,6 @@ fn text<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, EngineError> {
         .ok_or_else(|| EngineError::new("INVALID_ARGUMENT", format!("{pointer} must be a string")))
 }
 
-#[allow(clippy::too_many_lines)]
 fn evaluate(
     policy: &IrPolicy,
     accepted: &[AcceptedEvent],
@@ -570,7 +588,8 @@ fn evaluate(
         .all(|event| event.event_type == "imported_entitlement")
     {
         return imported_entitlement_decision(
-            policy,
+            &policy.currency,
+            &policy.tzdb_version,
             accepted,
             authored_policy_digest,
             compiled_ir_digest,
@@ -1452,7 +1471,8 @@ fn explanation(
 }
 
 fn imported_entitlement_decision(
-    policy: &IrPolicy,
+    currency: &str,
+    tzdb_version: &str,
     accepted: &[AcceptedEvent],
     authored_policy_digest: &str,
     compiled_ir_digest: &str,
@@ -1506,14 +1526,14 @@ fn imported_entitlement_decision(
         "finality": "provisional",
         "ledger_delta": [ledger.clone()],
         "period_totals": [],
-        "settlement_instruction": {"action": "none", "amount": money_json(0, &policy.currency)},
+        "settlement_instruction": {"action": "none", "amount": money_json(0, currency)},
         "entitlements": [entitlement],
         "plan": [],
         "explanation": explanation,
         "authored_policy_digest": authored_policy_digest,
         "compiled_ir_digest": compiled_ir_digest,
         "policy_schema_version": "1.0",
-        "tzdb_version": policy.tzdb_version,
+        "tzdb_version": tzdb_version,
         "solver_version": super::engine_version(),
         "solver_profile": "real-time",
         "engine_artifact": ENGINE_ARTIFACT,
@@ -1522,13 +1542,6 @@ fn imported_entitlement_decision(
     }))
 }
 
-fn digest_bytes(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut result = String::with_capacity(71);
-    result.push_str("sha256:");
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(result, "{byte:02x}");
-    }
-    result
+pub(super) fn digest_bytes(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
 }

@@ -11,7 +11,7 @@ mod protobuf;
 #[cfg(feature = "conformance")]
 pub use m1::solve_conformance_json;
 #[cfg(feature = "compiler")]
-pub use m1::{solve_authored_json, solve_json};
+pub use m1::{solve_authored_json, solve_json, PreparedPolicy};
 pub use m1::{solve_ir, EngineError};
 pub use protobuf::{solve as solve_protobuf, BoundaryError, ABI_MAJOR, ABI_MINOR};
 
