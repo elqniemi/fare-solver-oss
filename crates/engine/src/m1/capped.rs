@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    matches_event, rule_id, service_date, Cap, Choice, EngineError, Event, IrPolicy, Matcher,
-    Product, Ride, Transfer, FUEL,
+    matches_event, service_date, Cap, Choice, EngineError, Event, IrPolicy, Matcher, Product, Ride,
+    Transfer, FUEL,
 };
 
 // A purchase priced once for the entire period must not hide a cheaper
@@ -41,7 +41,7 @@ pub(super) struct Offer<'a> {
     single: &'a Product,
     grant: &'a Product,
     transfer: Option<&'a Transfer>,
-    rule: String,
+    rule: &'a str,
 }
 
 #[derive(Clone, Copy, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -160,7 +160,7 @@ impl<'a> Offer<'a> {
             single,
             grant,
             transfer,
-            rule: rule_id(policy, &single.id),
+            rule: policy.names.rule(&single.id),
         })
     }
 
@@ -255,7 +255,7 @@ impl<'a> Offer<'a> {
             } else {
                 &self.single.id
             },
-            rule_id: &self.rule,
+            rule_id: self.rule,
             covers: std::slice::from_ref(index),
             choice: *choice,
         })

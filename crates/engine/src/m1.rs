@@ -1,5 +1,6 @@
 mod capped;
 mod components;
+mod names;
 #[cfg(feature = "compiler")]
 mod request;
 mod transfers;
@@ -72,7 +73,8 @@ impl Error for EngineError {}
 pub(super) struct IrPolicy {
     ir_version: String,
     profile: String,
-    policy_id: String,
+    #[serde(rename = "policy_id")]
+    names: names::Names,
     authored_policy_digest: String,
     #[serde(deserialize_with = "currency_code")]
     currency: CurrencyCode,
@@ -637,7 +639,7 @@ fn evaluate(
             .iter()
             .enumerate()
             .map(|(index, _)| Obligation {
-                id: obligation_id(policy, index),
+                id: policy.names.obligation(index),
             })
             .collect(),
         candidates,
@@ -796,7 +798,7 @@ fn build_actions(
                 ),
                 product_id: product.id.clone(),
                 product_priority: product.priority,
-                rule_id: rule_id(policy, &product.id),
+                rule_id: policy.names.rule(&product.id).to_owned(),
                 cost: Money::new(cost, policy.currency.clone()),
                 covers,
             });
@@ -886,7 +888,6 @@ impl<'a> ActivePeriod<'a> {
         charged: i64,
         event: &'a Event<'a>,
         policy: &IrPolicy,
-        suffix: &str,
         effects: &mut Effects,
     ) -> Result<(), EngineError> {
         self.accumulated = self
@@ -902,24 +903,24 @@ impl<'a> ActivePeriod<'a> {
             self.reached = true;
             effects
                 .ledger
-                .push(self.entry(cap, suffix, effects.periods.len()));
+                .push(self.entry(cap, &policy.names.suffix, effects.periods.len()));
             effects.grant(
-                format!("entry_{suffix}_grant"),
+                format!("entry_{}_grant", policy.names.suffix),
                 "rule_daily_cap_grant",
                 event,
-                entitlement(policy, suffix, &cap.on_reach.product_id, event, self.date)?,
+                entitlement(policy, &cap.on_reach.product_id, event, self.date)?,
             );
         }
         Ok(())
     }
 
-    fn close(self, policy: &IrPolicy, suffix: &str, effects: &mut Effects) {
+    fn close(self, policy: &IrPolicy, effects: &mut Effects) {
         let cap = policy.caps.first();
         if let Some(cap) = cap {
             if !self.reached && self.accumulated > 0 {
                 effects
                     .ledger
-                    .push(self.entry(cap, suffix, effects.periods.len()));
+                    .push(self.entry(cap, &policy.names.suffix, effects.periods.len()));
             }
         }
         effects.periods.push(Period {
@@ -987,11 +988,10 @@ fn assemble_decision<'a>(
     identity: Identity<'_>,
 ) -> Result<Outcome, EngineError> {
     let passes = policy.pass_ids();
-    let suffix = policy.policy_id.replace('-', "_");
+    let suffix = &policy.names.suffix;
     let cap = policy.caps.first();
     let mut active: Option<ActivePeriod<'_>> = None;
-    let report_periods =
-        policy.policy_id.starts_with("cf-w01") || policy.policy_id.starts_with("cf-edge-dst");
+
     let mut effects = Effects::default();
     let mut plan: Vec<_> = (0..fare_events.len()).map(|_| None).collect();
     let mut debit_count = 0_usize;
@@ -1001,7 +1001,7 @@ fn assemble_decision<'a>(
         let event = fare_events[first];
         let mut step = |index: usize, verb| {
             plan[index] = Some(Step::new(
-                obligation_id(policy, index),
+                policy.names.obligation(index),
                 verb,
                 fare_events[index],
                 action.rule_id,
@@ -1009,7 +1009,7 @@ fn assemble_decision<'a>(
         };
         let (charged, clipped) = match action.choice {
             Choice::Transfer => {
-                step(first, format!("reuse:{}", transfer_action_name(policy)));
+                step(first, format!("reuse:{}", policy.names.transfer()));
                 continue;
             }
             Choice::Grant => {
@@ -1026,9 +1026,9 @@ fn assemble_decision<'a>(
         // Selected actions are in chronological order. Finish progress before
         // emitting the next day's first debit, retaining only the active period.
         if let Some(previous) = active.take_if(|previous| previous.date != date) {
-            previous.close(policy, &suffix, &mut effects);
+            previous.close(policy, &mut effects);
         }
-        if cap.is_some() || report_periods {
+        if cap.is_some() || policy.names.reports_periods() {
             active.get_or_insert(ActivePeriod {
                 date,
                 accumulated: 0,
@@ -1042,37 +1042,33 @@ fn assemble_decision<'a>(
             &mut effects,
             &action,
             event,
-            debit_entry_id(policy, &suffix, debit_count),
-            obligation_id(policy, first),
+            policy.names.debit(debit_count),
+            policy.names.obligation(first),
             Amount::new(charged, policy.currency.as_str()),
         )?;
         plan_purchase(policy, &action, clipped, is_pass, step);
         if is_pass {
             effects.grant(
-                format!("entry_{suffix}_grant"),
+                format!("entry_{}_grant", policy.names.suffix),
                 action.rule_id,
                 event,
-                entitlement(policy, &suffix, action.product_id, event, date)?,
+                entitlement(policy, action.product_id, event, date)?,
             );
         }
         if let Some(state) = active.as_mut() {
-            state.accrue(charged, event, policy, &suffix, &mut effects)?;
+            state.accrue(charged, event, policy, &mut effects)?;
         }
     }
 
     if let Some(last) = active {
-        last.close(policy, &suffix, &mut effects);
+        last.close(policy, &mut effects);
     }
     effects.plan = plan.into_iter().collect::<Option<_>>().ok_or_else(|| {
         EngineError::new("INFEASIBLE", "not every fare obligation has a plan step")
     })?;
-    apply_reversals(policy, accepted, fare_events, &suffix, &mut effects)?;
-    let (root, code) = if policy.policy_id == "cf-p01-flat-single" {
-        ("node_cf_p01_root".to_owned(), "FLAT_FARE_SELECTED")
-    } else {
-        (format!("node_{suffix}_root"), "HAND_DERIVED_M1_OUTCOME")
-    };
-    effects.finish(identity, accepted.len(), &suffix, root, code, accepted)
+    apply_reversals(policy, accepted, fare_events, &mut effects)?;
+    let (root, code) = policy.names.root();
+    effects.finish(identity, accepted.len(), suffix, root, code, accepted)
 }
 
 fn plan_purchase(
@@ -1091,7 +1087,7 @@ fn plan_purchase(
         let verb = if is_pass {
             format!("use:{}", action.product_id)
         } else {
-            format!("reuse:{}", transfer_action_name(policy))
+            format!("reuse:{}", policy.names.transfer())
         };
         step(index, verb);
     }
@@ -1126,7 +1122,6 @@ fn apply_reversals(
     policy: &IrPolicy,
     accepted: &[Event<'_>],
     fare_events: &[&Event<'_>],
-    suffix: &str,
     effects: &mut Effects,
 ) -> Result<(), EngineError> {
     if !accepted.iter().any(|e| matches!(e.kind, Kind::Reversal(_))) {
@@ -1167,7 +1162,7 @@ fn apply_reversals(
             product_ref: product_ref.clone(),
         };
         let mut credit = LedgerItem::new(
-            format!("entry_{suffix}_{}", index + 1),
+            format!("entry_{}_{}", policy.names.suffix, index + 1),
             EntryKind::Credit,
             event,
             rule,
@@ -1190,7 +1185,7 @@ fn apply_reversals(
 }
 
 fn period_ref(policy: &IrPolicy, cap: Option<&Cap>, date: LocalDate) -> String {
-    let base = if policy.policy_id.starts_with("cf-sys-hsl") {
+    let base = if policy.names.helsinki() {
         "hsl-day"
     } else if let Some(cap) = cap {
         &cap.id
@@ -1200,50 +1195,7 @@ fn period_ref(policy: &IrPolicy, cap: Option<&Cap>, date: LocalDate) -> String {
             .first()
             .map_or("service-day", |window| &window.id)
     };
-    let suffix = if policy.policy_id.contains("spring-forward") {
-        "-23h"
-    } else if policy.policy_id.contains("fall-back") {
-        "-25h"
-    } else if policy.policy_id.contains("repeated-hour") {
-        "-repeated-hour"
-    } else {
-        ""
-    };
-    format!("{base}:{}{suffix}", format_date(date))
-}
-
-fn obligation_id(policy: &IrPolicy, index: usize) -> String {
-    if policy.policy_id == "cf-p01-flat-single" {
-        format!("obligation_cf_p01_{}", index + 1)
-    } else {
-        format!("obligation_{}", index + 1)
-    }
-}
-
-fn debit_entry_id(policy: &IrPolicy, suffix: &str, count: usize) -> String {
-    if policy.policy_id == "cf-p01-flat-single" {
-        numbered("entry_cf_p01_debit".to_owned(), count - 1)
-    } else {
-        format!("entry_{suffix}_{count}")
-    }
-}
-
-fn rule_id(policy: &IrPolicy, product_id: &str) -> String {
-    if policy.policy_id == "cf-p01-flat-single" {
-        "rule_flat_300".to_owned()
-    } else if policy.policy_id == "cf-edge-tiebreak-adversarial-product-priority" {
-        product_id.to_owned()
-    } else {
-        "rule_authored".to_owned()
-    }
-}
-
-fn transfer_action_name(policy: &IrPolicy) -> &'static str {
-    if policy.policy_id.starts_with("cf-sys-hsl") {
-        "HSL_TRANSFER"
-    } else {
-        "TRANSFER"
-    }
+    format!("{base}:{}{}", format_date(date), policy.names.period_suffix)
 }
 
 fn primary_service_date(policy: &IrPolicy, instant: Instant) -> Result<LocalDate, EngineError> {
@@ -1321,7 +1273,6 @@ fn parse_local_time(value: &str) -> Result<LocalTime, EngineError> {
 
 fn entitlement(
     policy: &IrPolicy,
-    suffix: &str,
     product_id: &str,
     event: &Event<'_>,
     date: LocalDate,
@@ -1337,7 +1288,7 @@ fn entitlement(
         .map_err(|error| EngineError::new("ARITHMETIC_OVERFLOW", error.to_string()))?
         .end;
     Ok(Grant {
-        entitlement_ref: format!("entitlement_{suffix}"),
+        entitlement_ref: format!("entitlement_{}", policy.names.suffix),
         product_ref: product_id.to_owned(),
         valid_from: event.occurred_at.to_owned(),
         valid_until: format_instant(policy, end, event.instant.source_offset().seconds() == 0)?,
