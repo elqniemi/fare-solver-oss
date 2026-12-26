@@ -144,7 +144,29 @@ def _netweevil(
     return rides
 
 
-def _digitransit(response: dict[str, Any], index: int) -> list[dict[str, str]]:
+def _check_trip(leg: dict[str, Any], for_quote: bool) -> None:
+    state = _field(leg, "tripOnServiceDate.realTimeTripState", dict)
+    for key in ("canceled", "added", "tripPatternModified"):
+        if (for_quote or key == "canceled" or key in state) and _field(state, key, bool):
+            raise ValueError(f"unsupported Digitransit trip status {key}")
+
+    # OTP includes both endpoints in stopCalls. A single call can be skipped
+    # without canceling the whole trip. Null realTime means no live information.
+    if not for_quote and "stopCalls" not in leg:
+        return
+    calls = _field(leg, "stopCalls", list)
+    if len(calls) < 2:
+        raise ValueError("stopCalls requires boarding and alighting calls")
+    for call in (calls[0], calls[-1]):
+        if not isinstance(call, dict) or (for_quote and "realTime" not in call):
+            raise ValueError("stopCalls requires realTime with cancellation status")
+        if call.get("realTime") is not None and _field(call, "realTime.canceled", bool):
+            raise ValueError("canceled Digitransit boarding or alighting call")
+
+
+def _digitransit(
+    response: dict[str, Any], index: int, for_quote: bool
+) -> list[dict[str, str]]:
     if response.get("errors"):
         raise ValueError("Digitransit response contains GraphQL errors")
     plan = _field(response, "data.planConnection", dict)
@@ -162,8 +184,7 @@ def _digitransit(response: dict[str, Any], index: int) -> list[dict[str, str]]:
             continue
         if _field(leg, "interlineWithPreviousLeg", bool):
             raise ValueError("interlined transit legs require explicit boarding semantics")
-        if _field(leg, "tripOnServiceDate.realTimeTripState.canceled", bool):
-            raise ValueError("cannot quote a canceled trip")
+        _check_trip(leg, for_quote)
         ids = {
             "route_id": _field(leg, "route.gtfsId", str),
             "trip_id": _field(leg, "trip.gtfsId", str),
@@ -174,10 +195,9 @@ def _digitransit(response: dict[str, Any], index: int) -> list[dict[str, str]]:
     return rides
 
 
-def boardings(
-    provider: str, response: dict[str, Any], *, itinerary: int = 0, feed_id: str | None = None
+def _boardings(
+    provider: str, response: dict[str, Any], itinerary: int, feed_id: str | None, *, for_quote: bool
 ) -> list[dict[str, str]]:
-    """Return one row per boarding for the caller's authoritative zone lookup."""
     if type(itinerary) is not int or itinerary < 0:
         raise ValueError("itinerary must be a nonnegative integer")
     if not isinstance(response, dict):
@@ -188,7 +208,7 @@ def boardings(
         elif provider == "digitransit":
             if feed_id is not None:
                 raise ValueError("feed_id applies only to NetWeevil")
-            rides = _digitransit(response, itinerary)
+            rides = _digitransit(response, itinerary, for_quote)
         else:
             raise ValueError("expected netweevil or digitransit")
     except OverflowError as error:
@@ -196,6 +216,13 @@ def boardings(
     if not rides:
         raise ValueError("no transit boardings in this itinerary")
     return rides
+
+
+def boardings(
+    provider: str, response: dict[str, Any], *, itinerary: int = 0, feed_id: str | None = None
+) -> list[dict[str, str]]:
+    """Return one row per boarding for the caller's authoritative zone lookup."""
+    return _boardings(provider, response, itinerary, feed_id, for_quote=False)
 
 
 def quote_events(
@@ -207,7 +234,7 @@ def quote_events(
     feed_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Match complete coverage to one itinerary and return synthetic FareEvent v1 objects."""
-    rides = boardings(provider, response, itinerary=itinerary, feed_id=feed_id)
+    rides = _boardings(provider, response, itinerary, feed_id, for_quote=True)
     rows = _field(coverage, "legs", list)
     if len(rows) != len(rides):
         raise ValueError("coverage requires one row per transit boarding")

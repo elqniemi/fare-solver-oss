@@ -226,6 +226,39 @@ class TransitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no transit"):
             boardings("digitransit", self.digi)
 
+    def test_digitransit_rejects_changed_trips_and_canceled_endpoints(self) -> None:
+        ride = self.legs[0]
+        state = ride["tripOnServiceDate"]["realTimeTripState"]
+        for key in ("added", "tripPatternModified"):
+            state[key] = True
+            with self.assertRaisesRegex(ValueError, key):
+                boardings("digitransit", self.digi)
+            state[key] = False
+        for call in ride["stopCalls"]:
+            call["realTime"] = {"canceled": True}
+            with self.assertRaisesRegex(ValueError, "canceled"):
+                boardings("digitransit", self.digi)
+            call["realTime"] = None
+
+    def test_saved_digitransit_response_needs_full_status_for_quotes(self) -> None:
+        expected = boardings("digitransit", self.digi)
+        coverage = example("coverage-digitransit")
+        ride = self.legs[0]
+        state = ride["tripOnServiceDate"]["realTimeTripState"]
+        for source, key in [(ride, "stopCalls"), (state, "tripPatternModified"), (state, "added")]:
+            value = source.pop(key)
+            self.assertEqual(boardings("digitransit", self.digi), expected)
+            with self.assertRaisesRegex(ValueError, key):
+                quote_events("digitransit", self.digi, coverage)
+            source[key] = value
+
+    def test_digitransit_rejects_incomplete_call_status(self) -> None:
+        endpoint = {"realTime": None}
+        for calls in ([], [endpoint], [{}, endpoint], [endpoint, {"realTime": {}}]):
+            self.legs[0]["stopCalls"] = calls
+            with self.assertRaises(ValueError):
+                quote_events("digitransit", self.digi, example("coverage-digitransit"))
+
     def test_cli_writes_only_json_or_fails_without_partial_events(self) -> None:
         rows = cli("netweevil", "--boardings", "--feed-id", "demo", raw=json.dumps(self.net))
         self.assertEqual(rows.returncode, 0, rows.stderr)

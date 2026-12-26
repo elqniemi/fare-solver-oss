@@ -140,8 +140,15 @@ Use the [scheduled start and end][otp-legs] with explicit offsets and whole seco
 The adapter accepts [JavaScript ISO times][hsl-ui] such as `2026-06-10T05:00:00.000Z`.
 One to nine zero fractional digits are allowed. Nonzero fractions fail validation.
 The query requests scheduled routing. The quote ignores live delay estimates.
-GraphQL and routing errors, missing stop or trip data, canceled trips, interlined
-legs where the rider can stay aboard, and walking-only itineraries fail explicitly.
+GraphQL and routing errors, missing stop or trip data, interlined legs where the
+rider can stay aboard, and walking-only itineraries fail explicitly.
+
+Quotes require [trip status][otp-status] and the [boarding and alighting calls][otp-calls]
+in `stopCalls`. Canceled trips, added trips, modified stop patterns and canceled
+endpoints fail explicitly. A call with `realTime: null` has no live information.
+If a saved query selected only `realTimeTripState.canceled`, `--boardings` can still
+list the segments. For a quote, rerun [the full query](examples/hsl.graphql) and
+confirm coverage against that response.
 
 ## Python and edge requests
 
@@ -194,6 +201,10 @@ Run `python3 -m unittest discover -s tools/transit -v`. The integration tests ru
   The two metro rides on 2026-05-11 run 06:05–06:10 and 06:15–06:25 UTC. With explicit
   A+B coverage on both, the illustrated transfer policy charges 320 EUR minor units.
   Setting `transfer_slack_s` to 400 produces an unreachable result and no events.
+- **Digitransit** — Use `graphql-core==3.2.6` to build the [pinned OTP schema][otp-legs]
+  and validate [the query](examples/hsl.graphql). Run `execute_sync` with `root_value`
+  set to the `data` object in the [example response](examples/digitransit.json).
+  Expect the same `data` object and no errors. This checks the schema offline.
 
 [net-guide]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit.md#L280-L344
 [net-id]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit-catalogue.md#L159-L180
@@ -216,3 +227,5 @@ Run `python3 -m unittest discover -s tools/transit -v`. The integration tests ru
 [hsl-ui]: https://github.com/HSLdevcom/digitransit-ui/blob/a5a1f2f41637a4e57807c254524975c55f3a8cf1/test/unit/client/component/itinerary/TransitLeg.test.jsx#L38-L55
 [hsl-plan]: https://github.com/HSLdevcom/digitransit-site/blob/3257170474bc631289780b76ab212e1eeb1fa58e/src/pages/en/developers/apis/1-routing-api/itinerary-planning/index.md#L48-L83
 [otp-legs]: https://github.com/HSLdevcom/OpenTripPlanner/blob/9f7275baf6b6c60699847c0c79673f920181f5fb/application/src/main/resources/org/opentripplanner/apis/gtfs/schema.graphqls#L902-L1101
+[otp-status]: https://github.com/HSLdevcom/OpenTripPlanner/blob/9f7275baf6b6c60699847c0c79673f920181f5fb/application/src/main/resources/org/opentripplanner/apis/gtfs/schema.graphqls#L2299-L2313
+[otp-calls]: https://github.com/HSLdevcom/OpenTripPlanner/blob/9f7275baf6b6c60699847c0c79673f920181f5fb/application/src/main/resources/org/opentripplanner/apis/gtfs/schema.graphqls#L405-L413

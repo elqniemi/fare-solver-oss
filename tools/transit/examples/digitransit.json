@@ -8,7 +8,10 @@
             "legs": [
               {
                 "mode": "BUS", "transitLeg": true, "interlineWithPreviousLeg": false,
-                "tripOnServiceDate": {"realTimeTripState": {"canceled": false}},
+                "tripOnServiceDate": {"realTimeTripState": {
+                  "canceled": false, "added": false, "tripPatternModified": false
+                }},
+                "stopCalls": [{"realTime": null}, {"realTime": null}],
                 "route": {"gtfsId": "HSL:10"}, "trip": {"gtfsId": "HSL:demo-1"},
                 "from": {"stop": {"gtfsId": "HSL:101"}}, "to": {"stop": {"gtfsId": "HSL:102"}},
                 "start": {"scheduledTime": "2026-06-10T08:00:00+03:00"},
@@ -16,14 +19,17 @@
               },
               {
                 "mode": "WALK", "transitLeg": false, "interlineWithPreviousLeg": false,
-                "tripOnServiceDate": null, "route": null, "trip": null,
+                "tripOnServiceDate": null, "stopCalls": [], "route": null, "trip": null,
                 "from": {"stop": {"gtfsId": "HSL:102"}}, "to": {"stop": {"gtfsId": "HSL:103"}},
                 "start": {"scheduledTime": "2026-06-10T08:45:00+03:00"},
                 "end": {"scheduledTime": "2026-06-10T08:55:00+03:00"}
               },
               {
                 "mode": "SUBWAY", "transitLeg": true, "interlineWithPreviousLeg": false,
-                "tripOnServiceDate": {"realTimeTripState": {"canceled": false}},
+                "tripOnServiceDate": {"realTimeTripState": {
+                  "canceled": false, "added": false, "tripPatternModified": false
+                }},
+                "stopCalls": [{"realTime": {"canceled": false}}, {"realTime": {"canceled": false}}],
                 "route": {"gtfsId": "HSL:M1"}, "trip": {"gtfsId": "HSL:demo-2"},
                 "from": {"stop": {"gtfsId": "HSL:103"}}, "to": {"stop": {"gtfsId": "HSL:104"}},
                 "start": {"scheduledTime": "2026-06-10T09:00:00+03:00"},

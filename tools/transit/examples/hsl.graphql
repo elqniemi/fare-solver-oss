@@ -13,7 +13,8 @@ query ScheduledJourney {
           mode
           transitLeg
           interlineWithPreviousLeg
-          tripOnServiceDate { realTimeTripState { canceled } }
+          tripOnServiceDate { realTimeTripState { canceled added tripPatternModified } }
+          stopCalls { realTime { canceled } }
           route { gtfsId }
           trip { gtfsId }
           from { stop { gtfsId } }
