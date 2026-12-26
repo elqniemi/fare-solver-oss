@@ -1,0 +1,9 @@
+{
+  "format_version": "1",
+  "family": "CF-J03",
+  "case": "subsecond-expiry",
+  "taxonomy_ids": ["J-03"],
+  "description": "A boarding 800 milliseconds before transfer expiry reuses the original fare.",
+  "evaluation_at": "2026-03-10T09:30:00.100Z",
+  "expected_decision_digest": "sha256:66cfce2a9ab87009157699b261d69ad7d0cf0c17b4c04f3012343bbd4283f520"
+}

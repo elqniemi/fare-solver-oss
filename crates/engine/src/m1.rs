@@ -19,7 +19,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use solver::{CandidateAction, Obligation};
 use timebase::{
-    Instant, LocalDate, LocalTime, LocalTimeResolution, ServiceDayCalendar, TimeZoneDatabase,
+    Instant, Interval, LocalDate, LocalTime, LocalTimeResolution, ServiceDayCalendar,
+    TimeZoneDatabase,
 };
 
 pub(super) const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
@@ -670,14 +671,14 @@ fn build_single_actions(
             let max = usize::try_from(rule.maximum_transfers)
                 .map_err(|_| EngineError::new("POLICY_INVALID", "transfer bound overflows"))?;
             for index in eligible.iter().skip(cursor + 1).take(max) {
-                let elapsed = events[*index]
-                    .instant
-                    .unix_seconds()
-                    .checked_sub(events[start].instant.unix_seconds())
-                    .ok_or_else(|| EngineError::new("ARITHMETIC_OVERFLOW", "time subtraction"))?;
-                if elapsed < 0
-                    || u64::try_from(elapsed).unwrap_or(u64::MAX) >= rule.duration_seconds
-                {
+                let gap = Interval {
+                    start: events[start].instant,
+                    end: events[*index].instant,
+                };
+                let elapsed = gap
+                    .duration_nanoseconds()
+                    .map_err(|error| EngineError::new("ARITHMETIC_OVERFLOW", error.to_string()))?;
+                if !(0..i128::from(rule.duration_seconds) * 1_000_000_000).contains(&elapsed) {
                     break;
                 }
                 if rule.route_change_required && events[*index].route == events[start].route {
