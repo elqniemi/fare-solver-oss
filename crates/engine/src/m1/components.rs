@@ -1,23 +1,14 @@
-//! Independent, positive-cost M1 choices. See `spec/m1-components.md`.
+//! Exact uncapped M1 choices. See `spec/m1-components.md`.
 
 use solver::{SolveError, SolveRequest};
 
-// On short single/pass histories the direct search is cheaper than cloning and reindexing.
+// On short single/pass histories direct search is cheaper than grouping alternatives.
 const DIRECT_CANDIDATES: usize = 12;
 
-fn can_reduce(request: &SolveRequest) -> bool {
-    let n = request.obligations.len();
+fn can_split(request: &SolveRequest) -> bool {
     let bound = request.certificate.max_candidates_per_obligation;
-    if request.candidates.len() <= DIRECT_CANDIDATES
-        || bound <= 1
-        || request.fuel == 0
-        || !request.committed_ledger_prefix.is_empty()
-    {
-        return false;
-    }
-
     // Reduction must never hide an invalid candidate or an exceeded certificate.
-    let mut counts = vec![0; n];
+    let mut counts = vec![0; request.obligations.len()];
     for action in &request.candidates {
         if action.cost.amount_minor() <= 0
             || action.cost.currency() != &request.currency
@@ -39,10 +30,20 @@ fn can_reduce(request: &SolveRequest) -> bool {
 
 /// M1 supplies unique action and obligation IDs. Caps stay on the whole-history path.
 pub(super) fn select(request: &SolveRequest) -> Result<Vec<usize>, SolveError> {
-    if !can_reduce(request) {
+    if request.candidates.len() <= DIRECT_CANDIDATES
+        || request.certificate.max_candidates_per_obligation <= 1
+        || request.fuel == 0
+        || !request.committed_ledger_prefix.is_empty()
+    {
         return solver::select(request);
     }
     let n = request.obligations.len();
+    if n <= u128::BITS as usize {
+        return solver::select_by_coverage(request);
+    }
+    if !can_split(request) {
+        return solver::select(request);
+    }
     // Only the best positive charge can be useful for identical coverage.
     let mut ranked: Vec<_> = request.candidates.iter().enumerate().collect();
     ranked.sort_unstable_by_key(|&(_, action)| {
@@ -175,18 +176,47 @@ mod tests {
             action.product_priority = 1;
         }
         assert_eq!(select(&input), Ok((1..256).step_by(2).collect()));
+        input.candidates[1].action_id = input.candidates[0].action_id.clone();
+        assert_eq!(
+            select(&input),
+            Err(SolveError::DuplicateActionId {
+                action_id: "action_000".into(),
+            })
+        );
     }
 
     #[test]
     fn independent_pairs_share_one_budget_including_roots() {
-        let mut input = pairs(128);
-        // Per pair: root, pass, first single, pruned single + pass, and both singles.
-        input.fuel = 64 * 5;
-        assert_eq!(select(&input), Ok((0..192).step_by(3).collect()));
-        for consumed in [315, 319] {
-            input.fuel = consumed;
-            assert_eq!(select(&input), Err(SolveError::FuelExhausted { consumed }));
+        // Four edges per pair. The mask search has one root and split parts each have one.
+        for (n, budget) in [(128, 1 + 64 * 4), (130, 65 * 5)] {
+            let mut input = pairs(n);
+            input.fuel = budget;
+            assert_eq!(select(&input), Ok((0..n * 3 / 2).step_by(3).collect()));
+            for consumed in [budget - 5, budget - 1] {
+                input.fuel = consumed;
+                assert_eq!(select(&input), Err(SolveError::FuelExhausted { consumed }));
+            }
         }
+    }
+
+    #[test]
+    fn dense_zone_transfers_cross_all_service_day_boundaries() {
+        // Alternating ABC and AB every 40 minutes. A 90-minute ticket can span
+        // three rides, or two AB rides with a gap. Each day needs an ABC pass
+        // or at least six 440-unit singles for the ABC rides alone.
+        let days = [0..33, 33..69, 69..105, 105..128];
+        let passes = days.iter().cloned().map(|day| (1_250, day.collect()));
+        let ab_passes = days
+            .iter()
+            .cloned()
+            .map(|day| (800, day.filter(|i| i % 2 == 1).collect()));
+        let singles = (0..128).map(|i| (440, (i..(i + 3).min(128)).collect()));
+        let ab = (1..128)
+            .step_by(2)
+            .map(|i| (320, (i..(i + 3).min(128)).step_by(2).collect()));
+        let mut input = request(128, passes.chain(ab_passes).chain(singles).chain(ab));
+        input.fuel = 4_096;
+        assert_eq!(select(&input), Ok(vec![0, 1, 2, 3]));
     }
 
     #[test]
