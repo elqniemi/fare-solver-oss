@@ -4,7 +4,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use fare_solver_engine::PreparedPolicy;
@@ -211,27 +210,32 @@ fn compile_policy(object: &Map<String, Value>) -> Result<CompiledPolicy, RpcFail
     let value = object
         .get("policy")
         .ok_or_else(|| validation("/policy", "required", "policy is required"))?;
-    let source = policy_source(value, format)?;
-    compile(source.as_bytes(), format).map_err(|error| policy_error(&error))
-}
-
-fn policy_source(value: &Value, format: SourceFormat) -> Result<Cow<'_, str>, RpcFailure> {
-    match (format, value) {
-        (SourceFormat::Yaml, Value::String(source)) => Ok(Cow::Borrowed(source)),
-        (SourceFormat::Json, Value::String(source)) => {
-            serde_json::from_str::<Value>(source)
-                .map_err(|_| validation("/policy", "format", "policy is invalid JSON"))?;
-            Ok(Cow::Borrowed(source))
+    let result = match (format, value) {
+        (_, Value::String(source)) => compile(source.as_bytes(), format),
+        (SourceFormat::Json, Value::Object(_)) => compile(
+            &serde_json::to_vec(value).map_err(internal_failure)?,
+            format,
+        ),
+        _ => {
+            return Err(validation(
+                "/policy",
+                "type",
+                "policy must match its declared format",
+            ))
         }
-        (SourceFormat::Json, Value::Object(_)) => serde_json::to_string(value)
-            .map(Cow::Owned)
-            .map_err(internal_failure),
-        _ => Err(validation(
-            "/policy",
-            "type",
-            "policy must match its declared format",
-        )),
-    }
+    };
+    result.map_err(|error| {
+        // Preserve the protocol's syntax diagnostic without parsing valid sources twice.
+        if format == SourceFormat::Json
+            && value
+                .as_str()
+                .is_some_and(|s| serde_json::from_str::<Value>(s).is_err())
+        {
+            validation("/policy", "format", "policy is invalid JSON")
+        } else {
+            policy_error(&error)
+        }
+    })
 }
 
 fn optional_format(object: &Map<String, Value>) -> Result<SourceFormat, RpcFailure> {
