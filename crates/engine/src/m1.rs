@@ -552,7 +552,7 @@ fn evaluate(
     }
     let transfers = Transfers::new(policy, &fare_events)?;
     let candidates = build_actions(policy, &fare_events, &currency, &transfers)?;
-    let request = solver::SolveRequest {
+    let mut request = solver::SolveRequest {
         currency,
         obligations: fare_events
             .iter()
@@ -570,8 +570,7 @@ fn evaluate(
     };
     let mut selected = components::select(&request)
         .map_err(|error| EngineError::new(error.code(), error.to_string()))?;
-    // The solver returns canonical ID order. Keep it as the tie-break for coincident actions.
-    selected.sort_by_key(|&index| request.candidates[index].covers[0]);
+    assign_boardings(&mut request, &mut selected);
     assemble_decision(
         policy,
         accepted,
@@ -590,6 +589,32 @@ fn evaluate(
         }),
         identity,
     )
+}
+
+// A cover identifies what a ticket can serve. Each boarding in the rider's
+// plan needs exactly one owner. See spec/ledger.md for the assignment order.
+fn assign_boardings(request: &mut solver::SolveRequest, selected: &mut Vec<usize>) {
+    let actions = &mut request.candidates;
+    // The solver supplies canonical action-ID order, including for tied starts.
+    selected.sort_by_key(|&i| actions[i].covers[0]);
+    let n = request.obligations.len();
+    if selected
+        .iter()
+        .map(|&i| actions[i].covers.len())
+        .sum::<usize>()
+        == n
+    {
+        return;
+    }
+    let mut assigned = vec![false; n];
+    for &i in selected.iter().rev() {
+        actions[i]
+            .covers
+            .retain(|&j| !std::mem::replace(&mut assigned[j], true));
+    }
+    // Only zero-cost candidates can lack an exclusive boarding in an optimum.
+    selected.retain(|&i| !actions[i].covers.is_empty());
+    selected.sort_unstable_by_key(|&i| actions[i].covers[0]);
 }
 
 impl IrPolicy {

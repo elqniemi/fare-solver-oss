@@ -39,6 +39,7 @@ fn shared_policy_replays_independent_boardings() -> Result<()> {
         "CF-SYS-HSL/offline-two-days",
         "CF-SYS-HSL/cap-before-transfer",
         "CF-SYS-HSL/overlapping-zone-transfers",
+        "CF-SYS-HSL/overlapping-pass-single",
     ] {
         let (policy, mut request, expected) = fixture(case)?;
         assert_eq!(
@@ -337,5 +338,40 @@ fn one_ticket_covers_a_full_batch_under_a_high_cap() -> Result<()> {
     assert!(steps[1..]
         .iter()
         .all(|step| step["action"] == "reuse:HSL_TRANSFER"));
+    Ok(())
+}
+
+#[test]
+fn intersecting_day_passes_link_each_charge_to_its_purchase() -> Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/CF-SYS-HSL/overlapping-pass-single/policy.json");
+    let mut source: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let products = source["products"]
+        .as_array_mut()
+        .ok_or("missing products")?;
+    products.retain(|p| p["kind"] == "pass");
+    products[1]["eligibility"]["zone_ids"] = json!(["B", "C"]);
+    let compiled = policy_core::compile_json(&serde_json::to_vec(&source)?)?;
+    let (_, mut request, _) = fixture("CF-SYS-HSL/overlapping-pass-single")?;
+    request["compiled_ir_digest"] = json!(compiled.compiled_ir_digest());
+    let events = request["events"].as_array_mut().ok_or("missing events")?;
+    events.truncate(3);
+    for (event, zone) in events.iter_mut().zip(["B", "A", "C"]) {
+        event["service"]["zone_refs"] = json!([zone]);
+    }
+    let bytes = PreparedPolicy::new(&compiled)?.solve_request(&serde_json::to_vec(&request)?)?;
+    let decision: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(
+        decision["settlement_instruction"]["amount"]["minor_units"],
+        800 + 1250
+    );
+    for (index, product) in [(0, "AB_DAY"), (2, "ABC_DAY")] {
+        let debit = &decision["ledger_delta"][index];
+        let step = &decision["plan"][index];
+        assert_eq!(step["action"], format!("purchase:{product}"));
+        assert_eq!(step["event_ids"], debit["event_ids"]);
+        assert_eq!(debit["details"]["product_ref"], product);
+        assert_eq!(debit["details"]["obligation_ref"], step["obligation_ref"]);
+    }
     Ok(())
 }

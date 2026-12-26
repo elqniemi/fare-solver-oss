@@ -26,6 +26,16 @@ period, even when the previous period only recorded progress. Number repeated fi
 flat debits the same way. These ordinals are computed after deduplication and canonical
 ordering. They are local to the decision and must never serve as payment idempotency keys.
 
+An M1 plan assigns one action to each boarding. Selected single tickets and day
+passes can overlap. Assign a shared boarding to the action with the later
+original start, then the greater canonical action ID. Anchor every purchase,
+debit and grant at its first assigned boarding. Record the purchases in this
+order. A later anchor preserves the service day for a pass and cannot shorten
+a single ticket's remaining validity. The price must still cover every assigned
+boarding. A positive charge always has an exclusive boarding, since removing
+an entirely redundant charge would improve the objective. A zero-cost action
+with no assigned boarding produces no purchase.
+
 ## Coverage and finality
 
 - `covered`: every fare obligation has a legal covering action.

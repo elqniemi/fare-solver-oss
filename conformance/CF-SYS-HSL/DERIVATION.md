@@ -114,3 +114,19 @@ C-05, J-03, P-02 and W-01 use the policy of `adversarial-cap-grant`.
 4. Either 04:20 or 04:40 needs a purchase, and 160 is the lowest available
    additional price. Three debits, one cap entry and one grant establish the
    optimum of 800 EUR minor units.
+
+## `overlapping-pass-single`
+
+J-03, P-02, P-17 and W-01 use the policy of `ab-day-with-abc-single`.
+
+1. The 08:00 AB and 08:15 ABC rides are within the 90-minute window. The
+   later AB rides at 10:00, noon and 14:00 are each beyond the previous
+   single's validity. The three later rides alone cost 960 in singles.
+2. The ABC day ticket costs 1250. A 440 ABC_SINGLE and three later AB
+   singles cost 1400. AB_DAY plus ABC_SINGLE costs 800 + 440 = 1240
+   and is optimal. A day pass for AB alone cannot cover C.
+3. Both products can cover the first ride. The canonical action IDs put
+   `AB_DAY` after `ABC_SINGLE` at that start. Assign AB_DAY to the 08:00
+   boarding and ABC_SINGLE to the 08:15 boarding. Debit 800 and issue
+   the day pass at 08:00. Debit 440 at 08:15. The last three boardings
+   use the pass, which expires at 04:30 the next morning.
