@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 MAX_REQUEST_BYTES = 128 * 1024
 MAX_DECISION_BYTES = 4 * 1024 * 1024
+_CLAIM_BYTES = 16
 
 
 class RequestConflict(ValueError):
@@ -116,11 +117,15 @@ class OfflineQueue:
             if len(proofs) != 1 or self._open("", proofs[0][0]) != (b"", b""):
                 raise QueueCorrupt("invalid queue key proof")
             self._proof = proofs[0][0]
+            # SQLite accepts text in an INTEGER column. A text deadline never expires.
             requests, deliveries, valid_pairs = db.execute("""
                 SELECT (SELECT count(*) FROM requests), (SELECT count(*) FROM deliveries),
                        (SELECT count(*) FROM requests JOIN deliveries USING(request_id)
-                        WHERE reconciled IN (0, 1))
-            """).fetchone()
+                        WHERE reconciled IN (0, 1) AND typeof(lease_until)='integer'
+                          AND ((lease_until=0 AND claim IS NULL)
+                            OR (reconciled=0 AND lease_until>0
+                                AND typeof(claim)='blob' AND length(claim)=?)))
+            """, (_CLAIM_BYTES,)).fetchone()
             if not requests == deliveries == valid_pairs:
                 raise QueueCorrupt("inconsistent delivery records")
 
@@ -219,7 +224,7 @@ class OfflineQueue:
                 return None
             request_id: str = row[0]
             sealed = row[1]
-            claim = os.urandom(16)
+            claim = os.urandom(_CLAIM_BYTES)
             db.execute(
                 "UPDATE deliveries SET claim=?, lease_until=? WHERE request_id=?",
                 (claim, now + self._lease_ns, request_id),

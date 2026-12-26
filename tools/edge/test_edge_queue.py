@@ -115,6 +115,15 @@ class OfflineTests(unittest.TestCase):
             "DELETE FROM requests",
             "UPDATE deliveries SET request_id='other'",
             "UPDATE deliveries SET reconciled=2",
+            "UPDATE deliveries SET lease_until='malformed'",
+            "UPDATE deliveries SET lease_until='malformed', claim=zeroblob(16)",
+            "UPDATE deliveries SET lease_until=0.5, claim=zeroblob(16)",
+            "UPDATE deliveries SET lease_until=-1, claim=zeroblob(16)",
+            "UPDATE deliveries SET lease_until=1",
+            "UPDATE deliveries SET claim=zeroblob(16)",
+            "UPDATE deliveries SET lease_until=1, claim=X'01'",
+            "UPDATE deliveries SET lease_until=1, claim='0123456789abcdef'",
+            "UPDATE deliveries SET reconciled=1, lease_until=1, claim=zeroblob(16)",
         )):
             path = self.path.with_name(f"restore-{i}.db")
             if i:
@@ -268,10 +277,12 @@ class OfflineTests(unittest.TestCase):
             child.kill()
             child.join()
         self.assertEqual(child.exitcode, 42)
-        self.assertEqual(self.queue.pending_count(), 1)
-        self.assertIsNone(self.queue.replay_one(unexpected))
+        recovered = OfflineQueue(self.path, self.key, create=False)
+        self.assertEqual(recovered.pending_count(), 1)
+        self.assertIsNone(recovered.replay_one(unexpected))
         with patch("tools.edge.edge_queue.time_ns", return_value=time_ns() + 3601 * 10**9):
-            self.assertEqual(self.queue.replay_one(solve), "req-1")
+            expired = OfflineQueue(self.path, self.key, create=False)
+            self.assertEqual(expired.replay_one(solve), "req-1")
         self.assertEqual(self.queue.pending_count(), 0)
 
     def test_stale_worker_cannot_acknowledge_replacement(self) -> None:
