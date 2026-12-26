@@ -12,7 +12,8 @@ _MODES = {"bus": "bus", "tram": "tram", "subway": "metro", "rail": "rail", "ferr
 _DIGITRANSIT_MODES = {key.upper(): value for key, value in _MODES.items()}
 _IDS = ("route_id", "trip_id", "from_id", "to_id")
 _SCHEDULED_TIME = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:[0-5][0-9])"
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})"
+    r"(?:(:[0-9]{2})(?:\.0{1,9})?)?(Z|[+-][0-9]{2}:[0-5][0-9])"
 )
 
 
@@ -53,10 +54,13 @@ def _at(origin: int, leg: dict[str, Any], key: str) -> datetime:
 
 
 def _scheduled(leg: dict[str, Any], key: str) -> datetime:
-    stamp = _field(leg, f"{key}.scheduledTime", str)
-    if not _SCHEDULED_TIME.fullmatch(stamp):
+    match = _SCHEDULED_TIME.fullmatch(_field(leg, f"{key}.scheduledTime", str))
+    if not match:
         raise ValueError(f"{key}.scheduledTime requires ISO time with an offset and whole seconds")
-    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc)
+    # Normalize JavaScript's .000Z spelling without truncating subsecond instants.
+    minute, seconds, offset = match.groups("")
+    stamp = minute + seconds + offset.replace("Z", "+00:00")
+    return datetime.fromisoformat(stamp).astimezone(timezone.utc)
 
 
 def _legs(
@@ -94,6 +98,8 @@ def _netweevil(
         result = _field(response, "result", dict)
     elif not isinstance(feed_id, str) or not feed_id.strip():
         raise ValueError("raw NetWeevil results require feed_id (--feed-id)")
+    if feed_id.startswith("catalog:"):
+        raise ValueError("use the stored NetWeevil feed_id for a catalog selection")
     if result.get("outcome") != "scheduled":
         raise ValueError("expected a scheduled NetWeevil result")
     if result.get("feeds") or result.get("realtime") is not None:

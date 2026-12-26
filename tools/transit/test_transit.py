@@ -65,6 +65,19 @@ class TransitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "feed_id"):
             boardings("netweevil", self.http, feed_id="demo")
 
+    def test_netweevil_catalog_selection_needs_one_stored_feed_id(self) -> None:
+        self.http["service"]["feed_id"] = "fi_hsl"
+        self.assertEqual(
+            boardings("netweevil", self.net, feed_id="fi_hsl"),
+            boardings("netweevil", self.http),
+        )
+        for selector in ("catalog:fi/hsl", "catalog:fi"):
+            with self.assertRaisesRegex(ValueError, "stored NetWeevil feed_id"):
+                boardings("netweevil", self.net, feed_id=selector)
+        self.http["service"]["feed_ids"] = ["fi_hsl", "fi_nysse"]
+        with self.assertRaisesRegex(ValueError, "single NetWeevil feed"):
+            boardings("netweevil", self.http)
+
     def test_single_tap_quote_is_repeatable_and_keeps_complete_zones(self) -> None:
         self.coverage["legs"][0]["zone_refs"] = ["C", "A", "B"]
         events = quote_events("netweevil", self.http, self.coverage)
@@ -112,6 +125,18 @@ class TransitTests(unittest.TestCase):
         self.legs[0]["end"]["scheduledTime"] = "2026-10-25T03:05:00+02:00"
         first = boardings("digitransit", self.digi)[0]
         self.assertEqual(first["occurred_at"], "2026-10-25T00:50:00Z")
+
+    def test_digitransit_whole_seconds_survive_iso_serialization(self) -> None:
+        coverage = example("coverage-digitransit")
+        expected = quote_events("digitransit", self.digi, coverage)
+        self.legs[1]["end"]["scheduledTime"] = "2026-06-10T05:55:00.000Z"
+        for stamp in ("05:00:00.000Z", "08:00:00.0+03:00", "08:00:00.000000000+03:00"):
+            self.legs[0]["start"]["scheduledTime"] = "2026-06-10T" + stamp
+            self.assertEqual(quote_events("digitransit", self.digi, coverage), expected)
+        for stamp in ("05:00:00.001Z", "05:00:00.000000001Z", "05:00:00.000", "05:00.000Z"):
+            self.legs[0]["start"]["scheduledTime"] = "2026-06-10T" + stamp
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(ValueError, "scheduledTime"):
+                boardings("digitransit", self.digi)
 
     def test_missing_stale_or_invalid_coverage_never_uses_endpoint_zones(self) -> None:
         for key in ("from", "to"):

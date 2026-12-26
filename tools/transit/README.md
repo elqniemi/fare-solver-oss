@@ -75,19 +75,25 @@ by ASCII identifier. Walking legs create no event.
 ### NetWeevil
 
 The [CLI guide][net-guide] uses a [route request][net-request] with a loaded GTFS feed.
-Set `FEED_ID` and adjust [journey.json](examples/journey.json) to your feed and service date.
+Set `FEED_ID` to the stored workspace ID. HSL’s [default catalogue ID in the workspace][net-id]
+is `fi_hsl`. An [import with `--name hsl`][net-name] uses `hsl`. Adjust
+[journey.json](examples/journey.json) to your feed and service date.
 
 ```sh
-netweevil analyze transit-route --feed "$FEED_ID" \
+FEED_ID=fi_hsl
+netweevil analyze transit-route --offline --feed "$FEED_ID" \
   --request tools/transit/examples/journey.json --out result.json
 python3 -m tools.transit netweevil --feed-id "$FEED_ID" --boardings < result.json
 ```
 
-GTFS identifiers are local to a feed. For raw CLI output, pass the same `--feed-id`
-when listing boardings and converting with `--coverage`. For the `{service, result}`
-response from [`POST /v1/transit-route`][net-post], the adapter reads
-[`service.feed_id`][net-service] and checks any supplied `--feed-id` against it.
-Keep that exact `feed_id` on every coverage row.
+NetWeevil can [download a catalogue selection on first use][net-offline].
+`--offline` keeps routing local and requires the feed to be available locally.
+The adapter rejects selectors such as `catalog:fi/hsl` and `catalog:fi` because
+GTFS identifiers are local to one stored feed. For raw CLI output, pass the same
+`--feed-id` when listing boardings and converting with `--coverage`. For the
+`{service, result}` response from [`POST /v1/transit-route`][net-post], the
+adapter reads [`service.feed_id`][net-service] from the [feed manifest][net-manifest]
+and checks any supplied `--feed-id` against it. Keep that ID on every coverage row.
 
 Here is the equivalent HTTP request to a local NetWeevil service. Use a scheduled,
 single-feed request with walking connections and no realtime overlay. Preserve any
@@ -123,6 +129,8 @@ python3 -m tools.transit digitransit --boardings < result.json
 
 Index N selects [`data.planConnection.edges[N].node.legs`][hsl-plan].
 Use the [scheduled start and end][otp-legs] with explicit offsets and whole seconds.
+The adapter accepts [JavaScript ISO times][hsl-ui] such as `2026-06-10T05:00:00.000Z`.
+One to nine zero fractional digits are allowed. Nonzero fractions fail validation.
 The query requests scheduled routing. The quote ignores live delay estimates.
 GraphQL and routing errors, missing stop or trip data, canceled trips, interlined
 legs where the rider can stay aboard, and walking-only itineraries fail explicitly.
@@ -171,6 +179,10 @@ Run `python3 -m unittest discover -s tools/transit -v`. The integration tests ru
 `jsonschema`, `fare_solver` and a built CLI (`target/debug/fare` or `FARE_BIN`) are available.
 
 [net-guide]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit.md#L280-L344
+[net-id]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit-catalogue.md#L159-L180
+[net-name]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit-catalogue.md#L39-L47
+[net-offline]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit-catalogue.md#L90-L107
+[net-manifest]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/api/src/transit.rs#L278-L285
 [net-request]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/examples/requests/transit_openov_groningen.json
 [net-post]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L2826-L2895
 [net-service]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L13763-L13779
@@ -180,5 +192,6 @@ Run `python3 -m unittest discover -s tools/transit -v`. The integration tests ru
 [net-time]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit.md#L900-L925
 [hsl-endpoint]: https://github.com/HSLdevcom/digitransit-site/blob/3257170474bc631289780b76ab212e1eeb1fa58e/src/pages/en/developers/apis/1-routing-api/index.md#L21-L40
 [hsl-key]: https://github.com/HSLdevcom/digitransit-site/blob/3257170474bc631289780b76ab212e1eeb1fa58e/src/pages/en/developers/api-registration/index.md#L25
+[hsl-ui]: https://github.com/HSLdevcom/digitransit-ui/blob/a5a1f2f41637a4e57807c254524975c55f3a8cf1/test/unit/client/component/itinerary/TransitLeg.test.jsx#L38-L55
 [hsl-plan]: https://github.com/HSLdevcom/digitransit-site/blob/3257170474bc631289780b76ab212e1eeb1fa58e/src/pages/en/developers/apis/1-routing-api/itinerary-planning/index.md#L48-L83
 [otp-legs]: https://github.com/HSLdevcom/OpenTripPlanner/blob/9f7275baf6b6c60699847c0c79673f920181f5fb/application/src/main/resources/org/opentripplanner/apis/gtfs/schema.graphqls#L902-L1101
