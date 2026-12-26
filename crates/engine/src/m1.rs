@@ -1125,38 +1125,54 @@ fn apply_reversals(
     fare_events: &[&Event<'_>],
     effects: &mut Effects,
 ) -> Result<(), EngineError> {
-    if !accepted.iter().any(|e| matches!(e.kind, Kind::Reversal(_))) {
+    if accepted.len() == fare_events.len() {
         return Ok(());
     }
-    // A transfer can name a valid event with no debit. Keep that error distinct
-    // from a reference to an unknown event, and retain the first debit per event.
-    let mut debits: BTreeMap<_, _> = fare_events.iter().map(|event| (event.id, None)).collect();
-    for (index, entry) in effects.ledger.iter().enumerate() {
-        if matches!(entry.kind, EntryKind::Debit) {
-            if let Some(slot) = debits.get_mut(entry.event_ids[0].as_str()) {
-                slot.get_or_insert(index);
-            }
-        }
+    if !effects.entitlements.is_empty()
+        || !effects.periods.is_empty()
+        || effects.ledger.len() != fare_events.len()
+    {
+        return Err(EngineError::new(
+            "OUT_OF_PROFILE",
+            "reversals require independent single-ticket debits",
+        ));
     }
+    // Merge the priced boardings and credits once in canonical order. An
+    // outstanding debit can be consumed only after it has appeared, and only once.
+    let mut purchases = std::mem::take(&mut effects.ledger)
+        .into_iter()
+        .zip(std::mem::take(&mut effects.plan));
+    let mut outstanding = BTreeMap::new();
     for (index, event) in accepted.iter().enumerate() {
+        let obligation = policy.names.obligation(index);
         let Kind::Reversal(target) = event.kind else {
+            let (mut debit, mut step) = purchases
+                .next()
+                .ok_or_else(|| EngineError::new("INTERNAL", "missing independent purchase"))?;
+            let Details::Charge { obligation_ref, .. } = &mut debit.details else {
+                return Err(EngineError::new(
+                    "INTERNAL",
+                    "expected an independent debit",
+                ));
+            };
+            debit.entry_id = policy.names.debit(index + 1);
+            obligation_ref.clone_from(&obligation);
+            step.obligation_ref = obligation;
+            outstanding.insert(event.id, index);
+            effects.ledger.push(debit);
+            effects.plan.push(step);
             continue;
         };
         let target =
             target.ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target is absent"))?;
-        let debit = debits
-            .get_mut(target)
-            .ok_or_else(|| EngineError::new("EVENT_INVALID", "reversal target is unknown"))?
-            .take()
-            .ok_or_else(|| {
-                EngineError::new("EVENT_INVALID", "reversal target has no outstanding debit")
-            })?;
+        let debit = outstanding.remove(target).ok_or_else(|| {
+            EngineError::new("EVENT_INVALID", "reversal target has no outstanding debit")
+        })?;
         let debit = &effects.ledger[debit];
         let (Details::Charge { product_ref, .. }, Some(amount)) = (&debit.details, &debit.amount)
         else {
             return Err(EngineError::new("INTERNAL", "debit is malformed"));
         };
-        let obligation = format!("obligation_{}", index + 1);
         let rule = &debit.rule_ids[0];
         let details = Details::Charge {
             obligation_ref: obligation.clone(),

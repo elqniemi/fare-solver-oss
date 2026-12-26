@@ -144,6 +144,40 @@ fn a_replayed_reversal_can_only_credit_its_debit_once() -> Result<(), Box<dyn Er
             "EVENT_INVALID"
         );
     }
+    events[1]["occurred_at"] = "2026-03-10T07:59:59Z".into();
+    let future = solve(&events[..2])
+        .err()
+        .ok_or("reversed a future purchase")?;
+    assert_eq!(future.code(), "EVENT_INVALID");
+    Ok(())
+}
+
+#[test]
+fn a_credit_cannot_leave_dependent_coverage_in_place() -> Result<(), Box<dyn Error>> {
+    let original = corpus().join("CF-EDGE-REPLAY/adversarial-reversal/events.json");
+    let source: Vec<Value> = serde_json::from_slice(&fs::read(original)?)?;
+    for case in [
+        "ab-transfer",
+        "ab-day-with-abc-single",
+        "adversarial-cap-grant",
+    ] {
+        let path = corpus().join("CF-SYS-HSL").join(case);
+        let policy = policy_core::compile_json(&fs::read(path.join("policy.json"))?)?;
+        let mut events: Vec<Value> = serde_json::from_slice(&fs::read(path.join("events.json"))?)?;
+        let mut reversal = source[1].clone();
+        reversal["account_ref"] = events[0]["account_ref"].clone();
+        reversal["event_data"]["target_event_id"] = events[0]["event_id"].clone();
+        reversal["occurred_at"] = "2026-06-11T00:00:00Z".into();
+        reversal["source"]["source_sequence"] = 20.into();
+        events.push(reversal);
+        let result = fare_solver_engine::PreparedPolicy::new(&policy)?
+            .solve_values(&events, "2026-06-11T00:00:00Z");
+        assert_eq!(
+            result.err().ok_or("issued partial refund")?.code(),
+            "OUT_OF_PROFILE",
+            "{case}"
+        );
+    }
     Ok(())
 }
 

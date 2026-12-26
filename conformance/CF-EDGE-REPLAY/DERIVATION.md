@@ -35,3 +35,16 @@ Taxonomy: C-08, J-01. Canonical event order is the order in `events.json`.
 3. Ledger and settlement: A 300 debit followed causally by a 300 credit; settlement is none.
 4. Period totals: Any provisional accumulator returns to zero.
 5. Objective/adversarial check: The append-only credit preserves the original ledger fact.
+
+## `reversal-followed-by-boarding`
+
+C-08 and J-01 use the fixed policy and IR of `adversarial-reversal`.
+
+1. The 10:00 boarding arrives first. Deduplication accepts the 09:00 reversal
+   once, and canonical ordering places the 08:00 boarding first.
+2. Both boardings require a SINGLE at 300 each. The 09:00 reversal targets
+   only the first boarding. The net amount is 300 + 300 − 300 = 300 EUR
+   minor units. No transfer, grant or accumulator applies.
+3. The plan and ledger follow effective time. Debit 1 refers to event 1,
+   credit 2 to event 2 and debit 3 to event 3. The explanation lists events
+   1, 2, 3 and entries 1, 2, 3. The account version is 3 regardless of the retry.
