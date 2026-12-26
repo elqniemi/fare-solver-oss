@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+mod coverage;
+
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -209,7 +211,7 @@ impl std::error::Error for SolveError {}
 /// Returns a typed [`SolveError`] for invalid input, infeasibility, resource exhaustion, money
 /// overflow, or a ledger-prefix conflict. No error contains a partial plan or ledger.
 pub fn solve(request: &SolveRequest) -> Result<SolveResult, SolveError> {
-    let plan = search(request)?;
+    let plan = search(request, false)?;
     let ledger = project_ledger(request, &plan.indices)?;
     Ok(SolveResult {
         selected_action_ids: plan
@@ -241,11 +243,30 @@ pub fn select(request: &SolveRequest) -> Result<Vec<usize>, SolveError> {
 ///
 /// Reports the same failures as [`select`].
 pub fn select_with_fuel(request: &SolveRequest) -> Result<(Vec<usize>, u64), SolveError> {
-    let plan = search(request)?;
+    let plan = search(request, false)?;
     if !request.committed_ledger_prefix.is_empty() {
         project_ledger(request, &plan.indices)?;
     }
     Ok((plan.indices, plan.fuel_consumed))
+}
+
+/// Select canonical indices with equal-coverage pruning for up to 128 obligations.
+///
+/// The root and each candidate expansion consume one unit of fuel. Paths covering
+/// the same obligations share all later expansions. Free actions, a committed
+/// ledger prefix and longer histories retain the ordinary [`select`] search.
+///
+/// # Errors
+///
+/// Reports the same typed failures as [`select`]. The number of nodes explored
+/// can differ, so a given budget may be sufficient for only one search.
+pub fn select_by_coverage(request: &SolveRequest) -> Result<Vec<usize>, SolveError> {
+    if !request.committed_ledger_prefix.is_empty()
+        || !(1..=u128::BITS as usize).contains(&request.obligations.len())
+    {
+        return select(request);
+    }
+    search(request, true).map(|plan| plan.indices)
 }
 
 struct Plan {
@@ -377,13 +398,17 @@ struct Objective<'a> {
 }
 
 impl<'a> Objective<'a> {
-    fn score(&mut self, actions: &[Action<'a>], path: &[Choice<'_>], total: u128) {
+    fn reset(&mut self, total: u128) {
         self.total = total;
         self.charges = 0;
         self.priorities.clear();
         self.products.clear();
         self.rules.clear();
         self.indices.clear();
+    }
+
+    fn score(&mut self, actions: &[Action<'a>], path: &[Choice<'_>], total: u128) {
+        self.reset(total);
         for choice in path {
             self.charges += usize::from(actions[choice.index].cost() > 0);
             self.indices.push(choice.index);
@@ -406,6 +431,18 @@ impl<'a> Objective<'a> {
                 a.as_slice().cmp(b.as_slice())
             })
     }
+
+    fn finish(mut self, actions: &[Action<'_>], fuel_consumed: u64) -> Result<Plan, SolveError> {
+        self.indices.sort_unstable();
+        for index in &mut self.indices {
+            *index = actions[*index].original;
+        }
+        Ok(Plan {
+            indices: self.indices,
+            total: i64::try_from(self.total).map_err(|_| SolveError::MoneyOverflow)?,
+            fuel_consumed,
+        })
+    }
 }
 
 // Build only the tie-break components needed by equal-cost plans.
@@ -417,6 +454,9 @@ fn by_key<T: Ord>(
     right: &mut Vec<T>,
     key: impl Fn(usize) -> T,
 ) -> Ordering {
+    if let ([a], [b]) = (current, best) {
+        return key(*a).cmp(&key(*b));
+    }
     let fill = |out: &mut Vec<T>, indices: &[usize]| {
         if out.is_empty() {
             out.extend(indices.iter().copied().map(&key));
@@ -428,7 +468,17 @@ fn by_key<T: Ord>(
     left.as_slice().cmp(right.as_slice())
 }
 
-fn search(request: &SolveRequest) -> Result<Plan, SolveError> {
+fn visit(consumed: &mut u64, fuel: u64) -> Result<(), SolveError> {
+    if *consumed == fuel {
+        return Err(SolveError::FuelExhausted {
+            consumed: *consumed,
+        });
+    }
+    *consumed += 1;
+    Ok(())
+}
+
+fn search(request: &SolveRequest, merge_coverage: bool) -> Result<Plan, SolveError> {
     if request.fuel == 0 {
         return Err(SolveError::ZeroFuel);
     }
@@ -450,12 +500,20 @@ fn search(request: &SolveRequest) -> Result<Plan, SolveError> {
         .collect();
     actions.sort_unstable_by(|a, b| a.key().cmp(&b.key()));
     let (by_obligation, free) = validate(request, &actions)?;
+    let mut consumed = 1; // root
+    if merge_coverage && free.is_empty() && by_obligation.iter().any(|options| options.len() > 1) {
+        if let Some(plan) = coverage::search(&actions, &by_obligation, &mut consumed, request.fuel)?
+        {
+            return Ok(plan);
+        }
+        // The frontier filled. Charge the fresh root to the same budget.
+        visit(&mut consumed, request.fuel)?;
+    }
     let mut covered = vec![0_usize; by_obligation.len()];
     let mut selected = vec![false; actions.len()];
     let mut path = Vec::<Choice<'_>>::new();
     let mut cursor = 0;
     let mut total = 0;
-    let mut consumed = 1; // root
     let mut best = Objective::default();
     let mut scratch = Objective::default();
     if !by_obligation.is_empty() {
@@ -479,10 +537,7 @@ fn search(request: &SolveRequest) -> Result<Plan, SolveError> {
         if selected[index] {
             continue;
         }
-        if consumed == request.fuel {
-            return Err(SolveError::FuelExhausted { consumed });
-        }
-        consumed += 1;
+        visit(&mut consumed, request.fuel)?;
         let action = &actions[index];
         // At most usize::MAX distinct non-negative i64 prices fit in u128.
         let next = total + action.cost();
@@ -519,15 +574,7 @@ fn search(request: &SolveRequest) -> Result<Plan, SolveError> {
             options = extensions;
         }
     }
-    best.indices.sort_unstable();
-    for index in &mut best.indices {
-        *index = actions[*index].original;
-    }
-    Ok(Plan {
-        indices: best.indices,
-        total: i64::try_from(best.total).map_err(|_| SolveError::MoneyOverflow)?,
-        fuel_consumed: consumed,
-    })
+    best.finish(&actions, consumed)
 }
 
 fn project_ledger(

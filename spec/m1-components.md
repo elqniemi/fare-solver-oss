@@ -28,6 +28,10 @@ each resulting mask. Adding an uncovered bit strictly increases the mask, so
 all predecessors precede their result. A complete plan bounds the remaining
 search by price. The full mask is last and contains the exact optimum.
 
+When a single pending mask remains, all continuations share its winning prefix.
+Keep that prefix once and compare only subsequent choices. The equal-coverage
+argument also applies when merging a common prefix into tied continuations.
+
 For example, consider 128 boardings with one ticket at each boarding covering
 that boarding and up to three consecutive later ones. Every reachable mask is
 a prefix. The optimum needs exactly 32 tickets, since no ticket covers more
