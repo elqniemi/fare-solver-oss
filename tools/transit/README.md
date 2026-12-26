@@ -153,6 +153,11 @@ The query requests scheduled routing. The quote ignores live delay estimates.
 GraphQL and routing errors, missing stop or trip data, interlined legs where the
 rider can stay aboard, and walking-only itineraries fail explicitly.
 
+For each transit leg, the query requests [`pickupType` and `dropoffType`][otp-legs].
+The adapter accepts [`SCHEDULED`][otp-pickup] and rejects `NONE`, `CALL_AGENCY` and
+`COORDINATE_WITH_DRIVER`. A null or omitted field supplies no restriction information.
+In that case, confirm regular boarding and alighting with the operator before quoting.
+
 Quotes require [trip status][otp-status] and the [boarding and alighting calls][otp-calls]
 in `stopCalls`. Canceled trips, added trips, modified stop patterns and canceled
 endpoints fail explicitly. A call with `realTime: null` has no live information.
@@ -241,3 +246,4 @@ Run `python3 -m unittest discover -s tools/transit -v`. The integration tests ru
 [otp-legs]: https://github.com/HSLdevcom/OpenTripPlanner/blob/9f7275baf6b6c60699847c0c79673f920181f5fb/application/src/main/resources/org/opentripplanner/apis/gtfs/schema.graphqls#L902-L1101
 [otp-status]: https://github.com/HSLdevcom/OpenTripPlanner/blob/9f7275baf6b6c60699847c0c79673f920181f5fb/application/src/main/resources/org/opentripplanner/apis/gtfs/schema.graphqls#L2299-L2313
 [otp-calls]: https://github.com/HSLdevcom/OpenTripPlanner/blob/9f7275baf6b6c60699847c0c79673f920181f5fb/application/src/main/resources/org/opentripplanner/apis/gtfs/schema.graphqls#L405-L413
+[otp-pickup]: https://github.com/HSLdevcom/OpenTripPlanner/blob/9f7275baf6b6c60699847c0c79673f920181f5fb/application/src/main/resources/org/opentripplanner/apis/gtfs/schema.graphqls#L3944-L3953

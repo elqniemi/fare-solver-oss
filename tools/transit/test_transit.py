@@ -273,6 +273,20 @@ class TransitTests(unittest.TestCase):
                 boardings("digitransit", self.digi)
             call["realTime"] = None
 
+    def test_digitransit_checks_explicit_pickup_and_dropoff_restrictions(self) -> None:
+        coverage = example("coverage-digitransit")
+        expected = quote_events("digitransit", self.digi, coverage)
+        ride = self.legs[0]
+        for key in ("pickupType", "dropoffType"):
+            for value in ("NONE", "CALL_AGENCY", "COORDINATE_WITH_DRIVER"):
+                ride[key] = value
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    quote_events("digitransit", self.digi, coverage)
+            ride[key] = None
+            self.assertEqual(quote_events("digitransit", self.digi, coverage), expected)
+            del ride[key]
+            self.assertEqual(quote_events("digitransit", self.digi, coverage), expected)
+
     def test_saved_digitransit_response_needs_full_status_for_quotes(self) -> None:
         expected = boardings("digitransit", self.digi)
         coverage = example("coverage-digitransit")

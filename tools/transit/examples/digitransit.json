@@ -8,6 +8,7 @@
             "legs": [
               {
                 "mode": "BUS", "transitLeg": true, "interlineWithPreviousLeg": false,
+                "pickupType": "SCHEDULED", "dropoffType": "SCHEDULED",
                 "tripOnServiceDate": {"realTimeTripState": {
                   "canceled": false, "added": false, "tripPatternModified": false
                 }},
@@ -19,6 +20,7 @@
               },
               {
                 "mode": "WALK", "transitLeg": false, "interlineWithPreviousLeg": false,
+                "pickupType": null, "dropoffType": null,
                 "tripOnServiceDate": null, "stopCalls": [], "route": null, "trip": null,
                 "from": {"stop": {"gtfsId": "HSL:102"}}, "to": {"stop": {"gtfsId": "HSL:103"}},
                 "start": {"scheduledTime": "2026-06-10T08:45:00+03:00"},
@@ -26,6 +28,7 @@
               },
               {
                 "mode": "SUBWAY", "transitLeg": true, "interlineWithPreviousLeg": false,
+                "pickupType": "SCHEDULED", "dropoffType": "SCHEDULED",
                 "tripOnServiceDate": {"realTimeTripState": {
                   "canceled": false, "added": false, "tripPatternModified": false
                 }},

@@ -151,6 +151,10 @@ def _netweevil(
 
 
 def _check_trip(leg: dict[str, Any], for_quote: bool) -> None:
+    for key in ("pickupType", "dropoffType"):
+        if leg.get(key) not in (None, "SCHEDULED"):
+            raise ValueError(f"unsupported Digitransit {key} for regular scheduled travel")
+
     state = _field(leg, "tripOnServiceDate.realTimeTripState", dict)
     for key in ("canceled", "added", "tripPatternModified"):
         if (for_quote or key == "canceled" or key in state) and _field(state, key, bool):

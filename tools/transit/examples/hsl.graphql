@@ -13,6 +13,8 @@ query ScheduledJourney {
           mode
           transitLeg
           interlineWithPreviousLeg
+          pickupType
+          dropoffType
           tripOnServiceDate { realTimeTripState { canceled added tripPatternModified } }
           stopCalls { realTime { canceled } }
           route { gtfsId }
