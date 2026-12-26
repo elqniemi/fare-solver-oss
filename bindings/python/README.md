@@ -24,7 +24,7 @@ round-trips with `Policy.save_ir()` and `Policy.from_ir_path()`.
 Run the installed engine against the complete contract corpus with:
 
 ```python
-assert fs.conformance.run("conformance") == 28
+passed_cases = fs.conformance.run("conformance")
 ```
 
 The normative API and error taxonomy are documented in `docs/PYTHON-API.md`; the public signatures

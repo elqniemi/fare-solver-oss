@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -12,12 +13,17 @@ import fare_solver as fs
 
 
 ROOT = Path(__file__).resolve().parents[3]
+FLAT = ROOT / "conformance/CF-P01/flat-single"
+AT = "2026-03-10T10:00:00Z"
 
 
 def authored_policy() -> dict[str, object]:
-    path = ROOT / "conformance/CF-P01/flat-single/policy.json"
-    value: dict[str, object] = json.loads(path.read_text())
+    value: dict[str, object] = json.loads((FLAT / "policy.json").read_text())
     return value
+
+
+def flat_events() -> list[fs.Event]:
+    return [fs.Event.from_dict(value) for value in json.loads((FLAT / "events.json").read_text())]
 
 
 def test_policy_compiles_through_rust_and_exposes_exact_metadata(tmp_path: Path) -> None:
@@ -39,9 +45,9 @@ def test_policy_compiles_through_rust_and_exposes_exact_metadata(tmp_path: Path)
     assert path.read_bytes() == from_dict.ir
     assert fs.Policy.from_ir(path.read_bytes()) == from_dict
     assert fs.Policy.from_ir_path(path) == from_dict
-    assert fs.Policy.from_json_path(
-        ROOT / "conformance/CF-P01/flat-single/policy.json"
-    ) == from_dict
+    assert fs.Policy.from_json_path(FLAT / "policy.json") == from_dict
+    assert fs.Policy.from_yaml_path(FLAT / "policy.json") == from_dict
+    assert fs.Policy.from_yaml(json.dumps(value)) == from_dict
 
 
 def test_policy_errors_keep_machine_readable_source_locations() -> None:
@@ -70,7 +76,7 @@ def test_event_is_immutable_deterministic_and_picklable() -> None:
     value["event_id"] = "mutated-copy"
     assert first.to_dict()["event_id"] != "mutated-copy"
     with pytest.raises(AttributeError):
-        first._canonical = "{}"  # type: ignore[misc]
+        setattr(first, "_canonical", "{}")
 
 
 def test_naive_datetime_and_offsetless_string_fail_immediately() -> None:
@@ -82,10 +88,11 @@ def test_naive_datetime_and_offsetless_string_fail_immediately() -> None:
 
 def test_solve_returns_engine_decision_without_python_fare_logic() -> None:
     policy = fs.Policy.from_dict(authored_policy())
-    event_path = ROOT / "conformance/CF-P01/flat-single/events.json"
-    events = [fs.Event.from_dict(value) for value in json.loads(event_path.read_text())]
-    decision = fs.solve(policy, events, at="2026-03-10T10:00:00Z")
+    decision = fs.solve(policy, flat_events(), at=AT)
 
+    assert decision.total == fs.Money(300, "EUR")
+    copy = decision.to_dict()
+    copy["settlement_instruction"]["amount"]["minor_units"] = 0
     assert decision.total == fs.Money(300, "EUR")
     assert decision.to_dict()["settlement_instruction"]["amount"] == {
         "minor_units": 300,
@@ -102,15 +109,44 @@ def test_solve_returns_engine_decision_without_python_fare_logic() -> None:
     assert pickle.loads(pickle.dumps(decision)) == decision
 
 
+def test_one_policy_supports_concurrent_and_batched_histories() -> None:
+    policy = fs.Policy.from_ir_path(FLAT / "compiled-ir.bin")
+    first = flat_events()
+    other = [fs.Event.from_dict({**first[0].to_dict(), "event_id": "evt_test_other"})]
+    histories = [first, other] * 4
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(fs.solve, policy, events, at=AT) for events in histories]
+        expected = [future.result() for future in futures]
+
+    assert expected[0].to_dict() == json.loads((FLAT / "expected-decision.json").read_text())
+    assert expected[1] != expected[0]
+    assert fs.simulate(policy, iter(histories), at=AT) == expected
+    bad = [fs.Event.from_dict({"occurred_at": AT})]
+    with pytest.raises(fs.EventError):
+        fs.simulate(policy, [first, bad], at=AT)
+    results = fs.simulate(policy, [first, bad, other], at=AT, on_error="collect")
+    assert results[0] == expected[0]
+    assert isinstance(results[1], fs.EventError)
+    assert results[2] == expected[1]
+
+
+def test_ir_execution_errors_are_deferred_to_nonempty_batches() -> None:
+    ir = (FLAT / "compiled-ir.bin").read_bytes()
+    policy = fs.Policy.from_ir(ir.replace(b'"ir_version":"1"', b'"ir_version":"2"'))
+    assert fs.simulate(policy, [], at=AT) == []
+    with pytest.raises(fs.EventError, match="OUT_OF_PROFILE"):
+        fs.solve(policy, flat_events(), at=AT)
+    with pytest.raises(fs.EventError, match="OUT_OF_PROFILE"):
+        fs.simulate(policy, [flat_events()], at=AT)
+
+
 def test_python_path_reproduces_complete_corpus() -> None:
     assert fs.conformance.run(ROOT / "conformance") == 30
 
 
 def test_simulate_detaches_the_gil_for_independent_histories() -> None:
     policy = fs.Policy.from_dict(authored_policy())
-    event_path = ROOT / "conformance/CF-P01/flat-single/events.json"
-    history = [fs.Event.from_dict(value) for value in json.loads(event_path.read_text())]
-    histories = [history] * 500
+    histories = [flat_events()] * 500
     running = threading.Event()
     running.set()
     progress = [0]
@@ -123,7 +159,7 @@ def test_simulate_detaches_the_gil_for_independent_histories() -> None:
     thread.start()
     before = progress[0]
     try:
-        results = fs.simulate(policy, histories, at="2026-03-10T10:00:00Z")
+        results = fs.simulate(policy, histories, at=AT)
     finally:
         running.clear()
         thread.join()

@@ -2,11 +2,18 @@
 //!
 //! This crate contains marshaling only; fare semantics remain in the engine.
 
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use fare_solver_engine::{EngineError, PreparedPolicy};
 use money::{CurrencyCode, Money, MoneyError};
 use policy_core::{compile_json, compile_yaml, CompileError, CompiledPolicy, IssueKind};
 use pyo3::class::basic::CompareOp;
+use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedStr;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyType};
+use serde::Deserialize;
 use serde_json::Value;
 
 const INVALID_ARGUMENT: i32 = 1;
@@ -149,11 +156,22 @@ impl PyMoney {
     }
 }
 
+type PolicyLoader = fn(&[u8]) -> Result<CompiledPolicy, CompileError>;
+type DecisionParts = (Vec<u8>, i64, String);
+
+#[derive(Deserialize)]
+struct PolicyMetadata {
+    currency: String,
+    timezone: String,
+    tzdb_version: String,
+    resource_certificate: Value,
+}
+
 /// Immutable Python wrapper around one compiler-produced policy artifact.
-#[pyclass(name = "Policy", module = "fare_solver", frozen, from_py_object)]
-#[derive(Clone)]
+#[pyclass(name = "Policy", module = "fare_solver", frozen)]
 struct PyPolicy {
     compiled: CompiledPolicy,
+    prepared: OnceLock<Result<PreparedPolicy, EngineError>>,
     currency: String,
     timezone: String,
     tzdb_version: String,
@@ -161,36 +179,59 @@ struct PyPolicy {
 }
 
 impl PyPolicy {
-    fn from_compiled(compiled: CompiledPolicy) -> PyResult<Self> {
-        let body = compiled.ir().strip_prefix(b"FSIR\0\x01").ok_or_else(|| {
-            PyErr::new::<pyo3::exceptions::PyValueError, _>("compiled IR prefix is invalid")
-        })?;
-        let ir: Value = serde_json::from_slice(body)
-            .map_err(|error| PyErr::new::<pyo3::exceptions::PyValueError, _>(error.to_string()))?;
-        let required = |name: &str| -> PyResult<String> {
-            ir.get(name)
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or_else(|| {
-                    PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                        "compiled IR is missing {name}"
-                    ))
-                })
-        };
-        let certificate_json =
-            serde_json::to_string(ir.get("resource_certificate").ok_or_else(|| {
-                PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                    "compiled IR is missing resource_certificate",
-                )
-            })?)
-            .map_err(|error| PyErr::new::<pyo3::exceptions::PyValueError, _>(error.to_string()))?;
+    fn load(py: Python<'_>, source: &[u8], loader: PolicyLoader) -> PyResult<Self> {
+        let compiled = py
+            .detach(|| loader(source))
+            .map_err(|error| policy_error(py, &error))?;
+        let body = compiled
+            .ir()
+            .strip_prefix(b"FSIR\0\x01")
+            .ok_or_else(|| PyValueError::new_err("compiled IR prefix is invalid"))?;
+        let metadata: PolicyMetadata = serde_json::from_slice(body)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        let certificate_json = serde_json::to_string(&metadata.resource_certificate)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
         Ok(Self {
             compiled,
-            currency: required("currency")?,
-            timezone: required("timezone")?,
-            tzdb_version: required("tzdb_version")?,
+            prepared: OnceLock::new(),
+            currency: metadata.currency,
+            timezone: metadata.timezone,
+            tzdb_version: metadata.tzdb_version,
             certificate_json,
         })
+    }
+
+    fn from_text(source: &Bound<'_, PyAny>, format: &str, loader: PolicyLoader) -> PyResult<Self> {
+        if !source.is_instance_of::<PyString>() {
+            return Err(boundary_error(
+                source.py(),
+                &format!("policy {format} must be a string"),
+                INVALID_ARGUMENT,
+            ));
+        }
+        Self::load(source.py(), source.extract::<&str>()?.as_bytes(), loader)
+    }
+
+    fn from_path(py: Python<'_>, path: &Path, loader: PolicyLoader) -> PyResult<Self> {
+        let bytes = py
+            .detach(|| std::fs::read(path))
+            .map_err(|error| PyOSError::new_err(format!("{}: {error}", path.display())))?;
+        Self::load(py, &bytes, loader)
+    }
+
+    fn solve(&self, events: &str, at: &str) -> Result<DecisionParts, EngineError> {
+        // Loading IR exposes metadata. Only evaluation requires executable policy validation.
+        let decision = self
+            .prepared
+            .get_or_init(|| PreparedPolicy::new(&self.compiled))
+            .as_ref()
+            .map_err(Clone::clone)?
+            .solve(events.as_bytes(), at)?;
+        Ok((
+            decision.to_json()?,
+            decision.total_minor(),
+            decision.currency().to_owned(),
+        ))
     }
 }
 
@@ -198,54 +239,24 @@ impl PyPolicy {
 impl PyPolicy {
     #[classmethod]
     fn from_json(_class: &Bound<'_, PyType>, source: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if !source.is_instance_of::<PyString>() {
-            return Err(boundary_error(
-                source.py(),
-                "policy JSON must be a string",
-                INVALID_ARGUMENT,
-            ));
-        }
-        let text = source.extract::<String>()?;
-        compile_json(text.as_bytes())
-            .map_err(|error| policy_error(source.py(), &error))
-            .and_then(Self::from_compiled)
+        Self::from_text(source, "JSON", compile_json)
     }
 
     #[classmethod]
     fn from_yaml(_class: &Bound<'_, PyType>, source: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if !source.is_instance_of::<PyString>() {
-            return Err(boundary_error(
-                source.py(),
-                "policy YAML must be a string",
-                INVALID_ARGUMENT,
-            ));
-        }
-        let text = source.extract::<String>()?;
-        compile_yaml(text.as_bytes())
-            .map_err(|error| policy_error(source.py(), &error))
-            .and_then(Self::from_compiled)
+        Self::from_text(source, "YAML", compile_yaml)
     }
 
     #[classmethod]
     #[allow(clippy::needless_pass_by_value)]
-    fn from_json_path(_class: &Bound<'_, PyType>, path: std::path::PathBuf) -> PyResult<Self> {
-        let source = std::fs::read(&path).map_err(|error| {
-            PyErr::new::<pyo3::exceptions::PyOSError, _>(format!("{}: {error}", path.display()))
-        })?;
-        compile_json(&source)
-            .map_err(|error| Python::attach(|py| policy_error(py, &error)))
-            .and_then(Self::from_compiled)
+    fn from_json_path(class: &Bound<'_, PyType>, path: PathBuf) -> PyResult<Self> {
+        Self::from_path(class.py(), &path, compile_json)
     }
 
     #[classmethod]
     #[allow(clippy::needless_pass_by_value)]
-    fn from_yaml_path(_class: &Bound<'_, PyType>, path: std::path::PathBuf) -> PyResult<Self> {
-        let source = std::fs::read(&path).map_err(|error| {
-            PyErr::new::<pyo3::exceptions::PyOSError, _>(format!("{}: {error}", path.display()))
-        })?;
-        compile_yaml(&source)
-            .map_err(|error| Python::attach(|py| policy_error(py, &error)))
-            .and_then(Self::from_compiled)
+    fn from_yaml_path(class: &Bound<'_, PyType>, path: PathBuf) -> PyResult<Self> {
+        Self::from_path(class.py(), &path, compile_yaml)
     }
 
     #[classmethod]
@@ -253,20 +264,13 @@ impl PyPolicy {
         let bytes = ir.extract::<Vec<u8>>().map_err(|_| {
             boundary_error(ir.py(), "compiled IR must be bytes-like", INVALID_ARGUMENT)
         })?;
-        CompiledPolicy::from_ir(&bytes)
-            .map_err(|error| policy_error(ir.py(), &error))
-            .and_then(Self::from_compiled)
+        Self::load(ir.py(), &bytes, CompiledPolicy::from_ir)
     }
 
     #[classmethod]
     #[allow(clippy::needless_pass_by_value)]
-    fn from_ir_path(_class: &Bound<'_, PyType>, path: std::path::PathBuf) -> PyResult<Self> {
-        let bytes = std::fs::read(&path).map_err(|error| {
-            PyErr::new::<pyo3::exceptions::PyOSError, _>(format!("{}: {error}", path.display()))
-        })?;
-        CompiledPolicy::from_ir(&bytes)
-            .map_err(|error| Python::attach(|py| policy_error(py, &error)))
-            .and_then(Self::from_compiled)
+    fn from_ir_path(class: &Bound<'_, PyType>, path: PathBuf) -> PyResult<Self> {
+        Self::from_path(class.py(), &path, CompiledPolicy::from_ir)
     }
 
     #[classmethod]
@@ -278,12 +282,8 @@ impl PyPolicy {
                 INVALID_ARGUMENT,
             ));
         }
-        let text = PyModule::import(value.py(), "json")?
-            .call_method1("dumps", (value,))?
-            .extract::<String>()?;
-        compile_json(text.as_bytes())
-            .map_err(|error| policy_error(value.py(), &error))
-            .and_then(Self::from_compiled)
+        let text = PyModule::import(value.py(), "json")?.call_method1("dumps", (value,))?;
+        Self::from_text(&text, "JSON", compile_json)
     }
 
     #[getter]
@@ -322,10 +322,9 @@ impl PyPolicy {
     }
 
     #[allow(clippy::needless_pass_by_value)]
-    fn save_ir(&self, path: std::path::PathBuf) -> PyResult<()> {
-        std::fs::write(&path, self.compiled.ir()).map_err(|error| {
-            PyErr::new::<pyo3::exceptions::PyOSError, _>(format!("{}: {error}", path.display()))
-        })
+    fn save_ir(&self, path: PathBuf) -> PyResult<()> {
+        std::fs::write(&path, self.compiled.ir())
+            .map_err(|error| PyOSError::new_err(format!("{}: {error}", path.display())))
     }
 
     fn __repr__(&self) -> String {
@@ -343,78 +342,6 @@ impl PyPolicy {
             CompareOp::Ne => self.compiled != other.compiled,
             CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge => false,
         }
-    }
-}
-
-/// Immutable wrapper around canonical Decision bytes returned by the Rust engine.
-#[pyclass(
-    name = "_Decision",
-    module = "fare_solver._fare_solver",
-    frozen,
-    from_py_object
-)]
-#[derive(Clone)]
-struct PyDecision {
-    canonical_json: Vec<u8>,
-    total: Money,
-}
-
-impl PyDecision {
-    fn from_bytes(bytes: Vec<u8>) -> PyResult<Self> {
-        let value: Value = serde_json::from_slice(&bytes)
-            .map_err(|error| PyErr::new::<pyo3::exceptions::PyValueError, _>(error.to_string()))?;
-        let amount = value
-            .pointer("/settlement_instruction/amount/minor_units")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| {
-                PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                    "Decision settlement amount is missing",
-                )
-            })?;
-        let currency = value
-            .pointer("/settlement_instruction/amount/currency")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                    "Decision settlement currency is missing",
-                )
-            })?;
-        let currency = CurrencyCode::new(currency)
-            .map_err(|error| PyErr::new::<pyo3::exceptions::PyValueError, _>(error.to_string()))?;
-        Ok(Self {
-            canonical_json: bytes,
-            total: Money::new(amount, currency),
-        })
-    }
-}
-
-#[pymethods]
-impl PyDecision {
-    #[classmethod]
-    fn from_json(_class: &Bound<'_, PyType>, source: &str) -> PyResult<Self> {
-        Self::from_bytes(source.as_bytes().to_vec())
-    }
-
-    #[getter]
-    fn total(&self) -> PyMoney {
-        PyMoney {
-            inner: self.total.clone(),
-        }
-    }
-
-    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let text = std::str::from_utf8(&self.canonical_json)
-            .map_err(|error| PyErr::new::<pyo3::exceptions::PyValueError, _>(error.to_string()))?;
-        PyModule::import(py, "json")?.call_method1("loads", (text,))
-    }
-
-    fn canonical_json(&self) -> PyResult<&str> {
-        std::str::from_utf8(&self.canonical_json)
-            .map_err(|error| PyErr::new::<pyo3::exceptions::PyValueError, _>(error.to_string()))
-    }
-
-    fn __repr__(&self) -> String {
-        format!("Decision(total={})", self.total.amount_minor())
     }
 }
 
@@ -446,99 +373,55 @@ fn policy_error(py: Python<'_>, error: &CompileError) -> PyErr {
     result.map_or_else(|failure| failure, PyErr::from_value)
 }
 
-fn timestamp_text(value: &Bound<'_, PyAny>) -> PyResult<String> {
-    if value.is_instance_of::<PyString>() {
-        return value.extract::<String>();
-    }
-    let offset = value.call_method0("utcoffset").map_err(|_| {
-        boundary_error(
-            value.py(),
-            "timestamp must be an RFC 3339 string or aware datetime",
-            INVALID_ARGUMENT,
-        )
-    })?;
-    if offset.is_none() {
-        return Err(event_error(
-            value.py(),
-            "naive datetime is forbidden; an explicit UTC offset is required",
-        ));
-    }
-    value.call_method0("isoformat")?.extract::<String>()
-}
-
 /// Solve one event history through the exact Rust engine.
-#[pyfunction(name = "_solve")]
-#[pyo3(signature = (policy, events, *, at))]
-fn solve(
-    policy: &PyPolicy,
-    events: &Bound<'_, PyAny>,
-    at: &Bound<'_, PyAny>,
-) -> PyResult<PyDecision> {
-    let py = events.py();
-    let events_json = events_json(events)?;
-    let evaluation_time = timestamp_text(at)?;
-    fare_solver_engine::solve_json(&policy.compiled, &events_json, &evaluation_time)
-        .map_err(|error| event_error(py, &error.to_string()))
-        .and_then(PyDecision::from_bytes)
-}
-
-fn events_json(events: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
-    let py = events.py();
-    let values = PyList::empty(py);
-    for event in events.try_iter()? {
-        values.append(event?.call_method0("to_dict")?)?;
-    }
-    PyModule::import(py, "json")?
-        .call_method1("dumps", (values,))?
-        .extract::<String>()
-        .map(String::into_bytes)
+#[pyfunction(name = "_solve", signature = (policy, events, *, at))]
+fn solve(py: Python<'_>, policy: &PyPolicy, events: &str, at: &str) -> PyResult<DecisionParts> {
+    py.detach(|| policy.solve(events, at))
+        .map_err(|error| event_error(py, &error))
 }
 
 /// Solve independent histories while the Python GIL is detached.
-#[pyfunction(name = "_simulate")]
-#[pyo3(signature = (policy, histories, *, at))]
+#[pyfunction(name = "_simulate", signature = (policy, histories, *, at))]
 fn simulate(
     py: Python<'_>,
     policy: &PyPolicy,
-    histories: &Bound<'_, PyAny>,
-    at: &Bound<'_, PyAny>,
-) -> PyResult<Vec<PyDecision>> {
-    let histories = histories
-        .try_iter()?
-        .map(|history| events_json(&history?))
-        .collect::<PyResult<Vec<_>>>()?;
-    let evaluation_time = timestamp_text(at)?;
-    let compiled = policy.compiled.clone();
-    let solved = py.detach(move || {
+    histories: &Bound<'_, PyList>,
+    at: &str,
+) -> PyResult<Vec<DecisionParts>> {
+    let histories = histories.extract::<Vec<PyBackedStr>>()?;
+    py.detach(|| {
         histories
-            .into_iter()
-            .map(|events| fare_solver_engine::solve_json(&compiled, &events, &evaluation_time))
-            .collect::<Result<Vec<_>, _>>()
-    });
-    solved
-        .map_err(|error| event_error(py, &error.to_string()))?
-        .into_iter()
-        .map(PyDecision::from_bytes)
-        .collect()
+            .iter()
+            .map(|events| policy.solve(events, at))
+            .collect::<Result<_, _>>()
+    })
+    .map_err(|error| event_error(py, &error))
 }
 
 /// Execute one on-disk conformance contract through the exact Rust engine.
 #[pyfunction(name = "_solve_contract")]
 fn solve_contract(
+    py: Python<'_>,
     policy_json: &[u8],
     compiled_ir: &[u8],
     events_json: &[u8],
     evaluation_time: &str,
-) -> PyResult<PyDecision> {
-    fare_solver_engine::solve_authored_json(policy_json, compiled_ir, events_json, evaluation_time)
-        .map_err(|error| Python::attach(|py| event_error(py, &error.to_string())))
-        .and_then(PyDecision::from_bytes)
+) -> PyResult<Vec<u8>> {
+    py.detach(|| {
+        fare_solver_engine::solve_authored_json(
+            policy_json,
+            compiled_ir,
+            events_json,
+            evaluation_time,
+        )
+    })
+    .map_err(|error| event_error(py, &error))
 }
 
-fn event_error(py: Python<'_>, message: &str) -> PyErr {
+fn event_error(py: Python<'_>, error: &EngineError) -> PyErr {
     PyModule::import(py, "fare_solver")
         .and_then(|module| module.getattr("EventError"))
-        .and_then(|class| class.call1((message,)))
+        .and_then(|class| class.call1((error.to_string(),)))
         .map_or_else(|error| error, PyErr::from_value)
 }
 
@@ -573,7 +456,6 @@ fn engine_version() -> &'static str {
 fn _fare_solver(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyMoney>()?;
     module.add_class::<PyPolicy>()?;
-    module.add_class::<PyDecision>()?;
     module.add_function(wrap_pyfunction!(engine_version, module)?)?;
     module.add_function(wrap_pyfunction!(solve, module)?)?;
     module.add_function(wrap_pyfunction!(simulate, module)?)?;
