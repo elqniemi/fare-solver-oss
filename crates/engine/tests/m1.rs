@@ -86,6 +86,31 @@ fn deduplication_compares_all_event_fields() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn single_tap_replay_never_bills_an_inspection_or_a_source_collision() -> Result<(), Box<dyn Error>>
+{
+    let path = corpus().join("CF-P01/flat-single");
+    let compiled = policy_core::compile_json(&fs::read(path.join("policy.json"))?)?;
+    let engine = fare_solver_engine::PreparedPolicy::new(&compiled)?;
+    let rejected = |events: &[Value]| {
+        engine
+            .solve_values(events, "2026-03-10T12:00:00Z")
+            .err()
+            .ok_or("unexpected debit")
+    };
+    let inspection: Value = serde_json::from_str(include_str!(
+        "../../../spec/examples/events/valid/04-inspection.json"
+    ))?;
+    assert_eq!(rejected(&[inspection])?.code(), "OUT_OF_PROFILE");
+    let mut events: Vec<Value> = serde_json::from_slice(&fs::read(path.join("events.json"))?)?;
+    events.push(events[0].clone());
+    events[1]["event_id"] = "evt_different".into();
+    assert_eq!(rejected(&events)?.code(), "EVENT_INVALID");
+    events[0]["event_data"]["kind"] = "inspection".into();
+    assert_eq!(rejected(&events[..1])?.code(), "EVENT_INVALID");
+    Ok(())
+}
+
+#[test]
 fn import_is_one_valid_grant_after_deduplication() -> Result<(), Box<dyn Error>> {
     let path = corpus().join("CF-J01/imported-entitlement");
     let policy = fs::read(path.join("policy.json"))?;

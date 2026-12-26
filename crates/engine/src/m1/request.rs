@@ -1,6 +1,5 @@
 //! Strict, bounded single-tap requests shared by online workers and offline replay.
 
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use serde_json::Value;
@@ -162,7 +161,6 @@ impl Profile {
             ));
         }
         let schema = EVENT_SCHEMA.as_ref().map_err(Clone::clone)?;
-        let mut sources = BTreeMap::new();
         for event in events {
             if !schema.is_valid(event) {
                 return Err(invalid("invalid FareEvent"));
@@ -192,15 +190,6 @@ impl Profile {
                     .all(|pair| pair[0].as_str() < pair[1].as_str())
             }) {
                 return Err(invalid("zone_refs must be sorted and unique"));
-            }
-            let source = &event["source"];
-            let key = (
-                source["source_id"].as_str(),
-                source["source_sequence"].as_u64(),
-            );
-            let id = &event["event_id"];
-            if sources.insert(key, id).is_some_and(|prior| prior != id) {
-                return Err(invalid("source sequence conflict"));
             }
         }
         Ok(())

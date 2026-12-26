@@ -632,6 +632,22 @@ mod tests {
     }
 
     #[test]
+    fn a_valid_inspection_is_outside_single_tap_pricing() -> Result<(), Box<dyn Error>> {
+        let mut request = request()?;
+        request.events[0].event_type = EventType::Inspection.into();
+        request.events[0].detail = Some(fare_event::Detail::Inspection(v1::InspectionData {
+            outcome: "valid".into(),
+            inspection_ref: None,
+        }));
+        let response = SolveResponse::decode(solve(&request.encode_to_vec())?.as_slice())?;
+        let Some(solve_response::Outcome::Error(error)) = response.outcome else {
+            return Err("billed an inspection".into());
+        };
+        assert_eq!(error.code(), v1::FareErrorCode::OutOfProfile);
+        Ok(())
+    }
+
+    #[test]
     fn malformed_headers_keep_abi_error_categories() -> Result<(), Box<dyn Error>> {
         use v1::FareErrorCode::{OutOfProfile, PolicyDigestMismatch, PolicyInvalid};
         for (body, expected) in [

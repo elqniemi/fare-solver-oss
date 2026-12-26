@@ -39,6 +39,14 @@ across that set. An unrestricted matcher cannot establish this scope.
 For example, separate AB and BC rows at 320 each cannot cover a single
 ABC transfer. Reject unsupported scopes before quoting.
 
+For J-01 single-tap pricing, only a `validate` event creates a boarding.
+An inspection, purchase, paired tap, correction, cycle boundary or price
+epoch reference is outside this execution profile. Reject unsupported
+input without producing a debit. The event type must match its detail.
+After deduplicating retries, each source sequence must identify a single
+event on the account. See [event identity](events.md#deduplication-and-quarantine)
+and [independent reversals](ledger.md).
+
 The event-only J-01 operation accepts one distinct imported entitlement with a
 nonempty [half-open validity interval](events.md). Retries of the same event
 are idempotent. Multiple distinct imports or a mix of imports and other events

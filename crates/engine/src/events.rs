@@ -1,6 +1,6 @@
 //! J-01 replay order and the borrowed fields used by M1 pricing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fare_solver_proto_smoke::v1::{fare_event::Detail, FareEvent};
 use serde_json::Value;
@@ -86,8 +86,14 @@ fn instant(at: &str) -> Result<Instant, EngineError> {
 
 impl<'a> Input<'a> {
     fn parse(self, event_id: &'a str) -> Result<Event<'a>, EngineError> {
+        let unsupported = || EngineError::new("OUT_OF_PROFILE", "expected a single-tap M1 event");
         match self {
             Self::Json(value) => {
+                let kind = text(value, "/event_type")?;
+                let data = &value["event_data"];
+                if value["schema_version"] != "1" || data["kind"] != kind {
+                    return Err(invalid("expected a v1 event with matching detail"));
+                }
                 let occurred_at = text(value, "/occurred_at")?;
                 let instant = instant(occurred_at)?;
                 let source = value
@@ -99,14 +105,11 @@ impl<'a> Input<'a> {
                     id: event_id,
                     occurred_at,
                     instant,
-                    kind: match text(value, "/event_type")? {
-                        "reversal" => Kind::Reversal(
-                            value
-                                .pointer("/event_data/target_event_id")
-                                .and_then(Value::as_str),
-                        ),
+                    kind: match kind {
+                        "validate" => Kind::Fare,
+                        "reversal" => Kind::Reversal(data["target_event_id"].as_str()),
                         "imported_entitlement" => Kind::Imported,
-                        _ => Kind::Fare,
+                        _ => return Err(unsupported()),
                     },
                     source_id: text(source, "/source/source_id")?,
                     source_sequence: source
@@ -135,9 +138,10 @@ impl<'a> Input<'a> {
                     occurred_at: &event.occurred_at,
                     instant: instant(&event.occurred_at)?,
                     kind: match &event.detail {
+                        Some(Detail::Validate(_)) => Kind::Fare,
                         Some(Detail::Reversal(data)) => Kind::Reversal(Some(&data.target_event_id)),
                         Some(Detail::ImportedEntitlement(_)) => Kind::Imported,
-                        _ => Kind::Fare,
+                        _ => return Err(unsupported()),
                     },
                     source_id: &source.source_id,
                     source_sequence: source.source_sequence,
@@ -176,6 +180,7 @@ pub(super) fn canonical_events<'a>(
         return Err(invalid("event history is empty"));
     }
     let mut events = Vec::with_capacity(by_id.len());
+    let mut sources = BTreeSet::new();
     let mut account = None;
     for (id, input) in by_id {
         let current = match input {
@@ -185,7 +190,11 @@ pub(super) fn canonical_events<'a>(
         if *account.get_or_insert(current) != current {
             return Err(invalid("all events must have the same account_ref"));
         }
-        events.push(input.parse(id)?);
+        let event = input.parse(id)?;
+        if !sources.insert((event.source_id, event.source_sequence)) {
+            return Err(invalid("source sequence conflict"));
+        }
+        events.push(event);
     }
     events.sort_unstable_by_key(|e| (e.instant, e.source_id, e.source_sequence, e.id));
     Ok(events)
