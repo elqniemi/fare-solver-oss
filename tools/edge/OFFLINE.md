@@ -1,0 +1,47 @@
+# Offline provisional decisions (EDGE-01)
+
+Run from the repository root with Python 3.10+, the native wheel and the packages in
+[`requirements.txt`](requirements.txt) on a device with private local storage. Provision a
+dedicated random 32-byte key through the device's secret store and keep it across restarts.
+Load the verified, pinned policy before accepting new requests.
+
+```python
+import fare_solver as fs
+from tools.edge.edge_queue import OfflineQueue
+
+queue = OfflineQueue("spool.db", device_key, capacity=1000, lease_seconds=30)
+decision = queue.submit(request, lambda data: fs.solve_request(policy, data))
+
+# Run independently when connectivity returns.
+request_id = queue.replay_one(send)
+```
+
+`request` is the exact [UTF-8 JSON body](../../spec/edge.md) for `POST /v1/solve`,
+at most 128 KiB. It carries `compiled_ir_digest`, `evaluation_time`, `events` and an
+opaque `request_id` of 1–128 ASCII
+letters, digits, hyphens or underscores. Use a fresh ID per request. Keep the same bytes,
+including the original time, for every retry. The trusted local solver validates the body
+and returns canonical provisional decision bytes (at most 4 MiB). A successful submission
+means both have committed to SQLite in WAL mode with FULL synchronization. An identical
+retry returns the stored decision. Different bytes under a retained ID raise `RequestConflict`.
+
+`send(data: bytes) -> bytes` posts the exact bytes to the authenticated solve endpoint with
+a timeout shorter than the lease. Raise on transport or HTTP errors. Return the unmodified
+decision bytes on success. Each worker claims one request, releasing the write lock before
+sending. `replay_one` returns the ID on byte equality or `None` if no work is available.
+Failures propagate and move the request behind other pending work. Report `DecisionMismatch`
+for investigation and back off between retries. A crash or expired lease can cause duplicate
+delivery. The endpoint must support idempotent retries. A superseded worker raises `LeaseLost`
+on attempted acknowledgement. Reconciliation never settles a fare.
+
+`pending_count()` includes active leases. Use the same capacity setting on every worker.
+All retained rows count toward capacity. On
+`QueueFull`, stop admitting new work. Call `prune(keep=n)` only when your retry and audit
+retention rules allow deletion. It removes all but the latest `n` reconciled rows and returns
+the count deleted. Pending work stays intact. Pruned IDs lose local conflict protection.
+
+AES-256-GCM encrypts the request and decision together under a fresh random nonce and
+authenticates the ID. Keep travel details out of IDs and logs. IDs, sizes, order and dispatch
+state remain visible. `QueueCorrupt` indicates a failed authentication check. Preserve the
+database, WAL and key for recovery. Restrict access to all three. Local storage must guard
+against deletion or rollback and the device clock must support lease expiry.
