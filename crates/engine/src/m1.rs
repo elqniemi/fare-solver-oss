@@ -1,3 +1,6 @@
+#[cfg(feature = "compiler")]
+mod request;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};

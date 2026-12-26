@@ -430,6 +430,15 @@ fn write_ir(
     Ok(ir)
 }
 
+/// Parse the strict, integer-only JSON profile used by both policies and edge inputs.
+///
+/// # Errors
+///
+/// Rejects invalid JSON, duplicate keys and numbers outside the I-JSON integer range.
+pub fn parse_strict_json(source: &[u8]) -> serde_json::Result<Value> {
+    serde_json::from_slice::<StrictValue>(source).map(|value| value.0)
+}
+
 fn parse_source(source: &[u8], format: SourceFormat) -> Result<Value, CompileError> {
     if source.starts_with(&[0xef, 0xbb, 0xbf]) {
         return Err(CompileError::one(invalid(
@@ -440,9 +449,7 @@ fn parse_source(source: &[u8], format: SourceFormat) -> Result<Value, CompileErr
         )));
     }
     let parsed = match format {
-        SourceFormat::Json => serde_json::from_slice::<StrictValue>(source)
-            .map(|value| value.0)
-            .map_err(|error| error.to_string()),
+        SourceFormat::Json => parse_strict_json(source).map_err(|error| error.to_string()),
         SourceFormat::Yaml => parse_yaml(source),
     };
     parsed.map_err(|message| {

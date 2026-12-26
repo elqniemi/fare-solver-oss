@@ -227,6 +227,7 @@ version = "0.1.0"
 dependencies = [
  "explanation",
  "fare-solver-proto-smoke",
+ "jsonschema",
  "money",
  "policy-core",
  "prost",

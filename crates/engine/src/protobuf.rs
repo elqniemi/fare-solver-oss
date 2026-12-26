@@ -223,18 +223,25 @@ fn valid_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
+impl EngineError {
+    /// Stable numeric category shared with the C, WebAssembly and Python boundaries.
+    #[must_use]
+    pub fn boundary_code(&self) -> FareErrorCode {
+        match self.code() {
+            "POLICY_INVALID" => FareErrorCode::PolicyInvalid,
+            "POLICY_DIGEST_MISMATCH" => FareErrorCode::PolicyDigestMismatch,
+            "EVENT_INVALID" | "EVENT_ID_COLLISION" => FareErrorCode::EventInvalid,
+            "OUT_OF_PROFILE" => FareErrorCode::OutOfProfile,
+            "FUEL_EXHAUSTED" => FareErrorCode::FuelExhausted,
+            "ARITHMETIC_OVERFLOW" | "MONEY_OVERFLOW" => FareErrorCode::ArithmeticOverflow,
+            "INVALID_EVALUATION_TIME" | "INVALID_ARGUMENT" => FareErrorCode::InvalidArgument,
+            _ => FareErrorCode::Internal,
+        }
+    }
+}
+
 fn engine_response_error(error: &EngineError) -> ResponseError {
-    let code = match error.code() {
-        "POLICY_INVALID" => FareErrorCode::PolicyInvalid,
-        "POLICY_DIGEST_MISMATCH" => FareErrorCode::PolicyDigestMismatch,
-        "EVENT_INVALID" | "EVENT_ID_COLLISION" => FareErrorCode::EventInvalid,
-        "OUT_OF_PROFILE" => FareErrorCode::OutOfProfile,
-        "FUEL_EXHAUSTED" => FareErrorCode::FuelExhausted,
-        "ARITHMETIC_OVERFLOW" | "MONEY_OVERFLOW" => FareErrorCode::ArithmeticOverflow,
-        "INVALID_EVALUATION_TIME" | "INVALID_ARGUMENT" => FareErrorCode::InvalidArgument,
-        _ => FareErrorCode::Internal,
-    };
-    ResponseError::new(code, error.to_string())
+    ResponseError::new(error.boundary_code(), error.to_string())
 }
 
 fn validate_event(event: &FareEvent) -> Result<(), ResponseError> {
