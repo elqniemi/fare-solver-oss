@@ -8,9 +8,10 @@ import unittest
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
-from tools.transit import boardings, quote_events
+from tools.transit import boardings, decode_json, quote_events
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "tools/transit/examples"
@@ -21,43 +22,58 @@ PROVIDERS = ("netweevil", "digitransit")
 
 
 def example(name: str) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads((EXAMPLES / f"{name}.json").read_text(encoding="utf-8"))
-    return data
+    return decode_json((EXAMPLES / f"{name}.json").read_bytes())
 
 
-def cli(provider: str, *args: str) -> subprocess.CompletedProcess[str]:
+def cli(provider: str, *args: str, raw: str | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "tools.transit", provider, *args],
-        cwd=ROOT, input=json.dumps(example(provider)), text=True, capture_output=True,
+        cwd=ROOT, input=raw if raw is not None else json.dumps(example(provider)),
+        text=True, capture_output=True,
     )
 
 
 class TransitTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.net = example("netweevil")["result"]
+        self.http = example("netweevil")
+        self.net = self.http["result"]
         self.digi = example("digitransit")
         self.plan = self.digi["data"]["planConnection"]
         self.legs = self.plan["edges"][0]["node"]["legs"]
-        self.coverage = example("coverage")
+        self.coverage = example("coverage-netweevil")
 
     def test_equivalent_boardings_for_raw_result_http_and_graphql(self) -> None:
-        rides = boardings("netweevil", self.net)
-        self.assertEqual(rides, boardings("netweevil", example("netweevil")))
-        self.assertEqual(rides, boardings("digitransit", self.digi))
-        self.assertEqual([r["mode"] for r in rides], ["bus", "metro"])
-        self.assertEqual([r["occurred_at"] for r in rides],
-                         ["2026-06-10T05:00:00Z", "2026-06-10T06:00:00Z"])
+        rides = boardings("netweevil", self.net, feed_id="demo")
+        self.assertEqual(rides, boardings("netweevil", self.http))
+        self.assertEqual([r["feed_id"] for r in rides], ["demo", "demo"])
+        for rows in (rides, boardings("digitransit", self.digi)):
+            self.assertEqual([r["mode"] for r in rows], ["bus", "metro"])
+            self.assertEqual([r["occurred_at"] for r in rows],
+                             ["2026-06-10T05:00:00Z", "2026-06-10T06:00:00Z"])
+
+    def test_netweevil_rejects_missing_or_mismatched_feed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "feed_id"):
+            boardings("netweevil", self.net)
+        with self.assertRaisesRegex(ValueError, "feed_id"):
+            boardings("netweevil", self.http, feed_id="other")
+        self.http["service"]["feed_id"] = "other"
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            quote_events("netweevil", self.http, self.coverage)
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            quote_events("netweevil", self.net, self.coverage, feed_id="other")
+        del self.http["service"]["feed_id"]
+        with self.assertRaisesRegex(ValueError, "feed_id"):
+            boardings("netweevil", self.http, feed_id="demo")
 
     def test_single_tap_quote_is_repeatable_and_keeps_complete_zones(self) -> None:
-        self.net["legs"][1].update(route_id="10", from_id="101")
-        self.coverage["legs"][0].update(route_id="10", from_id="101", zone_refs=["C", "A", "B"])
-        events = quote_events("netweevil", self.net, self.coverage)
+        self.coverage["legs"][0]["zone_refs"] = ["C", "A", "B"]
+        events = quote_events("netweevil", self.http, self.coverage)
         self.coverage["legs"][0]["zone_refs"].reverse()
-        self.assertEqual(events, quote_events("netweevil", self.net, self.coverage))
+        self.assertEqual(events, quote_events("netweevil", self.net, self.coverage, feed_id="demo"))
         first, second = events
         self.assertEqual(first["service"], {
             "mode": "bus", "operator_ref": "operator-demo", "route_ref": "route:10",
-            "origin_stop_ref": "stop:101", "destination_stop_ref": "stop:HSL:102",
+            "origin_stop_ref": "stop:101", "destination_stop_ref": "stop:102",
             "zone_refs": ["A", "B", "C"],
         })
         self.assertEqual(first["event_data"], {"kind": "validate"})
@@ -67,7 +83,7 @@ class TransitTests(unittest.TestCase):
             "source_id": "quote:netweevil:ab-transfer-demo:0", "source_sequence": 2,
         })
         self.coverage["quote_id"] = "another"
-        retry = quote_events("netweevil", self.net, self.coverage)
+        retry = quote_events("netweevil", self.http, self.coverage)
         self.assertNotEqual(first["event_id"], retry[0]["event_id"])
 
     def test_alternatives_are_selected_individually(self) -> None:
@@ -77,8 +93,8 @@ class TransitTests(unittest.TestCase):
         }]
         self.net["legs"] = []
         self.plan["edges"].insert(0, {"node": {"legs": []}})
-        for provider, data in zip(PROVIDERS, (self.net, self.digi)):
-            events = quote_events(provider, data, self.coverage, itinerary=1)
+        for provider, data in zip(PROVIDERS, (self.http, self.digi)):
+            events = quote_events(provider, data, example(f"coverage-{provider}"), itinerary=1)
             self.assertEqual(len(events), 2)
             self.assertTrue(events[0]["event_id"].endswith(":1:1"))
             for index in (-1, 2):
@@ -89,7 +105,8 @@ class TransitTests(unittest.TestCase):
         for leg in self.net["legs"]:
             leg["departure_s"] += 86400
             leg["arrival_s"] += 86400
-        self.assertEqual(boardings("netweevil", self.net)[0]["occurred_at"], "2026-06-11T05:00:00Z")
+        first = boardings("netweevil", self.http)[0]
+        self.assertEqual(first["occurred_at"], "2026-06-11T05:00:00Z")
         del self.legs[1:]
         self.legs[0]["start"]["scheduledTime"] = "2026-10-25T03:50:00+03:00"
         self.legs[0]["end"]["scheduledTime"] = "2026-10-25T03:05:00+02:00"
@@ -104,13 +121,14 @@ class TransitTests(unittest.TestCase):
             ("operator_ref", "bad id"), ("trip_id", "stale"), ("to_id", "different"),
             ("occurred_at", "2026-06-11T05:00:00Z"), ("mode", "tram"),
         ]:
-            coverage = example("coverage")
+            coverage = example("coverage-digitransit")
             coverage["legs"][0][key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 quote_events("digitransit", self.digi, coverage)
-        self.coverage["legs"].pop()
+        coverage = example("coverage-digitransit")
+        coverage["legs"].pop()
         with self.assertRaisesRegex(ValueError, "one row"):
-            quote_events("digitransit", self.digi, self.coverage)
+            quote_events("digitransit", self.digi, coverage)
 
     def test_reject_incomplete_or_unsupported_netweevil(self) -> None:
         for key, value in [
@@ -120,14 +138,14 @@ class TransitTests(unittest.TestCase):
             result = example("netweevil")["result"]
             result["legs"][1][key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
-                boardings("netweevil", result)
+                boardings("netweevil", result, feed_id="demo")
         changes: list[dict[str, Any]] = [
             {"outcome": "unreachable"}, {"time_context": {}}, {"summary": {"boarding_count": 1}},
             {"feeds": [{"feed_id": "extra"}]}, {"realtime": {}},
         ]
         for change in changes:
             with self.subTest(change=change), self.assertRaises(ValueError):
-                boardings("netweevil", self.net | change)
+                boardings("netweevil", self.net | change, feed_id="demo")
 
     def test_reject_partial_canceled_interlined_or_walk_only_graphql(self) -> None:
         with self.assertRaisesRegex(ValueError, "GraphQL"):
@@ -150,36 +168,61 @@ class TransitTests(unittest.TestCase):
             boardings("digitransit", self.digi)
 
     def test_cli_writes_only_json_or_fails_without_partial_events(self) -> None:
-        rows = cli("netweevil", "--boardings")
+        rows = cli("netweevil", "--boardings", "--feed-id", "demo", raw=json.dumps(self.net))
         self.assertEqual(rows.returncode, 0, rows.stderr)
-        self.assertEqual(json.loads(rows.stdout), boardings("netweevil", self.net))
+        self.assertEqual(json.loads(rows.stdout), boardings("netweevil", self.http))
         failed = cli("digitransit", "--coverage", str(EXAMPLES / "digitransit.json"))
         self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(failed.stdout, "")
         self.assertIn("legs", failed.stderr)
         self.assertNotIn("Traceback", failed.stderr)
 
+    def test_cli_rejects_duplicate_response_and_coverage_keys(self) -> None:
+        response = json.dumps(self.http).replace('"mode": "bus"', '"mode": "tram", "mode": "bus"')
+        coverage = json.dumps(self.coverage).replace(
+            '"zone_refs":', '"zone_refs": ["C"], "zone_refs":'
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "coverage.json"
+            path.write_text(coverage, encoding="utf-8")
+            for result in (
+                cli("netweevil", "--boardings", raw=response),
+                cli("netweevil", "--coverage", str(path)),
+            ):
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("duplicate JSON", result.stderr)
+
     @unittest.skipUnless(find_spec("jsonschema"), "install the spec test requirements")
     def test_fare_event_schema(self) -> None:
         schema = json.loads((ROOT / "spec/fare-event.schema.json").read_text())
         validator = import_module("jsonschema").Draft202012Validator(schema)
         for provider in PROVIDERS:
-            for event in quote_events(provider, example(provider), self.coverage):
+            for event in quote_events(provider, example(provider), example(f"coverage-{provider}")):
                 validator.validate(event)
 
     @unittest.skipUnless(find_spec("fare_solver"), "install the Python bindings")
-    def test_python_solver_reuses_ab_single(self) -> None:
+    def test_python_and_edge_solvers_reuse_ab_single(self) -> None:
         fs = import_module("fare_solver")
         policy = fs.Policy.from_json_path(POLICY)
         for provider in PROVIDERS:
-            rows = quote_events(provider, example(provider), self.coverage)
+            rows = quote_events(provider, example(provider), example(f"coverage-{provider}"))
             decision = fs.solve(policy, [fs.Event.from_dict(row) for row in rows], at=AT)
             self.assertEqual(decision.total.to_dict(), {"amount_minor": 320, "currency": "EUR"})
+            request = json.dumps({
+                "request_id": f"test-{provider}",
+                "compiled_ir_digest": policy.ir_digest,
+                "evaluation_time": AT,
+                "events": rows,
+            }).encode()
+            result = fs.solve_request(policy, request)
+            self.assertEqual(json.loads(result), decision.to_dict())
+            self.assertEqual(fs.solve_request(policy, request), result)
 
     @unittest.skipUnless(FARE.is_file(), "build fare-solver-cli or set FARE_BIN")
     def test_cli_solver_reuses_ab_single(self) -> None:
         for provider in PROVIDERS:
-            events = cli(provider, "--coverage", str(EXAMPLES / "coverage.json"))
+            events = cli(provider, "--coverage", str(EXAMPLES / f"coverage-{provider}.json"))
             self.assertEqual(events.returncode, 0, events.stderr)
             solved = subprocess.run(
                 [FARE, "solve", POLICY, "-", "--at", AT],

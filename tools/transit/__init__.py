@@ -1,5 +1,6 @@
 """Convert one planned itinerary into hypothetical single-tap fare events."""
 
+import json
 import re
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
@@ -13,6 +14,21 @@ _IDS = ("route_id", "trip_id", "from_id", "to_id")
 _SCHEDULED_TIME = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:[0-5][0-9])"
 )
+
+
+def decode_json(raw: bytes | str) -> dict[str, Any]:
+    """Decode a planner response or coverage object without losing duplicate keys."""
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("duplicate JSON object key")
+        return fields
+
+    data = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object")
+    return data
 
 
 def _field(data: object, path: str, kind: type[T]) -> T:
@@ -64,8 +80,20 @@ def _boarding(start: datetime, mode: str | None, ids: dict[str, str]) -> dict[st
     return {**ids, "mode": mode, "occurred_at": start.isoformat().replace("+00:00", "Z")}
 
 
-def _netweevil(response: dict[str, Any], index: int) -> list[dict[str, str]]:
-    result = _field(response, "result", dict) if "result" in response else response
+def _netweevil(
+    response: dict[str, Any], index: int, feed_id: str | None
+) -> list[dict[str, str]]:
+    result = response
+    if "result" in response:
+        actual = _field(response, "service.feed_id", str)
+        if feed_id is not None and feed_id != actual:
+            raise ValueError("feed_id does not match NetWeevil service.feed_id")
+        if response["service"].get("feed_ids"):
+            raise ValueError("expected a single NetWeevil feed")
+        feed_id = actual
+        result = _field(response, "result", dict)
+    elif not isinstance(feed_id, str) or not feed_id.strip():
+        raise ValueError("raw NetWeevil results require feed_id (--feed-id)")
     if result.get("outcome") != "scheduled":
         raise ValueError("expected a scheduled NetWeevil result")
     if result.get("feeds") or result.get("realtime") is not None:
@@ -89,6 +117,7 @@ def _netweevil(response: dict[str, Any], index: int) -> list[dict[str, str]]:
         if kind != "transit" or leg.get("feed_id") is not None or leg.get("realtime") is not None:
             raise ValueError("expected a scheduled single-feed transit leg")
         ids = {key: _field(leg, key, str) for key in _IDS}
+        ids["feed_id"] = feed_id
         rides.append(_boarding(start, _MODES.get(_field(leg, "mode", str)), ids))
     if _field(result, "summary.boarding_count", int) != len(rides):
         raise ValueError("NetWeevil boarding_count does not match the transit legs")
@@ -126,18 +155,22 @@ def _digitransit(response: dict[str, Any], index: int) -> list[dict[str, str]]:
 
 
 def boardings(
-    provider: str, response: dict[str, Any], *, itinerary: int = 0
+    provider: str, response: dict[str, Any], *, itinerary: int = 0, feed_id: str | None = None
 ) -> list[dict[str, str]]:
     """Return one row per boarding for the caller's authoritative zone lookup."""
     if type(itinerary) is not int or itinerary < 0:
         raise ValueError("itinerary must be a nonnegative integer")
     if not isinstance(response, dict):
         raise ValueError("expected a JSON response object")
-    if provider not in ("netweevil", "digitransit"):
-        raise ValueError("expected netweevil or digitransit")
-    parse = _netweevil if provider == "netweevil" else _digitransit
     try:
-        rides = parse(response, itinerary)
+        if provider == "netweevil":
+            rides = _netweevil(response, itinerary, feed_id)
+        elif provider == "digitransit":
+            if feed_id is not None:
+                raise ValueError("feed_id applies only to NetWeevil")
+            rides = _digitransit(response, itinerary)
+        else:
+            raise ValueError("expected netweevil or digitransit")
     except OverflowError as error:
         raise ValueError("itinerary timestamp out of range") from error
     if not rides:
@@ -146,10 +179,15 @@ def boardings(
 
 
 def quote_events(
-    provider: str, response: dict[str, Any], coverage: dict[str, Any], *, itinerary: int = 0
+    provider: str,
+    response: dict[str, Any],
+    coverage: dict[str, Any],
+    *,
+    itinerary: int = 0,
+    feed_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Match complete coverage to one itinerary and return synthetic FareEvent v1 objects."""
-    rides = boardings(provider, response, itinerary=itinerary)
+    rides = boardings(provider, response, itinerary=itinerary, feed_id=feed_id)
     rows = _field(coverage, "legs", list)
     if len(rows) != len(rides):
         raise ValueError("coverage requires one row per transit boarding")

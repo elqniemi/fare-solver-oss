@@ -20,27 +20,27 @@
     "legs": [
       {
         "leg_type": "access", "street_mode": "walk",
-        "from_id": "origin", "to_id": "HSL:101", "from_name": "Origin", "to_name": "One",
+        "from_id": "origin", "to_id": "101", "from_name": "Origin", "to_name": "One",
         "departure_s": 28200, "arrival_s": 28500
       },
       {
-        "leg_type": "transit", "mode": "bus", "route_id": "HSL:10", "trip_id": "HSL:demo-1",
-        "from_id": "HSL:101", "to_id": "HSL:102", "from_name": "One", "to_name": "Two",
+        "leg_type": "transit", "mode": "bus", "route_id": "10", "trip_id": "demo-1",
+        "from_id": "101", "to_id": "102", "from_name": "One", "to_name": "Two",
         "departure_s": 28800, "arrival_s": 31500
       },
       {
         "leg_type": "transfer", "street_mode": "walk",
-        "from_id": "HSL:102", "to_id": "HSL:103", "from_name": "Two", "to_name": "Three",
+        "from_id": "102", "to_id": "103", "from_name": "Two", "to_name": "Three",
         "departure_s": 31500, "arrival_s": 32100
       },
       {
-        "leg_type": "transit", "mode": "subway", "route_id": "HSL:M1", "trip_id": "HSL:demo-2",
-        "from_id": "HSL:103", "to_id": "HSL:104", "from_name": "Three", "to_name": "Four",
+        "leg_type": "transit", "mode": "subway", "route_id": "M1", "trip_id": "demo-2",
+        "from_id": "103", "to_id": "104", "from_name": "Three", "to_name": "Four",
         "departure_s": 32400, "arrival_s": 33900
       },
       {
         "leg_type": "egress", "street_mode": "walk",
-        "from_id": "HSL:104", "to_id": "destination", "from_name": "Four", "to_name": "Destination",
+        "from_id": "104", "to_id": "destination", "from_name": "Four", "to_name": "Destination",
         "departure_s": 33900, "arrival_s": 34200
       }
     ],

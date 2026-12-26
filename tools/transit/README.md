@@ -20,11 +20,11 @@ cargo build -p fare-solver-cli
 examples=tools/transit/examples
 policy=conformance/CF-SYS-HSL/ab-transfer/policy.json
 
-python3 -m tools.transit netweevil --coverage "$examples/coverage.json" \
+python3 -m tools.transit netweevil --coverage "$examples/coverage-netweevil.json" \
   < "$examples/netweevil.json" |
   target/debug/fare solve "$policy" - --at 2026-06-10T09:00:00+03:00
 
-python3 -m tools.transit digitransit --coverage "$examples/coverage.json" \
+python3 -m tools.transit digitransit --coverage "$examples/coverage-digitransit.json" \
   < "$examples/digitransit.json" |
   target/debug/fare solve "$policy" - --at 2026-06-10T09:00:00+03:00
 ```
@@ -41,20 +41,21 @@ for your own quote.
    ```sh
    python3 -m tools.transit netweevil --itinerary 0 --boardings < result.json
    ```
-2. Use the returned rows as `legs` in a [coverage file](examples/coverage.json). For each
-   row, add the policy’s `operator_ref` and the complete, nonempty, duplicate-free
+2. Use the returned rows as `legs` in the coverage file for
+   [NetWeevil](examples/coverage-netweevil.json) or [Digitransit](examples/coverage-digitransit.json).
+   For each row, add the policy’s `operator_ref` and the complete, nonempty, duplicate-free
    `zone_refs` from the authority for that route, trip, time and travelled segment.
    Match the IDs returned by that feed, including any Digitransit feed prefixes.
    Include required intermediate zones. Endpoint zone IDs, geometry, planner prices and
    stop names cannot establish fare coverage. If coverage is unknown, stop the quote.
 3. Set an opaque test `account_ref` and a globally unique `quote_id`. Reuse the ID only
-   for retries of that exact quote. Assign a new ID whenever the account, schedule,
+   for retries of that exact quote. Assign a new ID whenever the account, feed, schedule,
    coverage or policy changes. Use [FareEvent identifiers](../../spec/fare-event.schema.json)
    that fit the 128-character limit including prefixes. Keep personal and payment data out.
 4. Pass `--coverage coverage.json` with the original planner response. Each row must match
-   the boarding’s route, trip, stops, mapped mode and UTC departure exactly. Missing or
-   mismatched coverage, unsupported legs and invalid timestamps fail with a diagnostic on
-   stderr and no events on stdout.
+   the boarding’s feed, route, trip, stops, mapped mode and UTC departure exactly. Duplicate
+   JSON keys in either input, missing or mismatched coverage, unsupported legs and invalid
+   timestamps fail with a diagnostic on stderr and no events on stdout.
 
 The event source is `quote:<provider>:<quote_id>:<itinerary>`. Each event ID appends
 `:<source_sequence>`, starting at 1. Route and stop IDs are prefixed with `route:` and
@@ -79,12 +80,18 @@ Set `FEED_ID` and adjust [journey.json](examples/journey.json) to your feed and 
 ```sh
 netweevil analyze transit-route --feed "$FEED_ID" \
   --request tools/transit/examples/journey.json --out result.json
+python3 -m tools.transit netweevil --feed-id "$FEED_ID" --boardings < result.json
 ```
 
-The adapter accepts that raw output or the `{service, result}` response from
-[`POST /v1/transit-route`][net-post]. Here is the equivalent HTTP request to a local
-NetWeevil service. Use a scheduled, single-feed request with walking connections
-and no realtime overlay. Preserve any feed attribution separately.
+GTFS identifiers are local to a feed. For raw CLI output, pass the same `--feed-id`
+when listing boardings and converting with `--coverage`. For the `{service, result}`
+response from [`POST /v1/transit-route`][net-post], the adapter reads
+[`service.feed_id`][net-service] and checks any supplied `--feed-id` against it.
+Keep that exact `feed_id` on every coverage row.
+
+Here is the equivalent HTTP request to a local NetWeevil service. Use a scheduled,
+single-feed request with walking connections and no realtime overlay. Preserve any
+feed attribution separately.
 
 ```sh
 python3 -c 'import json, sys
@@ -120,27 +127,45 @@ The query requests scheduled routing. The quote ignores live delay estimates.
 GraphQL and routing errors, missing stop or trip data, canceled trips, interlined
 legs where the rider can stay aboard, and walking-only itineraries fail explicitly.
 
-## Python and tests
+## Python and edge requests
 
 With the [Python bindings](../../bindings/python) installed, pass the same events to
 the Rust solver. `boardings(provider, response, itinerary=0)` returns the rows for your
-zone lookup. Both adapter functions raise `ValueError` on invalid input.
+zone lookup. For raw NetWeevil results, supply `feed_id=` to both `boardings` and
+`quote_events`. Use `decode_json` on the original bytes so duplicate keys are detected
+before conversion. Invalid inputs raise `ValueError`.
 
 ```python
 import json
 from pathlib import Path
 
 import fare_solver as fs
-from tools.transit import quote_events
+from tools.transit import decode_json, quote_events
 
 examples = Path("tools/transit/examples")
-response = json.loads((examples / "netweevil.json").read_text())
-coverage = json.loads((examples / "coverage.json").read_text())
+response = decode_json((examples / "netweevil.json").read_bytes())
+coverage = decode_json((examples / "coverage-netweevil.json").read_bytes())
 rows = quote_events("netweevil", response, coverage)
 policy = fs.Policy.from_json_path("conformance/CF-SYS-HSL/ab-transfer/policy.json")
 events = [fs.Event.from_dict(row) for row in rows]
-print(fs.solve(policy, events, at="2026-06-10T09:00:00+03:00").total.to_dict())
+at = "2026-06-10T09:00:00+03:00"
+decision = fs.solve(policy, events, at=at)
+print(decision.total.to_dict())
+
+request = json.dumps({
+    "request_id": "demo-quote-1",
+    "compiled_ir_digest": policy.ir_digest,
+    "evaluation_time": at,
+    "events": rows,
+}).encode("utf-8")
+assert json.loads(fs.solve_request(policy, request)) == decision.to_dict()
 ```
+
+The same four-field body works with [`POST /v1/solve`](../../spec/edge.md) on an edge
+worker loaded with that exact policy. Supply a separate opaque request ID per quote
+and preserve the request bytes for retries. Run the worker with `--port 8081` when
+NetWeevil already occupies port 8080. Keep hypothetical journeys isolated from
+validator queues and real account histories.
 
 Run `python3 -m unittest discover -s tools/transit -v`. The integration tests run when
 `jsonschema`, `fare_solver` and a built CLI (`target/debug/fare` or `FARE_BIN`) are available.
@@ -148,6 +173,7 @@ Run `python3 -m unittest discover -s tools/transit -v`. The integration tests ru
 [net-guide]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit.md#L280-L344
 [net-request]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/examples/requests/transit_openov_groningen.json
 [net-post]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L2826-L2895
+[net-service]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L13763-L13779
 [net-result]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L13938-L13992
 [net-alt]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/router.rs#L1164-L1220
 [net-legs]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/model.rs#L1017-L1067
