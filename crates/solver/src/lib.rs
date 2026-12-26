@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -200,35 +201,6 @@ impl fmt::Display for SolveError {
 
 impl std::error::Error for SolveError {}
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct Objective {
-    total_minor: u128,
-    charge_action_count: usize,
-    product_priorities: Vec<u32>,
-    product_ids: Vec<String>,
-    rule_ids: Vec<String>,
-    action_ids: Vec<String>,
-}
-
-#[derive(Clone, Debug)]
-struct BestPlan {
-    objective: Objective,
-    selected_indices: Vec<usize>,
-}
-
-struct Search<'a> {
-    obligations: usize,
-    candidates: &'a [CandidateAction],
-    candidates_by_obligation: Vec<Vec<usize>>,
-    covered: Vec<bool>,
-    action_selected: Vec<bool>,
-    selected: Vec<usize>,
-    current_cost: u128,
-    best: Option<BestPlan>,
-    fuel: u64,
-    consumed: u64,
-}
-
 /// Finds the unique minimum plan under the normative total objective.
 ///
 /// # Errors
@@ -236,151 +208,134 @@ struct Search<'a> {
 /// Returns a typed [`SolveError`] for invalid input, infeasibility, resource exhaustion, money
 /// overflow, or a ledger-prefix conflict. No error contains a partial plan or ledger.
 pub fn solve(request: &SolveRequest) -> Result<SolveResult, SolveError> {
-    let canonical_candidates = canonicalize_candidates(&request.candidates);
-    validate(request, &canonical_candidates)?;
-    let candidates_by_obligation =
-        remap_candidates(request.obligations.len(), &canonical_candidates);
-
-    let mut search = Search {
-        obligations: request.obligations.len(),
-        candidates: &canonical_candidates,
-        candidates_by_obligation,
-        covered: vec![false; request.obligations.len()],
-        action_selected: vec![false; canonical_candidates.len()],
-        selected: Vec::new(),
-        current_cost: 0,
-        best: None,
-        fuel: request.fuel,
-        consumed: 0,
-    };
-    search.visit()?;
-    let Some(best) = search.best else {
-        let obligation_id = request
-            .obligations
-            .iter()
-            .zip(search.covered.iter())
-            .find(|(_, covered)| !**covered)
-            .map_or_else(String::new, |(obligation, _)| obligation.id.clone());
-        return Err(SolveError::Infeasible { obligation_id });
-    };
-    let total_minor =
-        i64::try_from(best.objective.total_minor).map_err(|_| SolveError::MoneyOverflow)?;
-    let mut selected_action_ids: Vec<String> = best
-        .selected_indices
-        .iter()
-        .map(|index| canonical_candidates[*index].action_id.clone())
-        .collect();
-    selected_action_ids.sort();
-    let ledger = project_ledger(
-        &request.obligations,
-        &canonical_candidates,
-        &best.selected_indices,
-    );
-    verify_prefix(&request.committed_ledger_prefix, &ledger)?;
+    let plan = search(request)?;
+    let ledger = project_ledger(request, &plan.indices)?;
     Ok(SolveResult {
-        selected_action_ids,
-        total: Money::new(total_minor, request.currency.clone()),
+        selected_action_ids: plan
+            .indices
+            .iter()
+            .map(|&i| request.candidates[i].action_id.clone())
+            .collect(),
+        total: Money::new(plan.total, request.currency.clone()),
         ledger,
-        fuel_consumed: search.consumed,
+        fuel_consumed: plan.fuel_consumed,
     })
 }
 
-fn canonicalize_candidates(candidates: &[CandidateAction]) -> Vec<CandidateAction> {
-    let mut canonical = candidates.to_vec();
-    for candidate in &mut canonical {
-        candidate.covers.sort_unstable();
+/// Returns indices into [`SolveRequest::candidates`] in canonical action-ID order.
+///
+/// Callers projecting their own ledger can reuse their candidate metadata directly.
+///
+/// # Errors
+///
+/// Reports the same failures as [`solve`], including committed ledger-prefix conflicts.
+pub fn select(request: &SolveRequest) -> Result<Vec<usize>, SolveError> {
+    let plan = search(request)?;
+    if !request.committed_ledger_prefix.is_empty() {
+        project_ledger(request, &plan.indices)?;
     }
-    canonical.sort_by(|left, right| {
-        (
-            &left.action_id,
-            &left.product_id,
-            left.product_priority,
-            &left.rule_id,
-            left.cost.currency().as_str(),
-            left.cost.amount_minor(),
-            &left.covers,
-        )
-            .cmp(&(
-                &right.action_id,
-                &right.product_id,
-                right.product_priority,
-                &right.rule_id,
-                right.cost.currency().as_str(),
-                right.cost.amount_minor(),
-                &right.covers,
-            ))
-    });
-    canonical
+    Ok(plan.indices)
 }
 
-fn validate(
-    request: &SolveRequest,
-    candidates: &[CandidateAction],
-) -> Result<Vec<Vec<usize>>, SolveError> {
+struct Plan {
+    indices: Vec<usize>,
+    total: i64,
+    fuel_consumed: u64,
+}
+
+// Only an unsorted coverage list needs a copy. Secondary keys fix validation order
+// even for malformed requests containing multiple actions with the same ID.
+struct Action<'a> {
+    original: usize,
+    candidate: &'a CandidateAction,
+    covers: Cow<'a, [usize]>,
+}
+
+impl Action<'_> {
+    fn key(&self) -> impl Ord + '_ {
+        let c = self.candidate;
+        (
+            &c.action_id,
+            &c.product_id,
+            c.product_priority,
+            &c.rule_id,
+            c.cost.currency(),
+            c.cost.amount_minor(),
+            &self.covers,
+        )
+    }
+
+    fn cost(&self) -> u128 {
+        u128::from(self.candidate.cost.amount_minor().unsigned_abs())
+    }
+}
+
+fn validate(request: &SolveRequest, actions: &[Action<'_>]) -> Result<Vec<Vec<usize>>, SolveError> {
     if request.fuel == 0 {
         return Err(SolveError::ZeroFuel);
     }
-    let mut obligation_ids = BTreeSet::new();
+    let mut ids = BTreeSet::new();
     for obligation in &request.obligations {
-        if !obligation_ids.insert(&obligation.id) {
+        if !ids.insert(&obligation.id) {
             return Err(SolveError::DuplicateObligationId {
                 obligation_id: obligation.id.clone(),
             });
         }
     }
-    let mut action_ids = BTreeSet::new();
     let mut by_obligation = vec![Vec::new(); request.obligations.len()];
-    for (candidate_index, candidate) in candidates.iter().enumerate() {
-        if !action_ids.insert(&candidate.action_id) {
+    let mut last_id = None;
+    for (index, action) in actions.iter().enumerate() {
+        let candidate = action.candidate;
+        let id = &candidate.action_id;
+        if last_id.replace(id) == Some(id) {
             return Err(SolveError::DuplicateActionId {
-                action_id: candidate.action_id.clone(),
+                action_id: id.clone(),
             });
         }
         if candidate.cost.currency() != &request.currency {
             return Err(SolveError::CurrencyMismatch {
-                action_id: candidate.action_id.clone(),
+                action_id: id.clone(),
                 expected: request.currency.clone(),
                 actual: candidate.cost.currency().clone(),
             });
         }
         if candidate.cost.amount_minor() < 0 {
             return Err(SolveError::NegativeCost {
-                action_id: candidate.action_id.clone(),
+                action_id: id.clone(),
                 amount_minor: candidate.cost.amount_minor(),
             });
         }
-        if candidate.covers.is_empty() {
+        if action.covers.is_empty() {
             return Err(SolveError::EmptyCoverage {
-                action_id: candidate.action_id.clone(),
+                action_id: id.clone(),
             });
         }
-        let mut coverage = BTreeSet::new();
-        for &obligation_index in &candidate.covers {
-            if obligation_index >= request.obligations.len() {
+        for &obligation_index in action.covers.iter() {
+            let Some(options) = by_obligation.get_mut(obligation_index) else {
                 return Err(SolveError::UnknownObligationIndex {
-                    action_id: candidate.action_id.clone(),
+                    action_id: id.clone(),
                     obligation_index,
                 });
-            }
-            if !coverage.insert(obligation_index) {
+            };
+            if options.last() == Some(&index) {
                 return Err(SolveError::DuplicateCoverageIndex {
-                    action_id: candidate.action_id.clone(),
+                    action_id: id.clone(),
                     obligation_index,
                 });
             }
-            by_obligation[obligation_index].push(candidate_index);
+            options.push(index);
         }
     }
-    for (obligation_index, candidates) in by_obligation.iter().enumerate() {
-        if candidates.is_empty() {
+    for (obligation_index, options) in by_obligation.iter().enumerate() {
+        if options.is_empty() {
             return Err(SolveError::Infeasible {
                 obligation_id: request.obligations[obligation_index].id.clone(),
             });
         }
-        if candidates.len() > request.certificate.max_candidates_per_obligation {
+        if options.len() > request.certificate.max_candidates_per_obligation {
             return Err(SolveError::CandidateBoundExceeded {
                 obligation_index,
-                actual: candidates.len(),
+                actual: options.len(),
                 certified: request.certificate.max_candidates_per_obligation,
             });
         }
@@ -388,163 +343,171 @@ fn validate(
     Ok(by_obligation)
 }
 
-fn remap_candidates(obligations: usize, candidates: &[CandidateAction]) -> Vec<Vec<usize>> {
-    let mut remapped = vec![Vec::new(); obligations];
-    for (candidate_index, candidate) in candidates.iter().enumerate() {
-        for &obligation_index in &candidate.covers {
-            remapped[obligation_index].push(candidate_index);
-        }
-    }
-    remapped
+// A stack frame saves the untried siblings and the exact point to resume coverage scanning.
+struct Choice<'a> {
+    index: usize,
+    remaining: &'a [usize],
+    cursor: usize,
 }
 
-impl Search<'_> {
-    fn visit(&mut self) -> Result<(), SolveError> {
-        if self.consumed == self.fuel {
-            return Err(SolveError::FuelExhausted {
-                consumed: self.consumed,
-            });
+#[derive(Default, Eq, Ord, PartialEq, PartialOrd)]
+struct Objective<'a> {
+    total: u128,
+    charges: usize,
+    priorities: Vec<u32>,
+    products: Vec<&'a str>,
+    rules: Vec<&'a str>,
+    // Canonical action indices have the same ordering as action IDs.
+    indices: Vec<usize>,
+}
+
+impl<'a> Objective<'a> {
+    fn score(&mut self, actions: &[Action<'a>], path: &[Choice<'_>], total: u128) {
+        self.total = total;
+        self.charges = 0;
+        self.priorities.clear();
+        self.products.clear();
+        self.rules.clear();
+        self.indices.clear();
+        for choice in path {
+            let c = actions[choice.index].candidate;
+            self.charges += usize::from(c.cost.amount_minor() > 0);
+            self.priorities.push(c.product_priority);
+            self.products.push(&c.product_id);
+            self.rules.push(&c.rule_id);
+            self.indices.push(choice.index);
         }
-        self.consumed += 1;
-        if let Some(best) = &self.best {
-            if self.current_cost > best.objective.total_minor {
-                return Ok(());
+        self.priorities.sort_unstable();
+        self.products.sort_unstable();
+        self.rules.sort_unstable();
+        self.indices.sort_unstable();
+    }
+}
+
+fn search(request: &SolveRequest) -> Result<Plan, SolveError> {
+    let mut actions: Vec<_> = request
+        .candidates
+        .iter()
+        .enumerate()
+        .map(|(original, candidate)| {
+            let mut covers = Cow::Borrowed(candidate.covers.as_slice());
+            if !covers.is_sorted() {
+                covers.to_mut().sort_unstable();
             }
-        }
-        let Some(first_uncovered) = self.covered.iter().position(|covered| !covered) else {
-            self.record_complete();
-            self.extend_with_zero_cost_actions(0)?;
-            return Ok(());
+            Action {
+                original,
+                candidate,
+                covers,
+            }
+        })
+        .collect();
+    actions.sort_unstable_by(|a, b| a.key().cmp(&b.key()));
+    let by_obligation = validate(request, &actions)?;
+    let free: Vec<_> = actions
+        .iter()
+        .enumerate()
+        .filter(|(_, action)| action.cost() == 0)
+        .map(|(index, _)| index)
+        .collect();
+    let mut covered = vec![0_usize; by_obligation.len()];
+    let mut selected = vec![false; actions.len()];
+    let mut path = Vec::<Choice<'_>>::new();
+    let mut cursor = 0;
+    let mut total = 0;
+    let mut consumed = 1; // root
+    let mut best = Objective::default();
+    let mut scratch = Objective::default();
+    if !by_obligation.is_empty() {
+        best.total = u128::MAX;
+    }
+    let mut options = by_obligation.first().map_or(&[][..], Vec::as_slice);
+    loop {
+        let Some((&index, remaining)) = options.split_first() else {
+            let Some(choice) = path.pop() else { break };
+            cursor = choice.cursor;
+            options = choice.remaining;
+            selected[choice.index] = false;
+            let action = &actions[choice.index];
+            total -= action.cost();
+            for &i in action.covers.iter() {
+                covered[i] -= 1;
+            }
+            continue;
         };
-        debug_assert!(first_uncovered < self.obligations);
-        let options = self.candidates_by_obligation[first_uncovered].clone();
-        for candidate_index in options {
-            if self.action_selected[candidate_index] {
-                continue;
-            }
-            let candidate = &self.candidates[candidate_index];
-            let next_cost =
-                self.current_cost + u128::from(candidate.cost.amount_minor().unsigned_abs());
-            let changed: Vec<usize> = candidate
-                .covers
-                .iter()
-                .copied()
-                .filter(|index| !self.covered[*index])
-                .collect();
-            for &index in &changed {
-                self.covered[index] = true;
-            }
-            self.action_selected[candidate_index] = true;
-            self.selected.push(candidate_index);
-            let prior_cost = self.current_cost;
-            self.current_cost = next_cost;
-            let result = self.visit();
-            self.current_cost = prior_cost;
-            self.selected.pop();
-            self.action_selected[candidate_index] = false;
-            for index in changed {
-                self.covered[index] = false;
-            }
-            result?;
+        options = remaining;
+        if selected[index] {
+            continue;
         }
-        Ok(())
-    }
+        if consumed == request.fuel {
+            return Err(SolveError::FuelExhausted { consumed });
+        }
+        consumed += 1;
+        let action = &actions[index];
+        // At most usize::MAX distinct non-negative i64 prices fit in u128.
+        let next = total + action.cost();
+        if next > best.total {
+            continue;
+        }
 
-    fn extend_with_zero_cost_actions(&mut self, start: usize) -> Result<(), SolveError> {
-        for candidate_index in start..self.candidates.len() {
-            if self.action_selected[candidate_index]
-                || self.candidates[candidate_index].cost.amount_minor() != 0
-            {
-                continue;
+        path.push(Choice {
+            index,
+            remaining,
+            cursor,
+        });
+        selected[index] = true;
+        total = next;
+        for &i in action.covers.iter() {
+            covered[i] += 1;
+        }
+        // Once covered, enumerate every subset of remaining free actions in order.
+        let extensions = if cursor == covered.len() {
+            remaining
+        } else {
+            &free
+        };
+        while covered.get(cursor).is_some_and(|&n| n != 0) {
+            cursor += 1;
+        }
+        if let Some(choices) = by_obligation.get(cursor) {
+            options = choices;
+        } else {
+            scratch.score(&actions, &path, total);
+            if scratch < best {
+                std::mem::swap(&mut scratch, &mut best);
             }
-            if self.consumed == self.fuel {
-                return Err(SolveError::FuelExhausted {
-                    consumed: self.consumed,
-                });
-            }
-            self.consumed += 1;
-            self.action_selected[candidate_index] = true;
-            self.selected.push(candidate_index);
-            self.record_complete();
-            let result = self.extend_with_zero_cost_actions(candidate_index + 1);
-            self.selected.pop();
-            self.action_selected[candidate_index] = false;
-            result?;
-        }
-        Ok(())
-    }
-
-    fn record_complete(&mut self) {
-        let objective = objective(self.candidates, &self.selected, self.current_cost);
-        if self
-            .best
-            .as_ref()
-            .is_none_or(|best| objective < best.objective)
-        {
-            self.best = Some(BestPlan {
-                objective,
-                selected_indices: self.selected.clone(),
-            });
+            options = extensions;
         }
     }
-}
-
-fn objective(candidates: &[CandidateAction], selected: &[usize], total_minor: u128) -> Objective {
-    let mut product_priorities = Vec::with_capacity(selected.len());
-    let mut product_ids = Vec::with_capacity(selected.len());
-    let mut rule_ids = Vec::with_capacity(selected.len());
-    let mut action_ids = Vec::with_capacity(selected.len());
-    let mut charge_action_count = 0;
-    for &index in selected {
-        let candidate = &candidates[index];
-        if candidate.cost.amount_minor() > 0 {
-            charge_action_count += 1;
-        }
-        product_priorities.push(candidate.product_priority);
-        product_ids.push(candidate.product_id.clone());
-        rule_ids.push(candidate.rule_id.clone());
-        action_ids.push(candidate.action_id.clone());
+    for index in &mut best.indices {
+        *index = actions[*index].original;
     }
-    product_priorities.sort_unstable();
-    product_ids.sort();
-    rule_ids.sort();
-    action_ids.sort();
-    Objective {
-        total_minor,
-        charge_action_count,
-        product_priorities,
-        product_ids,
-        rule_ids,
-        action_ids,
-    }
+    Ok(Plan {
+        indices: best.indices,
+        total: i64::try_from(best.total).map_err(|_| SolveError::MoneyOverflow)?,
+        fuel_consumed: consumed,
+    })
 }
 
 fn project_ledger(
-    obligations: &[Obligation],
-    candidates: &[CandidateAction],
+    request: &SolveRequest,
     selected: &[usize],
-) -> Vec<LedgerEntry> {
-    let mut causal: Vec<&CandidateAction> = selected
+) -> Result<Vec<LedgerEntry>, SolveError> {
+    let mut causal: Vec<_> = selected
         .iter()
-        .map(|index| &candidates[*index])
+        .map(|&i| &request.candidates[i])
         .filter(|candidate| candidate.cost.amount_minor() > 0)
         .collect();
-    causal.sort_by(|left, right| {
-        left.covers
-            .iter()
-            .min()
-            .cmp(&right.covers.iter().min())
-            .then_with(|| left.action_id.cmp(&right.action_id))
-    });
-    causal
+    // Stable sort preserves action-ID order for simultaneous charges.
+    causal.sort_by_key(|candidate| candidate.covers.iter().min());
+    let ledger: Vec<_> = causal
         .into_iter()
         .map(|candidate| {
             let mut obligation_ids: Vec<String> = candidate
                 .covers
                 .iter()
-                .map(|index| obligations[*index].id.clone())
+                .map(|&i| request.obligations[i].id.clone())
                 .collect();
-            obligation_ids.sort();
+            obligation_ids.sort_unstable();
             LedgerEntry {
                 entry_id: format!("debit:{}", candidate.action_id),
                 action_id: candidate.action_id.clone(),
@@ -554,14 +517,11 @@ fn project_ledger(
                 obligation_ids,
             }
         })
-        .collect()
-}
-
-fn verify_prefix(prefix: &[LedgerEntry], ledger: &[LedgerEntry]) -> Result<(), SolveError> {
-    for (index, committed) in prefix.iter().enumerate() {
+        .collect();
+    for (index, committed) in request.committed_ledger_prefix.iter().enumerate() {
         if ledger.get(index) != Some(committed) {
             return Err(SolveError::LedgerPrefixMismatch { index });
         }
     }
-    Ok(())
+    Ok(ledger)
 }
