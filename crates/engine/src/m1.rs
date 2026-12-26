@@ -613,7 +613,24 @@ fn evaluate(
         );
     }
     let transfers = Transfers::new(policy, &fare_events)?;
-    let candidates = build_actions(policy, &fare_events, &transfers)?;
+    let mut candidates = build_actions(policy, &fare_events, &transfers)?;
+    // A complete, disjoint cover at a certified width of one has no alternatives.
+    // Its only search path costs the root and one node per mandatory purchase.
+    if transfers.bound == 1 && (candidates.len() as u64) < FUEL {
+        candidates.sort_unstable_by_key(|action| action.covers[0]);
+        let covered = candidates
+            .iter()
+            .flat_map(|action| action.covers.iter().copied());
+        if covered.eq(0..fare_events.len()) {
+            return assemble_decision(
+                policy,
+                accepted,
+                &fare_events,
+                candidates.iter().map(Ride::from),
+                identity,
+            );
+        }
+    }
     let mut request = solver::SolveRequest {
         currency: policy.currency.clone(),
         obligations: fare_events
@@ -637,18 +654,9 @@ fn evaluate(
         policy,
         accepted,
         &fare_events,
-        selected.into_iter().map(|index| {
-            let action = &request.candidates[index];
-            Ride {
-                product_id: &action.product_id,
-                rule_id: &action.rule_id,
-                covers: &action.covers,
-                choice: Choice::Buy {
-                    amount: action.cost.amount_minor(),
-                    clipped: false,
-                },
-            }
-        }),
+        selected
+            .into_iter()
+            .map(|index| Ride::from(&request.candidates[index])),
         identity,
     )
 }
@@ -955,6 +963,20 @@ struct Ride<'a> {
     rule_id: &'a str,
     covers: &'a [usize],
     choice: Choice,
+}
+
+impl<'a> From<&'a CandidateAction> for Ride<'a> {
+    fn from(action: &'a CandidateAction) -> Self {
+        Self {
+            product_id: &action.product_id,
+            rule_id: &action.rule_id,
+            covers: &action.covers,
+            choice: Choice::Buy {
+                amount: action.cost.amount_minor(),
+                clipped: false,
+            },
+        }
+    }
 }
 
 fn assemble_decision<'a>(

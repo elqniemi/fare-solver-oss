@@ -2,9 +2,18 @@
 
 The M1 engine can reduce an uncapped history of strictly positive prices using
 the [solver objective](solver.md#objective). It checks the original per-obligation
-candidate bound before reducing any choices. A committed ledger prefix or zero
-price requires the ordinary whole-history search. Spend caps have their own
+candidate bound before reducing any choices. A committed ledger prefix or a
+choice involving a zero price requires the ordinary whole-history search. Spend caps have their own
 [selection rules](policy-ir.md#spend-caps-with-single-ticket-transfers).
+
+## Forced purchases
+
+When the certificate allows one candidate per boarding and the generated
+covers concatenate to the entire ordered history, every candidate is mandatory.
+Selecting them directly has the same result as a search with a single path.
+This includes zero-cost tickets with exclusive boardings. Reserve one unit
+of fuel per candidate plus the root. A gap or overlap requires the ordinary
+solver checks.
 
 ## Equal coverage
 
