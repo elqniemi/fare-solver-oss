@@ -253,8 +253,9 @@ pub fn select_with_fuel(request: &SolveRequest) -> Result<(Vec<usize>, u64), Sol
 /// Select canonical indices with equal-coverage pruning for up to 128 obligations.
 ///
 /// The root and each candidate expansion consume one unit of fuel. Paths covering
-/// the same obligations share all later expansions. Free actions, a committed
-/// ledger prefix and longer histories retain the ordinary [`select`] search.
+/// the same obligations share all later expansions. Pruning applies to positive
+/// prices or all-free actions of equal priority. Other prices, committed ledger
+/// prefixes and longer histories retain the ordinary [`select`] search.
 ///
 /// # Errors
 ///
@@ -501,7 +502,10 @@ fn search(request: &SolveRequest, merge_coverage: bool) -> Result<Plan, SolveErr
     actions.sort_unstable_by(|a, b| a.key().cmp(&b.key()));
     let (by_obligation, free) = validate(request, &actions)?;
     let mut consumed = 1; // root
-    if merge_coverage && free.is_empty() && by_obligation.iter().any(|options| options.len() > 1) {
+    if merge_coverage
+        && coverage::can_merge(&actions, free.len())
+        && by_obligation.iter().any(|options| options.len() > 1)
+    {
         if let Some(plan) = coverage::search(&actions, &by_obligation, &mut consumed, request.fuel)?
         {
             return Ok(plan);

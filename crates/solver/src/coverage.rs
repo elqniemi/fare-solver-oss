@@ -1,4 +1,4 @@
-//! Bounded equal-coverage search for positive charges (G-01).
+//! Bounded equal-coverage search (G-01).
 
 use std::collections::BTreeMap;
 
@@ -6,9 +6,20 @@ use super::{visit, Action, Objective, Plan, SolveError};
 
 const MAX_PENDING: usize = 1_024;
 
+// In either case fewer actions win at equal cost. For paid actions this is
+// the charge count. For free actions of one priority the shorter sequence
+// wins, so the same count can stand in for the priority comparison.
+pub(super) fn can_merge(actions: &[Action<'_>], free: usize) -> bool {
+    free == 0
+        || (free == actions.len()
+            && actions.windows(2).all(|pair| {
+                pair[0].candidate.product_priority == pair[1].candidate.product_priority
+            }))
+}
+
 // Each extension sets a new bit, so numeric mask order is topological.
-// Equal masks admit exactly the same remaining actions. For positive charges,
-// tied counts give equal-length sequences, whose order survives sorted merges.
+// Equal masks admit exactly the same useful remaining actions. Tied counts
+// give equal-length sequences, whose order survives sorted merges.
 pub(super) fn search(
     actions: &[Action<'_>],
     by_obligation: &[Vec<usize>],

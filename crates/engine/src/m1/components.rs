@@ -2,7 +2,8 @@
 
 use solver::{SolveError, SolveRequest};
 
-// On short single/pass histories direct search is cheaper than grouping alternatives.
+// Direct search is cheaper for short paid histories. Free tickets can
+// already require thousands of subset visits at this size.
 const DIRECT_CANDIDATES: usize = 12;
 
 fn can_split(request: &SolveRequest) -> bool {
@@ -30,7 +31,9 @@ fn can_split(request: &SolveRequest) -> bool {
 
 /// M1 supplies unique action and obligation IDs. Caps stay on the whole-history path.
 pub(super) fn select(request: &SolveRequest) -> Result<Vec<usize>, SolveError> {
-    if request.candidates.len() <= DIRECT_CANDIDATES
+    let short_paid = request.candidates.len() <= DIRECT_CANDIDATES
+        && request.candidates.iter().all(|c| c.cost.amount_minor() > 0);
+    if short_paid
         || request.certificate.max_candidates_per_obligation <= 1
         || request.fuel == 0
         || !request.committed_ledger_prefix.is_empty()
@@ -236,6 +239,16 @@ mod tests {
         }
         input.candidates.reverse();
         assert_eq!(select(&input), solver::select(&input));
+    }
+
+    #[test]
+    fn free_tickets_choose_the_earliest_tied_renewals() {
+        for n in [9, 17] {
+            let mut input = request(n, (0..n).map(|i| (0, (i..(i + 4).min(n)).collect())));
+            input.fuel = 2 + 4 * (n as u64 - 4);
+            let expected = std::iter::once(0).chain((1..n).step_by(4)).collect();
+            assert_eq!(select(&input), Ok(expected));
+        }
     }
 
     #[test]

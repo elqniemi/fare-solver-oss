@@ -117,22 +117,21 @@ fn tie_breaks_follow_each_new_best_plan() {
 
 #[test]
 fn redundant_zero_cost_actions_remain_reachable_after_complete_coverage() {
-    let input = request(
-        2,
-        vec![
-            action("cover_all", "PASS", 10, "rule", 100, &[0, 1]),
-            action("free_late", "TRANSFER", 0, "rule", 0, &[1]),
-        ],
-    );
-    let expected = brute_force_oracle(2, &input.candidates);
-    assert_eq!(
-        expected,
-        Some(vec!["cover_all".to_owned(), "free_late".to_owned()])
-    );
-    assert_eq!(
-        solved(&input).selected_action_ids,
-        expected.unwrap_or_default()
-    );
+    for pass_price in [0, 100] {
+        let input = request(
+            2,
+            vec![
+                action("cover_all", "PASS", 10, "rule", pass_price, &[0, 1]),
+                action("free_late", "TRANSFER", 0, "rule", 0, &[1]),
+            ],
+        );
+        let expected = ["cover_all".to_owned(), "free_late".to_owned()];
+        assert_eq!(
+            brute_force_oracle(2, &input.candidates),
+            Some(expected.to_vec())
+        );
+        assert_eq!(solved(&input).selected_action_ids, expected);
+    }
 }
 
 #[test]
@@ -193,25 +192,29 @@ fn all_pairs_of_five_obligation_subsets_match_direct_search() {
     };
     for left in 1..32 {
         for right in 1..32 {
+            let check = |input: &SolveRequest| {
+                assert_eq!(select_by_coverage(input), select(input), "{left}, {right}");
+            };
             let mut candidates = vec![bundle("z", left), bundle("a", right)];
             candidates.extend((0..5).map(|i| action(&format!("s{i}"), "M", 1, "rule", 1, &[i])));
-            let input = request(5, candidates);
-            assert_eq!(
-                select_by_coverage(&input),
-                select(&input),
-                "{left}, {right}"
-            );
+            let mut input = request(5, candidates);
+            check(&input);
+            for candidate in &mut input.candidates {
+                candidate.cost = Money::new(0, input.currency.clone());
+                candidate.product_priority = 1;
+            }
+            check(&input);
         }
     }
 }
 
 #[test]
 fn coverage_frontier_shares_prefixes_through_the_high_bit() {
-    for n in [64, 128] {
+    for (n, price) in [(64, 1), (128, 1), (128, 0)] {
         let windows = (0..n)
             .map(|i| {
                 let covers: Vec<_> = (i..(i + 4).min(n)).collect();
-                action(&format!("ticket_{i:03}"), "SINGLE", 3, "rule", 1, &covers)
+                action(&format!("t{i:03}"), "SINGLE", 3, "rule", price, &covers)
             })
             .collect();
         let mut input = request(n, windows);
