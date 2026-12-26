@@ -1,0 +1,9 @@
+{
+  "format_version": "1",
+  "family": "CF-SYS-HSL",
+  "case": "overlapping-zone-transfers",
+  "taxonomy_ids": ["J-03", "P-02", "P-17", "W-01"],
+  "description": "An AB purchase delays an ABC transfer window and saves 120 EUR minor units.",
+  "evaluation_at": "2026-06-10T10:00:00+03:00",
+  "expected_decision_digest": "sha256:a5b3c157b4130aa17c34ec4b0aa8d3a37a6ceebf5588b758e0eb93b038ab2385"
+}

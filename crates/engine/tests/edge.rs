@@ -37,6 +37,7 @@ fn shared_policy_replays_independent_boardings() -> Result<()> {
         "CF-SYS-HSL/ab-day-with-abc-single",
         "CF-SYS-HSL/ab-transfer",
         "CF-SYS-HSL/offline-two-days",
+        "CF-SYS-HSL/overlapping-zone-transfers",
     ] {
         let (policy, mut request, expected) = fixture(case)?;
         assert_eq!(

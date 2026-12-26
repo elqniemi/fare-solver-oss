@@ -1,6 +1,9 @@
 mod components;
 #[cfg(feature = "compiler")]
 mod request;
+mod transfers;
+
+use transfers::Transfers;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -20,8 +23,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use solver::{CandidateAction, Obligation};
 use timebase::{
-    Instant, Interval, LocalDate, LocalTime, LocalTimeResolution, ServiceDayCalendar,
-    TimeZoneDatabase,
+    Instant, LocalDate, LocalTime, LocalTimeResolution, ServiceDayCalendar, TimeZoneDatabase,
 };
 
 pub(super) const IR_PREFIX: &[u8; 6] = b"FSIR\0\x01";
@@ -535,7 +537,8 @@ fn evaluate(
     let fare_events: Vec<_> = accepted.iter().filter(|e| e.kind == Kind::Fare).collect();
     let currency = CurrencyCode::new(policy.currency.clone())
         .map_err(|error| EngineError::new("POLICY_INVALID", error.to_string()))?;
-    let candidates = build_actions(policy, &fare_events, &currency)?;
+    let transfers = Transfers::new(policy, &fare_events)?;
+    let candidates = build_actions(policy, &fare_events, &currency, &transfers)?;
     let request = solver::SolveRequest {
         currency,
         obligations: fare_events
@@ -547,10 +550,7 @@ fn evaluate(
             .collect(),
         candidates,
         certificate: solver::ResourceCertificate {
-            max_candidates_per_obligation: usize::try_from(
-                policy.resource_certificate.max_candidates_per_obligation,
-            )
-            .map_err(|_| EngineError::new("POLICY_INVALID", "candidate bound overflows usize"))?,
+            max_candidates_per_obligation: transfers.bound,
         },
         committed_ledger_prefix: Vec::new(),
         fuel: 1_000_000,
@@ -592,6 +592,7 @@ fn build_actions(
     policy: &IrPolicy,
     events: &[&Event<'_>],
     currency: &CurrencyCode,
+    transfers: &Transfers<'_>,
 ) -> Result<Vec<CandidateAction>, EngineError> {
     let granted: BTreeSet<_> = policy
         .caps
@@ -615,7 +616,12 @@ fn build_actions(
         let mut add = |covers: Vec<usize>| {
             let cost = price(policy, schedule, events, &covers)?;
             actions.push(CandidateAction {
-                action_id: format!("action:{}:{:08}", product.id, covers[0]),
+                action_id: format!(
+                    "action:{}:{:08}:{:08}",
+                    product.id,
+                    covers[0],
+                    actions.len()
+                ),
                 product_id: product.id.clone(),
                 product_priority: product.priority,
                 rule_id: rule_id(policy, &product.id),
@@ -625,7 +631,7 @@ fn build_actions(
             Ok(())
         };
         match product.kind.as_str() {
-            "single" => build_single_actions(policy, events, &eligible.collect::<Vec<_>>(), add)?,
+            "single" => transfers.singles(events, &eligible.collect::<Vec<_>>(), schedule, add)?,
             "pass" => {
                 let window_id = product.validity_window_id.as_deref().ok_or_else(|| {
                     EngineError::new("POLICY_INVALID", "pass has no validity window")
@@ -648,46 +654,6 @@ fn build_actions(
         }
     }
     Ok(actions)
-}
-
-fn build_single_actions(
-    policy: &IrPolicy,
-    events: &[&Event<'_>],
-    eligible: &[usize],
-    mut add: impl FnMut(Vec<usize>) -> Result<(), EngineError>,
-) -> Result<(), EngineError> {
-    let transfer = policy
-        .transfers
-        .first()
-        .filter(|rule| rule.discount.kind == "set_price" && rule.discount.price.amount_minor == 0);
-    let mut cursor = 0;
-    while cursor < eligible.len() {
-        let start = eligible[cursor];
-        let mut covers = vec![start];
-        if let Some(rule) = transfer {
-            let max = usize::try_from(rule.maximum_transfers)
-                .map_err(|_| EngineError::new("POLICY_INVALID", "transfer bound overflows"))?;
-            for index in eligible.iter().skip(cursor + 1).take(max) {
-                let gap = Interval {
-                    start: events[start].instant,
-                    end: events[*index].instant,
-                };
-                let elapsed = gap
-                    .duration_nanoseconds()
-                    .map_err(|error| EngineError::new("ARITHMETIC_OVERFLOW", error.to_string()))?;
-                if !(0..i128::from(rule.duration_seconds) * 1_000_000_000).contains(&elapsed) {
-                    break;
-                }
-                if rule.route_change_required && events[*index].route == events[start].route {
-                    continue;
-                }
-                covers.push(*index);
-            }
-        }
-        cursor += covers.len();
-        add(covers)?;
-    }
-    Ok(())
 }
 
 fn matches_event(matcher: &Matcher, event: &Event<'_>) -> bool {

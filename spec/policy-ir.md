@@ -56,3 +56,22 @@ The `real-time-m1` certificate is derived from the normalized policy and records
 
 All certificate arithmetic is checked. The certificate is embedded in IR and therefore covered
 by the compiled-IR digest.
+
+## Overlapping J-03 windows
+
+A free transfer is an option. It does not force the next boarding to consume the
+first available ticket. For uncapped singles with competing products or zone prices,
+consider the first validation of **each** potential ticket. Within each product and
+zone row, one ticket covers that boarding and the next eligible validations, stopping
+at the transfer limit or the exclusive time boundary. A shorter equal-price prefix
+cannot improve coverage. Different products, lower zone rows and later starts can
+improve the full-history optimum. Passes still cover their own service days.
+
+The FSIR product bound counts products per boarding. When expanding transfer states
+into kernel candidates, a boarding can belong to at most `maximum_transfers + 1`
+windows per product and applicable zone row. A covering start must be among that many
+consecutive eligible boardings, including the boarding itself. The kernel bound for
+this expansion is therefore the checked product of the certified product count,
+transfer-state count and zone-row count (each factor at least one for flat prices or
+no transfers). The FSIR fields and bytes remain unchanged. The kernel still checks
+every candidate against its supplied bound before searching.

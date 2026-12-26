@@ -80,3 +80,17 @@ C-05, J-03, P-02 and W-01 use the same policy and frozen IR as `adversarial-cap-
    ordinal 2 and cite event 6.
 4. The two independent service-day totals are 800 and 800. The provisional settlement
    is 1600 EUR minor units over six accepted facts and ten ledger entries.
+
+## `overlapping-zone-transfers`
+
+The P-02, J-03, W-01 and P-17 policy is shared with `ab-day-with-abc-single`.
+The AB boarding at 07:00 precedes two ABC boardings at 08:20 and 09:40. Each adjacent
+gap is 80 minutes. A single ticket cannot cover a 160-minute span.
+
+1. An ABC ticket at 07:00 can reach 08:20 but expires at 08:30. Another ABC ticket
+   costs 440, so using the earliest transfer opportunity would cost 440 + 440 = 880.
+2. Buying AB first costs 320. Starting an ABC ticket at 08:20 costs 440 and covers
+   the 09:40 boarding through the 09:50 exclusive boundary. The total is 760.
+3. At least one ABC fare is required, and the cheapest additional single costs 320.
+   The AB day ticket alone costs 800 and has no zone C, and the ABC day ticket costs
+   1250. Two debits for 320 and 440 attain the lower bound. No grant or cap applies.
