@@ -39,6 +39,11 @@ across that set. An unrestricted matcher cannot establish this scope.
 For example, separate AB and BC rows at 320 each cannot cover a single
 ABC transfer. Reject unsupported scopes before quoting.
 
+The event-only J-01 operation accepts one distinct imported entitlement with a
+nonempty [half-open validity interval](events.md). Retries of the same event
+are idempotent. Multiple distinct imports or a mix of imports and other events
+are outside M1. See the [grant derivation](../conformance/CF-J01/DERIVATION.md).
+
 ## Byte format
 
 Compiled IR is the byte prefix `FSIR`, zero, major version `1`, followed immediately by Fare

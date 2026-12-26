@@ -36,30 +36,35 @@ pub(super) struct Event<'a> {
 
 impl Event<'_> {
     pub fn imported_entitlement(&self) -> Result<(&str, &str, &str, &str), EngineError> {
-        match self.input {
+        let fields = match self.input {
             Input::Json(value) => {
                 let data = value
                     .get("event_data")
                     .ok_or_else(|| invalid("event_data is absent"))?;
-                Ok((
+                (
                     text(data, "/event_data/entitlement_ref")?,
                     text(data, "/event_data/product_ref")?,
                     text(data, "/event_data/valid_from")?,
                     text(data, "/event_data/valid_until")?,
-                ))
+                )
             }
             Input::Protobuf(event) => {
                 let Some(Detail::ImportedEntitlement(data)) = &event.detail else {
                     return Err(invalid("event_data is absent"));
                 };
-                Ok((
-                    &data.entitlement_ref,
-                    &data.product_ref,
-                    &data.valid_from,
-                    &data.valid_until,
-                ))
+                (
+                    data.entitlement_ref.as_str(),
+                    data.product_ref.as_str(),
+                    data.valid_from.as_str(),
+                    data.valid_until.as_str(),
+                )
             }
+        };
+        let (_, _, from, until) = fields;
+        if instant(from)? >= instant(until)? {
+            return Err(invalid("entitlement validity must be a nonempty interval"));
         }
+        Ok(fields)
     }
 }
 
@@ -166,6 +171,9 @@ pub(super) fn canonical_events<'a>(
                 format!("event {id} was submitted with different bytes"),
             ));
         }
+    }
+    if by_id.is_empty() {
+        return Err(invalid("event history is empty"));
     }
     let mut events = Vec::with_capacity(by_id.len());
     let mut account = None;

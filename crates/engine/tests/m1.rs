@@ -86,6 +86,48 @@ fn deduplication_compares_all_event_fields() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn import_is_one_valid_grant_after_deduplication() -> Result<(), Box<dyn Error>> {
+    let path = corpus().join("CF-J01/imported-entitlement");
+    let policy = fs::read(path.join("policy.json"))?;
+    let ir = fs::read(path.join("compiled-ir.bin"))?;
+    let execute = |events: &[Value]| {
+        fare_solver_engine::solve_authored_json(
+            &policy,
+            &ir,
+            serde_json::json!(events).to_string().as_bytes(),
+            "2026-03-10T10:00:00Z",
+        )
+    };
+    let mut events: Vec<Value> = serde_json::from_slice(&fs::read(path.join("events.json"))?)?;
+    events.push(events[0].clone());
+    assert_eq!(execute(&events)?, execute(&events[..1])?);
+    events[1]["event_id"] = "evt_second_import".into();
+    events[1]["source"]["source_sequence"] = 2.into();
+    let error = execute(&events).err().ok_or("ignored a second import")?;
+    assert_eq!(error.code(), "OUT_OF_PROFILE");
+
+    let flat = corpus().join("CF-P01/flat-single");
+    let compiled = policy_core::compile_json(&fs::read(flat.join("policy.json"))?)?;
+    let fare: Vec<Value> = serde_json::from_slice(&fs::read(flat.join("events.json"))?)?;
+    events[1] = fare[0].clone();
+    events[1]["account_ref"] = events[0]["account_ref"].clone();
+    let engine = fare_solver_engine::PreparedPolicy::new(&compiled)?;
+    let mixed = engine.solve_values(&events, "2026-03-10T10:00:00Z");
+    assert_eq!(
+        mixed.err().ok_or("ignored an import")?.code(),
+        "OUT_OF_PROFILE"
+    );
+    for end in ["bad", "2026-02-28T23:00:00Z", "2026-03-01T00:01:00+02:00"] {
+        events[0]["event_data"]["valid_until"] = end.into();
+        let error = execute(&events[..1])
+            .err()
+            .ok_or("accepted an invalid interval")?;
+        assert_eq!(error.code(), "EVENT_INVALID");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_replayed_reversal_can_only_credit_its_debit_once() -> Result<(), Box<dyn Error>> {
     let path = corpus().join("CF-EDGE-REPLAY/adversarial-reversal");
     let policy = policy_core::compile_json(&fs::read(path.join("policy.json"))?)?;

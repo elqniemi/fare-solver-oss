@@ -603,11 +603,14 @@ fn evaluate(
         authored: &policy.authored_policy_digest,
         compiled: compiled_ir_digest,
     };
-    if accepted.iter().all(|event| event.kind == Kind::Imported) {
-        return imported_entitlement_decision(identity, accepted);
+    let mut fare_events = Vec::with_capacity(accepted.len());
+    for event in accepted {
+        match event.kind {
+            Kind::Fare => fare_events.push(event),
+            Kind::Imported => return imported_entitlement_decision(identity, accepted),
+            Kind::Reversal(_) => {}
+        }
     }
-
-    let fare_events: Vec<_> = accepted.iter().filter(|e| e.kind == Kind::Fare).collect();
     if !policy.caps.is_empty() {
         let offer = capped::Offer::new(policy)?;
         let choices = offer.choose(policy, &fare_events)?;
@@ -1346,9 +1349,16 @@ fn imported_entitlement_decision(
     identity: Identity<'_>,
     accepted: &[Event<'_>],
 ) -> Result<Outcome, EngineError> {
-    let event = accepted
-        .first()
-        .ok_or_else(|| EngineError::new("EVENT_INVALID", "event history is empty"))?;
+    let [event @ Event {
+        kind: Kind::Imported,
+        ..
+    }] = accepted
+    else {
+        return Err(EngineError::new(
+            "OUT_OF_PROFILE",
+            "expected one standalone entitlement import",
+        ));
+    };
     let (entitlement_ref, product_ref, valid_from, valid_until) = event.imported_entitlement()?;
     let mut effects = Effects::default();
     effects.grant(
