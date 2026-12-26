@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from http.client import HTTPConnection, HTTPResponse
+from importlib import import_module
+from importlib.util import find_spec
 from io import BytesIO, StringIO
 import json
 import os
@@ -13,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from time import monotonic
+from typing import Any
 import unittest
 from unittest.mock import Mock, patch
 
@@ -51,6 +54,65 @@ class WorkerTests(unittest.TestCase):
         source["journey_rules"]["transfers"][0]["discount"]["price"]["amount_minor"] = 100
         with self.assertRaises(fs.Error):
             bundle.sign(json.dumps(source), self.key)
+
+    @unittest.skipUnless(find_spec("jsonschema"), "install the spec test requirements")
+    def test_openapi_contract(self) -> None:
+        from referencing import Registry
+        from referencing.jsonschema import DRAFT202012
+
+        spec = load.ROOT / "spec"
+        document = spec / "edge.openapi.json"
+        files = (document, spec / "fare-event.schema.json", spec / "decision.schema.json")
+        registry: Registry[Any] = Registry().with_contents(
+            ((p.as_uri(), json.loads(p.read_bytes())) for p in files),
+            default_specification=DRAFT202012,
+        )
+
+        def schema(pointer: str) -> Any:
+            ref = f"{document.as_uri()}#/paths/{pointer}/content/application~1json/schema"
+            return import_module("jsonschema").Draft202012Validator({"$ref": ref}, registry=registry)
+
+        solve = "~1v1~1solve/post"
+        app = worker.application(self.package, self.pem)
+
+        def post(raw: bytes, status: int) -> bytes:
+            start = Mock()
+            (reply,) = app({
+                "REQUEST_METHOD": "POST", "PATH_INFO": "/v1/solve",
+                "CONTENT_TYPE": "application/json", "CONTENT_LENGTH": str(len(raw)),
+                "wsgi.input": BytesIO(raw),
+            }, start)
+            self.assertEqual(int(start.call_args.args[0][:3]), status)
+            schema(f"{solve}/responses/{status}").validate(json.loads(reply))
+            return reply
+
+        request = schema(f"{solve}/requestBody")
+        health = schema("~1healthz/get/responses/200")
+        (ready,) = app({"REQUEST_METHOD": "GET", "PATH_INFO": "/healthz"}, Mock())
+        health.validate(json.loads(ready))
+        self.assertFalse(health.is_valid({"compiled_ir_digest": "bad"}))
+        data = json.loads(self.request)
+        request.validate(data)
+        self.assertEqual(post(self.request, 200), self.expected)
+        first = data["events"][0]
+        request.validate(data | {"events": [first] * 128})
+        changes: list[dict[str, Any]] = [
+            {"extra": True}, {"request_id": "bad:id"}, {"request_id": "a" * 129},
+            {"evaluation_time": "2026-06-10T18:00:00"}, {"compiled_ir_digest": "invalid"},
+            {"events": []}, {"events": [first] * 129}, {"events": [dict(first, source={})]},
+            {"events": [dict(first, rider_slot_refs=["one"])]},
+            {"events": [dict(first, event_type="tap_in", event_data={"kind": "tap_in"})]},
+        ]
+        for change in changes:
+            invalid = data | change
+            self.assertFalse(request.is_valid(invalid))
+            post(json.dumps(invalid).encode(), 409 if "compiled_ir_digest" in change else 422)
+
+        decision = schema(f"{solve}/responses/200")
+        self.assertFalse(decision.is_valid(dict(json.loads(self.expected), finality="finalized")))
+        self.assertFalse(decision.is_valid({"finality": "provisional", "coverage_status": "covered"}))
+        for status in (400, 411, 413, 415, 500):
+            schema(f"{solve}/responses/{status}").validate({"code": 15} if status == 500 else {})
 
     def test_admission_does_not_return_partial_decisions(self) -> None:
         app = worker.application(self.package, self.pem)

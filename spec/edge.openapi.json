@@ -1,0 +1,134 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "Fare Solver edge worker",
+    "version": "1.0.0",
+    "description": "Stateless, provisional boarding quotes against one verified M1 policy. The worker serves HTTP/1.1 on loopback without authentication. Require an authenticated TLS gateway for remote callers. The gateway handles overload and admission. Worker responses are JSON with Cache-Control: no-store. Unknown paths and non-GET requests to /healthz return 404 with {}. See [policy scope and replay](./edge.md)."
+  },
+  "servers": [{ "url": "http://127.0.0.1:8080", "description": "Default local worker" }],
+  "security": [],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "getActivePolicy",
+        "summary": "Read the verified worker policy digest",
+        "responses": {
+          "200": {
+            "description": "Worker ready. Compare the digest with the trusted deployment pin.",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["compiled_ir_digest"],
+              "additionalProperties": false,
+              "properties": { "compiled_ir_digest": { "$ref": "./fare-event.schema.json#/$defs/digest" } }
+            } } }
+          }
+        }
+      }
+    },
+    "/v1/solve": {
+      "description": "Other methods return 405 with {}.",
+      "post": {
+        "operationId": "quoteBoardings",
+        "summary": "Evaluate one complete single-rider account history",
+        "description": "Use the same request ID, history, evaluation time and bytes on retry. The worker keeps no request history. A quote issues no ticket and moves no money. Reconcile all account events before settlement.",
+        "parameters": [{
+          "in": "header",
+          "name": "Content-Length",
+          "required": true,
+          "description": "One decimal value of at most ten digits matching the body length in bytes.",
+          "schema": { "type": "integer", "minimum": 1, "maximum": 131072 }
+        }],
+        "requestBody": {
+          "required": true,
+          "description": "UTF-8 JSON, at most 128 KiB. No duplicate object keys, floats, content encoding or transfer encoding.",
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QuoteRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Canonical Decision bytes for this input and policy.",
+            "content": { "application/json": { "schema": {
+              "$ref": "./decision.schema.json",
+              "properties": {
+                "finality": { "const": "provisional" },
+                "coverage_status": { "const": "covered" },
+                "solver_profile": { "const": "real-time" },
+                "price_epoch_digests": { "maxItems": 0 }
+              }
+            } } }
+          },
+          "400": {
+            "description": "Empty or truncated body, or a transfer encoding with a declared length.",
+            "content": { "application/json": { "schema": { "const": {} } } }
+          },
+          "409": {
+            "description": "Policy digest mismatch. Route the immutable request to the pinned worker.",
+            "content": { "application/json": { "schema": { "const": { "code": 6 } } } }
+          },
+          "411": {
+            "description": "Content-Length is missing, nondecimal or longer than ten digits.",
+            "content": { "application/json": { "schema": { "const": {} } } }
+          },
+          "413": {
+            "description": "Declared length exceeds 131072 bytes.",
+            "content": { "application/json": { "schema": { "const": {} } } }
+          },
+          "415": {
+            "description": "Missing or unsupported media type, or a Content-Encoding header.",
+            "content": { "application/json": { "schema": { "const": {} } } }
+          },
+          "422": {
+            "description": "Invalid JSON, input or policy, unsupported profile, exact search budget exhausted or arithmetic overflow. See [numeric error codes](./ffi.md).",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["code"],
+              "additionalProperties": false,
+              "properties": { "code": { "type": "integer", "enum": [1, 5, 9, 11, 12, 14] } }
+            } } }
+          },
+          "500": {
+            "description": "Internal engine error.",
+            "content": { "application/json": { "schema": { "const": { "code": 15 } } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "QuoteRequest": {
+        "type": "object",
+        "required": ["request_id", "compiled_ir_digest", "evaluation_time", "events"],
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "description": "Opaque retry ID assigned by the sender.",
+            "type": "string", "minLength": 1, "maxLength": 128,
+            "not": { "pattern": "[^A-Za-z0-9_-]" }
+          },
+          "compiled_ir_digest": { "$ref": "./fare-event.schema.json#/$defs/digest" },
+          "evaluation_time": {
+            "$ref": "./fare-event.schema.json#/$defs/offsetTimestamp",
+            "description": "Known offset required. Must be at or after the last boarding.",
+            "not": { "pattern": "-00:00$" }
+          },
+          "events": {
+            "type": "array", "minItems": 1, "maxItems": 128,
+            "description": "One account. Count all submissions before deduplicating identical events. A source sequence belongs to one event ID. Include every traversed zone in sorted, unique order for zone policies and the mode for mode-based eligibility.",
+            "items": {
+              "$ref": "./fare-event.schema.json",
+              "properties": {
+                "event_type": { "const": "validate" },
+                "occurred_at": { "not": { "pattern": "-00:00$" } },
+                "source": { "properties": { "source_sequence": { "maximum": 9007199254740991 } } },
+                "service": { "properties": { "distance": false, "stop_sequence": false } },
+                "rider_slot_refs": false,
+                "quoted_price": false
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
