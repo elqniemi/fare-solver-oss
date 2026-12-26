@@ -102,8 +102,10 @@ adapter reads [`service.feed_id`][net-service] from the [feed manifest][net-mani
 and checks any supplied `--feed-id` against it. Keep that ID on every coverage row.
 
 Here is the equivalent HTTP request to a local NetWeevil service. Use a scheduled,
-single-feed request with walking connections and no realtime overlay. Preserve any
-feed attribution separately.
+single-feed request with walking connections, no realtime overlay and no timetable
+edits. A [reroute][net-reroute] can change intermediate zones even when the trip,
+stops and times still match. The adapter rejects [CLI `edits`][net-cli-edits] and
+[HTTP `service.edits`][net-service]. Preserve feed attribution separately.
 
 ```sh
 python3 -c 'import json, sys
@@ -184,6 +186,15 @@ validator queues and real account histories.
 Run `python3 -m unittest discover -s tools/transit -v`. The integration tests run when
 `jsonschema`, `fare_solver` and a built CLI (`target/debug/fare` or `FARE_BIN`) are available.
 
+## Reproduce the provider checks
+
+- **NetWeevil** — Use the [two-line GTFS fixture][net-fixture] in the pinned
+  [08:40 arrive-by test][net-arrive]. Serialize its `TransitRouteResult` with
+  `serde_json` and pipe it to `python3 -m tools.transit netweevil --feed-id fixture --boardings`.
+  The two metro rides on 2026-05-11 run 06:05–06:10 and 06:15–06:25 UTC. With explicit
+  A+B coverage on both, the illustrated transfer policy charges 320 EUR minor units.
+  Setting `transfer_slack_s` to 400 produces an unreachable result and no events.
+
 [net-guide]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit.md#L280-L344
 [net-id]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit-catalogue.md#L159-L180
 [net-name]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/guides/transit-catalogue.md#L39-L47
@@ -191,7 +202,11 @@ Run `python3 -m unittest discover -s tools/transit -v`. The integration tests ru
 [net-manifest]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/api/src/transit.rs#L278-L285
 [net-request]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/examples/requests/transit_openov_groningen.json
 [net-post]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L2826-L2895
-[net-service]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L13763-L13779
+[net-service]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L13763-L13801
+[net-cli-edits]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/cli/src/analyze.rs#L1585-L1617
+[net-reroute]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L13343-L13365
+[net-fixture]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/tests/fixtures.rs#L146-L165
+[net-arrive]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/tests/arrive_by.rs#L61-L87
 [net-result]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/docs/api/openapi.yaml#L13938-L13992
 [net-alt]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/router.rs#L1164-L1220
 [net-legs]: https://github.com/elqniemi/netweevil/blob/94951ef690d829dc70f3282b03565e71203b7a9f/crates/transit/src/model.rs#L1017-L1067

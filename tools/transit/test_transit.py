@@ -92,6 +92,24 @@ class TransitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "single NetWeevil feed"):
             boardings("netweevil", self.http)
 
+    def test_netweevil_rejects_reroutes_with_unchanged_trip_ids_and_times(self) -> None:
+        edits = {"applied": [{"edit_id": "detour", "version": 1, "base_changed": False}]}
+        self.http["service"]["edits"] = edits
+        for data in (self.http, self.net | {"edits": edits}):
+            with self.assertRaisesRegex(ValueError, "timetable edits"):
+                quote_events("netweevil", data, self.coverage, feed_id="demo")
+
+    def test_netweevil_rejects_conflicting_sources(self) -> None:
+        self.http["service"]["time_origin_unix_s"] += 86400
+        with self.assertRaisesRegex(ValueError, "time_origin_unix_s"):
+            boardings("netweevil", self.http)
+        for index, key in [(1, "feed_id"), (1, "from_feed_id"), (2, "to_feed_id")]:
+            leg = self.net["legs"][index]
+            leg[key] = "other"
+            with self.assertRaisesRegex(ValueError, "single-feed"):
+                boardings("netweevil", self.net, feed_id="demo")
+            del leg[key]
+
     def test_single_tap_quote_is_repeatable_and_keeps_complete_zones(self) -> None:
         self.coverage["legs"][0]["zone_refs"] = ["C", "A", "B"]
         events = quote_events("netweevil", self.http, self.coverage)

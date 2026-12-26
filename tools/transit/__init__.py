@@ -93,12 +93,14 @@ def _boarding(
 def _netweevil(
     response: dict[str, Any], index: int, feed_id: str | None
 ) -> list[dict[str, str]]:
+    service: dict[str, Any] = {}
     result = response
     if "result" in response:
-        actual = _field(response, "service.feed_id", str)
+        service = _field(response, "service", dict)
+        actual = _field(service, "feed_id", str)
         if feed_id is not None and feed_id != actual:
             raise ValueError("feed_id does not match NetWeevil service.feed_id")
-        if response["service"].get("feed_ids"):
+        if service.get("feed_ids"):
             raise ValueError("expected a single NetWeevil feed")
         feed_id = actual
         result = _field(response, "result", dict)
@@ -110,7 +112,11 @@ def _netweevil(
         raise ValueError("expected a scheduled NetWeevil result")
     if result.get("feeds") or result.get("realtime") is not None:
         raise ValueError("use a single NetWeevil feed without realtime")
+    if "edits" in service or "edits" in result:
+        raise ValueError("NetWeevil timetable edits can change the zones traversed")
     origin = _field(result, "time_context.time_origin_unix_s", int)
+    if "time_origin_unix_s" in service and _field(service, "time_origin_unix_s", int) != origin:
+        raise ValueError("NetWeevil service and result disagree on time_origin_unix_s")
     if index:
         alternatives = _field(result, "alternatives", list)
         if index > len(alternatives):
@@ -122,12 +128,14 @@ def _netweevil(
     rides = []
     for leg, start, end in _legs(result, origin):
         kind = _field(leg, "leg_type", str)
+        if any(leg.get(k) is not None for k in ("feed_id", "from_feed_id", "to_feed_id", "realtime")):
+            raise ValueError("expected a scheduled single-feed NetWeevil leg")
         if kind in ("access", "transfer", "egress", "indoor"):
             if leg.get("street_mode", "walk") != "walk" or leg.get("mode") is not None:
                 raise ValueError("only walking connections are supported")
             continue
-        if kind != "transit" or leg.get("feed_id") is not None or leg.get("realtime") is not None:
-            raise ValueError("expected a scheduled single-feed transit leg")
+        if kind != "transit":
+            raise ValueError("unsupported NetWeevil leg_type")
         ids = {key: _field(leg, key, str) for key in _IDS}
         ids["feed_id"] = feed_id
         rides.append(_boarding(start, end, _MODES.get(_field(leg, "mode", str)), ids))
