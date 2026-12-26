@@ -147,6 +147,9 @@ pub struct CompiledPolicy {
     ir: Vec<u8>,
     authored_policy_digest: String,
     compiled_ir_digest: String,
+    currency: String,
+    timezone: String,
+    tzdb_version: String,
     certificate: ResourceCertificate,
 }
 
@@ -155,8 +158,7 @@ impl CompiledPolicy {
     ///
     /// # Errors
     ///
-    /// Returns a machine-readable policy error when the prefix, authored digest, or embedded
-    /// resource certificate is absent or malformed.
+    /// Returns a machine-readable policy error for malformed wire data or missing metadata.
     pub fn from_ir(ir: &[u8]) -> Result<Self, CompileError> {
         let body = ir.strip_prefix(IR_PREFIX).ok_or_else(|| {
             CompileError::one(invalid(
@@ -166,44 +168,39 @@ impl CompiledPolicy {
                 None,
             ))
         })?;
+        // Only read metadata here. The execution profile validates amounts and rules on prepare.
         let value: Value = serde_json::from_slice(body).map_err(|error| {
             CompileError::one(invalid("INVALID_COMPILED_IR", "", error.to_string(), None))
         })?;
-        let authored_policy_digest = value
-            .get("authored_policy_digest")
-            .and_then(Value::as_str)
-            .filter(|digest| valid_digest(digest))
-            .ok_or_else(|| {
-                CompileError::one(invalid(
-                    "INVALID_COMPILED_IR",
-                    "/authored_policy_digest",
-                    "compiled IR authored policy digest is invalid",
-                    None,
-                ))
-            })?
-            .to_owned();
-        let certificate = ResourceCertificate::deserialize(
-            value.get("resource_certificate").ok_or_else(|| {
-                CompileError::one(invalid(
-                    "INVALID_COMPILED_IR",
-                    "/resource_certificate",
-                    "compiled IR resource certificate is absent",
-                    None,
-                ))
-            })?,
-        )
-        .map_err(|error| {
+        let malformed = |field: &str| {
             CompileError::one(invalid(
                 "INVALID_COMPILED_IR",
-                "/resource_certificate",
-                error.to_string(),
+                format!("/{field}"),
+                format!("compiled IR {field} is absent or invalid"),
                 None,
             ))
-        })?;
+        };
+        let text = |field: &str| {
+            value[field]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| malformed(field))
+        };
+        let authored_policy_digest = text("authored_policy_digest")?;
+        if !valid_digest(&authored_policy_digest) {
+            return Err(malformed("authored_policy_digest"));
+        }
+        let certificate = value["resource_certificate"]
+            .as_object()
+            .and_then(|_| ResourceCertificate::deserialize(&value["resource_certificate"]).ok())
+            .ok_or_else(|| malformed("resource_certificate"))?;
         Ok(Self {
             ir: ir.to_vec(),
             authored_policy_digest,
             compiled_ir_digest: digest_bytes(ir),
+            currency: text("currency")?,
+            timezone: text("timezone")?,
+            tzdb_version: text("tzdb_version")?,
             certificate,
         })
     }
@@ -224,6 +221,24 @@ impl CompiledPolicy {
     #[must_use]
     pub fn compiled_ir_digest(&self) -> &str {
         &self.compiled_ir_digest
+    }
+
+    /// Currency of every amount in the policy.
+    #[must_use]
+    pub fn currency(&self) -> &str {
+        &self.currency
+    }
+
+    /// Time zone used to resolve policy windows.
+    #[must_use]
+    pub fn timezone(&self) -> &str {
+        &self.timezone
+    }
+
+    /// Pinned time-zone database version.
+    #[must_use]
+    pub fn tzdb_version(&self) -> &str {
+        &self.tzdb_version
     }
 
     /// Derived resource certificate embedded in the IR.
@@ -302,6 +317,9 @@ pub fn compile(source: &[u8], format: SourceFormat) -> Result<CompiledPolicy, Co
         ir,
         authored_policy_digest,
         compiled_ir_digest,
+        currency: policy.currency,
+        timezone: policy.timezone,
+        tzdb_version: policy.tzdb_version,
         certificate,
     })
 }

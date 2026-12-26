@@ -277,7 +277,6 @@ dependencies = [
  "money",
  "policy-core",
  "pyo3",
- "serde",
  "serde_json",
 ]
 
