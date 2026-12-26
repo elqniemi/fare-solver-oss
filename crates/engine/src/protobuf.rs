@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
+use crate::decision::{self, EntryKind};
 use crate::events::Input;
 use crate::m1::{decode_ir, digest_bytes, validate_time, IrPolicy};
 use crate::EngineError;
-use base64::Engine as _;
 use fare_solver_proto_smoke::v1::{
     self, fare_event, solve_response, CompiledPolicyInput, CoverageStatus, Decision,
     DecisionEntitlement, DecisionMoneyAmount, EngineError as ProtoEngineError, EventType,
@@ -14,8 +14,6 @@ use fare_solver_proto_smoke::v1::{
     SolverProfile,
 };
 use prost::Message;
-use serde::Deserialize;
-use serde_json::Value;
 
 /// Supported engine-boundary ABI major.
 pub const ABI_MAJOR: u32 = 1;
@@ -163,7 +161,7 @@ fn execute_request(request: SolveRequest) -> Result<Decision, ResponseError> {
             &policy.compiled_ir_digest,
         )
         .map_err(|error| engine_response_error(&error))?;
-    decision_from_json(decision)
+    project_decision(decision)
 }
 
 fn validate_policy_input(policy: &CompiledPolicyInput) -> Result<IrPolicy, ResponseError> {
@@ -280,131 +278,28 @@ fn detail_type(detail: &fare_event::Detail) -> EventType {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DecisionJson {
-    schema_version: String,
-    decision_id: String,
-    account_version: u64,
-    coverage_status: String,
-    finality: String,
-    ledger_delta: Vec<LedgerJson>,
-    period_totals: Vec<PeriodJson>,
-    settlement_instruction: SettlementJson,
-    entitlements: Vec<EntitlementJson>,
-    plan: Vec<PlanJson>,
-    explanation: ExplanationJson,
-    authored_policy_digest: String,
-    compiled_ir_digest: String,
-    policy_schema_version: String,
-    tzdb_version: String,
-    solver_version: String,
-    solver_profile: String,
-    engine_artifact: String,
-    price_epoch_digests: Vec<String>,
-    snapshot: String,
-}
-
-#[derive(Deserialize)]
-struct MoneyJson {
-    minor_units: i64,
-    currency: String,
-}
-
-#[derive(Deserialize)]
-struct LedgerJson {
-    entry_id: String,
-    #[serde(rename = "type")]
-    kind: String,
-    effective_at: String,
-    amount: Option<MoneyJson>,
-    rule_ids: Vec<String>,
-    event_ids: Vec<String>,
-    product_ref: Option<String>,
-    accumulator_ref: Option<String>,
-    details: Value,
-}
-
-#[derive(Deserialize)]
-struct PeriodJson {
-    period_ref: String,
-    total: MoneyJson,
-}
-
-#[derive(Deserialize)]
-struct SettlementJson {
-    action: String,
-    amount: MoneyJson,
-}
-
-#[derive(Deserialize)]
-struct EntitlementJson {
-    entitlement_ref: String,
-    product_ref: String,
-    valid_from: String,
-    valid_until: String,
-}
-
-#[derive(Deserialize)]
-struct PlanJson {
-    obligation_ref: String,
-    action: String,
-    rule_ids: Vec<String>,
-    event_ids: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct ExplanationJson {
-    root_node_id: String,
-    nodes: Vec<NodeJson>,
-}
-
-#[derive(Deserialize)]
-struct NodeJson {
-    node_id: String,
-    code: String,
-    child_node_ids: Vec<String>,
-    rule_ids: Vec<String>,
-    event_ids: Vec<String>,
-    ledger_entry_ids: Vec<String>,
-}
-
-fn decision_from_json(json: Value) -> Result<Decision, ResponseError> {
-    let value: DecisionJson = serde_json::from_value(json)
-        .map_err(|error| ResponseError::new(FareErrorCode::Internal, error.to_string()))?;
-    let coverage_status = match value.coverage_status.as_str() {
-        "covered" => CoverageStatus::Covered,
-        "not_covered" => CoverageStatus::NotCovered,
-        "incomplete" => CoverageStatus::Incomplete,
-        _ => return Err(invalid_decision("unknown coverage_status")),
-    };
-    let finality = match value.finality.as_str() {
-        "provisional" => Finality::Provisional,
-        "finalized" => Finality::Finalized,
-        "revised" => Finality::Revised,
-        _ => return Err(invalid_decision("unknown finality")),
-    };
-    let solver_profile = match value.solver_profile.as_str() {
-        "real-time" => SolverProfile::RealTime,
-        "extended-reconciliation" => SolverProfile::ExtendedReconciliation,
-        _ => return Err(invalid_decision("unknown solver_profile")),
-    };
+fn project_decision(value: decision::Outcome) -> Result<Decision, ResponseError> {
     let ledger_delta = value
         .ledger_delta
         .into_iter()
-        .map(ledger_from_json)
+        .map(project_entry)
         .collect::<Result<Vec<_>, _>>()?;
     let period_totals = value
         .period_totals
         .into_iter()
         .map(|period| PeriodTotal {
             period_ref: period.period_ref,
-            total: Some(money_from_json(period.total)),
+            total: Some(project_amount(period.total)),
         })
         .collect();
     let settlement_instruction = Some(SettlementInstruction {
-        action: settlement_action(&value.settlement_instruction.action)?.into(),
-        amount: Some(money_from_json(value.settlement_instruction.amount)),
+        action: if value.settlement_instruction.amount.minor_units == 0 {
+            v1::settlement_instruction::Action::None
+        } else {
+            v1::settlement_instruction::Action::Collect
+        }
+        .into(),
+        amount: Some(project_amount(value.settlement_instruction.amount)),
     });
     let entitlements = value
         .entitlements
@@ -422,35 +317,32 @@ fn decision_from_json(json: Value) -> Result<Decision, ResponseError> {
         .map(|step| PlanStep {
             obligation_ref: step.obligation_ref,
             action: step.action,
-            rule_ids: step.rule_ids,
-            event_ids: step.event_ids,
+            rule_ids: step.rule_ids.into(),
+            event_ids: step.event_ids.into(),
         })
         .collect();
     let explanation = Some(ExplanationGraph {
-        root_node_id: value.explanation.root_node_id,
+        root_node_id: value.explanation.root_node_id().to_owned(),
         nodes: value
             .explanation
-            .nodes
-            .into_iter()
+            .nodes()
+            .iter()
             .map(|node| ExplanationNode {
-                node_id: node.node_id,
-                code: node.code,
-                child_node_ids: node.child_node_ids,
-                rule_ids: node.rule_ids,
-                event_ids: node.event_ids,
-                ledger_entry_ids: node.ledger_entry_ids,
+                node_id: node.node_id().to_owned(),
+                code: node.code().to_owned(),
+                child_node_ids: node.child_node_ids().to_vec(),
+                rule_ids: node.rule_ids().to_vec(),
+                event_ids: node.event_ids().to_vec(),
+                ledger_entry_ids: node.ledger_entry_ids().to_vec(),
             })
             .collect(),
     });
-    let snapshot = base64::engine::general_purpose::STANDARD
-        .decode(value.snapshot)
-        .map_err(|error| invalid_decision(error.to_string()))?;
     Ok(Decision {
-        schema_version: value.schema_version,
+        schema_version: value.schema_version.to_owned(),
         decision_id: value.decision_id,
         account_version: value.account_version,
-        coverage_status: coverage_status.into(),
-        finality: finality.into(),
+        coverage_status: CoverageStatus::Covered.into(),
+        finality: Finality::Provisional.into(),
         ledger_delta,
         period_totals,
         settlement_instruction,
@@ -459,67 +351,44 @@ fn decision_from_json(json: Value) -> Result<Decision, ResponseError> {
         explanation,
         authored_policy_digest: value.authored_policy_digest,
         compiled_ir_digest: value.compiled_ir_digest,
-        policy_schema_version: value.policy_schema_version,
+        policy_schema_version: value.policy_schema_version.to_owned(),
         tzdb_version: value.tzdb_version,
-        solver_version: value.solver_version,
-        solver_profile: solver_profile.into(),
-        engine_artifact: value.engine_artifact,
+        solver_version: value.solver_version.to_owned(),
+        solver_profile: SolverProfile::RealTime.into(),
+        engine_artifact: value.engine_artifact.to_owned(),
         price_epoch_digests: value.price_epoch_digests,
-        snapshot,
+        snapshot: vec![0],
     })
 }
 
-fn ledger_from_json(value: LedgerJson) -> Result<LedgerEntry, ResponseError> {
-    let kind = match value.kind.as_str() {
-        "debit" => LedgerEntryType::Debit,
-        "credit" => LedgerEntryType::Credit,
-        "entitlement_grant" => LedgerEntryType::EntitlementGrant,
-        "entitlement_expiry" => LedgerEntryType::EntitlementExpiry,
-        "cap_progress" => LedgerEntryType::CapProgress,
-        "cap_reached" => LedgerEntryType::CapReached,
-        "product_replacement" => LedgerEntryType::ProductReplacement,
-        "incomplete_journey" => LedgerEntryType::IncompleteJourney,
-        "manual_adjustment" => LedgerEntryType::ManualAdjustment,
-        "clearing_allocation" => LedgerEntryType::ClearingAllocation,
-        "period_finalization" => LedgerEntryType::PeriodFinalization,
-        "period_revision" => LedgerEntryType::PeriodRevision,
-        "tier_discount" => LedgerEntryType::TierDiscount,
-        "deductible_progress" => LedgerEntryType::DeductibleProgress,
-        _ => return Err(invalid_decision("unknown ledger entry type")),
+fn project_entry(value: decision::LedgerItem) -> Result<LedgerEntry, ResponseError> {
+    let kind = match value.kind {
+        EntryKind::Debit => LedgerEntryType::Debit,
+        EntryKind::Credit => LedgerEntryType::Credit,
+        EntryKind::EntitlementGrant => LedgerEntryType::EntitlementGrant,
+        EntryKind::CapProgress => LedgerEntryType::CapProgress,
+        EntryKind::CapReached => LedgerEntryType::CapReached,
     };
-    let canonical_details_json =
-        serde_json::to_vec(&value.details).map_err(|error| invalid_decision(error.to_string()))?;
+    let canonical_details_json = serde_json::to_vec(&value.details)
+        .map_err(|error| ResponseError::new(FareErrorCode::Internal, error.to_string()))?;
     Ok(LedgerEntry {
         entry_id: value.entry_id,
         r#type: kind.into(),
         effective_at: value.effective_at,
-        amount: value.amount.map(money_from_json),
-        rule_ids: value.rule_ids,
-        event_ids: value.event_ids,
+        amount: value.amount.map(project_amount),
+        rule_ids: value.rule_ids.into(),
+        event_ids: value.event_ids.into(),
         product_ref: value.product_ref,
         accumulator_ref: value.accumulator_ref,
         canonical_details_json,
     })
 }
 
-fn money_from_json(value: MoneyJson) -> DecisionMoneyAmount {
+fn project_amount(value: decision::Amount) -> DecisionMoneyAmount {
     DecisionMoneyAmount {
         minor_units: value.minor_units,
         currency: value.currency,
     }
-}
-
-fn settlement_action(action: &str) -> Result<v1::settlement_instruction::Action, ResponseError> {
-    match action {
-        "collect" => Ok(v1::settlement_instruction::Action::Collect),
-        "refund" => Ok(v1::settlement_instruction::Action::Refund),
-        "none" => Ok(v1::settlement_instruction::Action::None),
-        _ => Err(invalid_decision("unknown settlement action")),
-    }
-}
-
-fn invalid_decision(message: impl Into<String>) -> ResponseError {
-    ResponseError::new(FareErrorCode::Internal, message)
 }
 
 fn reject_duplicate_request_fields(bytes: &[u8]) -> Result<(), BoundaryError> {
@@ -595,13 +464,16 @@ fn skip_wire_value(bytes: &mut &[u8], wire_type: u8) -> Result<(), BoundaryError
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "compiler"))]
 mod tests {
-    use super::{decision_from_json, solve, BoundaryError, ABI_MAJOR, ABI_MINOR};
+    use super::{solve, BoundaryError, ABI_MAJOR, ABI_MINOR};
+    use fare_solver_proto_smoke::v1::{self, CoverageStatus, Finality, LedgerEntryType};
     use fare_solver_proto_smoke::v1::{
         fare_event, solve_response, CompiledPolicyInput, EventSource, EventType, FareEvent,
         ServiceAttributes, SolveRequest, SolveResponse, SolverProfile, ValidateData,
     };
+    use serde_json::{json, Value};
+
     use policy_core::compile_json;
     use prost::Message;
     use std::error::Error;
@@ -665,11 +537,73 @@ mod tests {
         let Some(solve_response::Outcome::Decision(actual)) = response.outcome else {
             return Err("expected successful Decision outcome".into());
         };
-        let expected = decision_from_json(serde_json::from_slice(&fs::read(
+        let expected: Value = serde_json::from_slice(&fs::read(
             repository().join("conformance/CF-P01/flat-single/expected-decision.json"),
-        )?)?)
-        .map_err(|error| error.message)?;
-        assert_eq!(actual, expected);
+        )?)?;
+        assert_eq!(actual.coverage_status(), CoverageStatus::Covered);
+        assert_eq!(actual.finality(), Finality::Provisional);
+        assert_eq!(actual.solver_profile(), SolverProfile::RealTime);
+        assert_eq!(actual.snapshot, [0]);
+        assert!(actual.entitlements.is_empty() && actual.period_totals.is_empty());
+        let [entry] = actual.ledger_delta.as_slice() else {
+            return Err("expected one debit".into());
+        };
+        let [step] = actual.plan.as_slice() else {
+            return Err("expected one plan step".into());
+        };
+        let graph = actual.explanation.as_ref().ok_or("missing graph")?;
+        let [node] = graph.nodes.as_slice() else {
+            return Err("expected one proof node".into());
+        };
+        let settlement = actual
+            .settlement_instruction
+            .as_ref()
+            .ok_or("missing settlement")?;
+        assert_eq!(
+            settlement.action(),
+            v1::settlement_instruction::Action::Collect
+        );
+        assert_eq!(entry.r#type(), LedgerEntryType::Debit);
+        assert_eq!(entry.amount, settlement.amount);
+        assert!(entry.product_ref.is_none() && entry.accumulator_ref.is_none());
+        let amount = entry.amount.as_ref().ok_or("missing debit amount")?;
+        assert_eq!(
+            entry.canonical_details_json,
+            serde_json::to_vec(&expected["ledger_delta"][0]["details"])?
+        );
+        let amount = json!({"minor_units": amount.minor_units, "currency": amount.currency});
+        let observed = json!({
+            "account_version": actual.account_version,
+            "decision_id": actual.decision_id,
+            "schema_version": actual.schema_version,
+            "policy_schema_version": actual.policy_schema_version,
+            "authored_policy_digest": actual.authored_policy_digest,
+            "compiled_ir_digest": actual.compiled_ir_digest,
+            "solver_version": actual.solver_version,
+            "tzdb_version": actual.tzdb_version,
+            "engine_artifact": actual.engine_artifact,
+            "price_epoch_digests": actual.price_epoch_digests,
+            "coverage_status": "covered", "finality": "provisional",
+            "solver_profile": "real-time", "snapshot": "AA==",
+            "entitlements": [], "period_totals": [],
+            "settlement_instruction": {"action": "collect", "amount": amount},
+            "ledger_delta": [{
+                "entry_id": entry.entry_id, "effective_at": entry.effective_at,
+                "rule_ids": entry.rule_ids, "event_ids": entry.event_ids,
+                "amount": amount, "type": "debit",
+                "details": serde_json::from_slice::<Value>(&entry.canonical_details_json)?
+            }],
+            "plan": [{
+                "action": step.action, "obligation_ref": step.obligation_ref,
+                "event_ids": step.event_ids, "rule_ids": step.rule_ids
+            }],
+            "explanation": {"root_node_id": graph.root_node_id, "nodes": [{
+                "node_id": node.node_id, "code": node.code, "child_node_ids": node.child_node_ids,
+                "event_ids": node.event_ids, "rule_ids": node.rule_ids,
+                "ledger_entry_ids": node.ledger_entry_ids
+            }]}
+        });
+        assert_eq!(observed, expected);
         Ok(())
     }
 

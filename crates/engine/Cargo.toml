@@ -12,7 +12,6 @@ compiler = ["dep:policy-core"]
 conformance = []
 
 [dependencies]
-base64 = "0.22"
 explanation = { version = "0.1.0", path = "../explanation" }
 fare-solver-proto-smoke = { version = "0.1.0", path = "../../spec/rust-codegen-smoke" }
 money = { version = "0.1.0", path = "../money" }

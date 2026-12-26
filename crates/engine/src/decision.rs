@@ -1,0 +1,230 @@
+//! Shared M1 decision projection. Struct fields are in canonical JSON key order.
+
+use explanation::{build_shared_graph, ExplanationGraph};
+use serde::Serialize;
+
+use crate::events::Event;
+use crate::EngineError;
+
+#[derive(Serialize)]
+pub(super) struct Outcome {
+    pub account_version: u64,
+    pub authored_policy_digest: String,
+    pub compiled_ir_digest: String,
+    coverage_status: &'static str,
+    pub decision_id: String,
+    pub engine_artifact: &'static str,
+    pub entitlements: Vec<Grant>,
+    pub explanation: ExplanationGraph,
+    finality: &'static str,
+    pub ledger_delta: Vec<LedgerItem>,
+    pub period_totals: Vec<Period>,
+    pub plan: Vec<Step>,
+    pub policy_schema_version: &'static str,
+    pub price_epoch_digests: Vec<String>,
+    pub schema_version: &'static str,
+    pub settlement_instruction: Settlement,
+    snapshot: &'static str,
+    solver_profile: &'static str,
+    pub solver_version: &'static str,
+    pub tzdb_version: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct Amount {
+    pub currency: String,
+    pub minor_units: i64,
+}
+
+impl Amount {
+    pub fn new(minor_units: i64, currency: &str) -> Self {
+        Self {
+            currency: currency.to_owned(),
+            minor_units,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum EntryKind {
+    Debit,
+    Credit,
+    EntitlementGrant,
+    CapReached,
+    CapProgress,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Details {
+    Charge {
+        obligation_ref: String,
+        product_ref: String,
+    },
+    Grant {
+        entitlement_ref: String,
+        valid_from: String,
+        valid_until: String,
+    },
+    Cap {
+        accumulated_minor: i64,
+        threshold_minor: i64,
+    },
+}
+
+#[derive(Serialize)]
+pub(super) struct LedgerItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accumulator_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<Amount>,
+    pub details: Details,
+    pub effective_at: String,
+    pub entry_id: String,
+    pub event_ids: [String; 1],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub product_ref: Option<String>,
+    pub rule_ids: [String; 1],
+    #[serde(rename = "type")]
+    pub kind: EntryKind,
+}
+
+impl LedgerItem {
+    pub fn new(
+        entry_id: String,
+        kind: EntryKind,
+        event: &Event<'_>,
+        rule: &str,
+        details: Details,
+    ) -> Self {
+        Self {
+            entry_id,
+            kind,
+            details,
+            effective_at: event.occurred_at.to_owned(),
+            event_ids: [event.id.to_owned()],
+            rule_ids: [rule.to_owned()],
+            accumulator_ref: None,
+            product_ref: None,
+            amount: None,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Period {
+    pub period_ref: String,
+    pub total: Amount,
+}
+
+#[derive(Serialize)]
+pub(super) struct Settlement {
+    action: &'static str,
+    pub amount: Amount,
+}
+
+#[derive(Serialize)]
+pub(super) struct Grant {
+    pub entitlement_ref: String,
+    pub product_ref: String,
+    pub valid_from: String,
+    pub valid_until: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct Step {
+    pub action: String,
+    pub event_ids: [String; 1],
+    pub obligation_ref: String,
+    pub rule_ids: [String; 1],
+}
+
+impl Step {
+    pub fn new(obligation_ref: String, action: String, event: &Event<'_>, rule: &str) -> Self {
+        Self {
+            obligation_ref,
+            action,
+            event_ids: [event.id.to_owned()],
+            rule_ids: [rule.to_owned()],
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Identity<'a> {
+    pub currency: &'a str,
+    pub tzdb_version: &'a str,
+    pub authored: &'a str,
+    pub compiled: &'a str,
+}
+
+#[derive(Default)]
+pub(super) struct Effects {
+    pub ledger: Vec<LedgerItem>,
+    pub entitlements: Vec<Grant>,
+    pub total: i64,
+    pub plan: Vec<Step>,
+    pub periods: Vec<Period>,
+}
+
+impl Effects {
+    pub fn grant(&mut self, entry_id: String, rule: &str, event: &Event<'_>, grant: Grant) {
+        let details = Details::Grant {
+            entitlement_ref: grant.entitlement_ref.clone(),
+            valid_from: grant.valid_from.clone(),
+            valid_until: grant.valid_until.clone(),
+        };
+        let mut entry =
+            LedgerItem::new(entry_id, EntryKind::EntitlementGrant, event, rule, details);
+        entry.product_ref = Some(grant.product_ref.clone());
+        self.ledger.push(entry);
+        self.entitlements.push(grant);
+    }
+
+    pub fn finish(
+        self,
+        identity: Identity<'_>,
+        account_version: usize,
+        suffix: &str,
+        root: String,
+        code: &str,
+        causal_events: &[Event<'_>],
+    ) -> Result<Outcome, EngineError> {
+        let explanation = build_shared_graph(
+            root,
+            code,
+            self.ledger
+                .iter()
+                .map(|entry| (entry.entry_id.as_str(), entry.rule_ids.as_slice())),
+            causal_events.iter().map(|event| event.id),
+        )
+        .map_err(|error| EngineError::new("INTERNAL", error.to_string()))?;
+        Ok(Outcome {
+            schema_version: "1",
+            decision_id: format!("decision_{suffix}"),
+            account_version: account_version as u64,
+            coverage_status: "covered",
+            finality: "provisional",
+            ledger_delta: self.ledger,
+            period_totals: self.periods,
+            settlement_instruction: Settlement {
+                action: if self.total == 0 { "none" } else { "collect" },
+                amount: Amount::new(self.total, identity.currency),
+            },
+            entitlements: self.entitlements,
+            plan: self.plan,
+            explanation,
+            authored_policy_digest: identity.authored.to_owned(),
+            compiled_ir_digest: identity.compiled.to_owned(),
+            policy_schema_version: "1.0",
+            tzdb_version: identity.tzdb_version.to_owned(),
+            solver_version: crate::engine_version(),
+            solver_profile: "real-time",
+            engine_artifact:
+                "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            price_epoch_digests: Vec::new(),
+            snapshot: "AA==",
+        })
+    }
+}
