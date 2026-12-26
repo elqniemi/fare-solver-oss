@@ -30,6 +30,7 @@ def _manifest(policy: fs.Policy) -> bytes:
 def sign(source: str, key: Ed25519PrivateKey) -> bytes:
     """Compile authored JSON and bind its exact FSIR to the target engine and tzdb."""
     policy = fs.Policy.from_json(source)
+    policy.prepare_requests()
     payload = DOMAIN + _manifest(policy) + b"\n" + policy.ir
     return key.sign(payload) + payload
 
@@ -44,6 +45,7 @@ def verify(bundle: bytes, trusted_key: Ed25519PublicKey) -> fs.Policy:
     policy = fs.Policy.from_ir(ir)
     if manifest != _manifest(policy):
         raise ValueError("bundle does not match the installed engine or policy")
+    policy.prepare_requests()
     return policy
 
 

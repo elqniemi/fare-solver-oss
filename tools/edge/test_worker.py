@@ -43,6 +43,12 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "engine"):
             bundle.verify(self.key.sign(payload) + payload, self.key.public_key())
 
+    def test_unsupported_policy_is_rejected_before_publication(self) -> None:
+        source = json.loads((load.DEFAULT_CASE / "policy.json").read_bytes())
+        source["journey_rules"]["transfers"][0]["discount"]["price"]["amount_minor"] = 100
+        with self.assertRaises(fs.Error):
+            bundle.sign(json.dumps(source), self.key)
+
     def test_admission_does_not_return_partial_decisions(self) -> None:
         app = worker.application(self.policy.ir)
         request = json.loads(self.request)
