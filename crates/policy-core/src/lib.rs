@@ -60,6 +60,41 @@ pub struct ResourceCertificate {
 }
 
 impl ResourceCertificate {
+    /// Derive the exact M1 limits from one zone-row count per schedule, policy
+    /// collection sizes and one maximum transfer count per transfer rule.
+    /// Returns `None` if any limit would exceed the unsigned 32-bit wire format.
+    #[must_use]
+    pub fn derive(
+        mut rows: impl ExactSizeIterator<Item = usize>,
+        products: usize,
+        windows: usize,
+        caps: usize,
+        mut transfers: impl ExactSizeIterator<Item = u64>,
+    ) -> Option<Self> {
+        let product_count = u32::try_from(products).ok()?;
+        let cap_count = u32::try_from(caps).ok()?;
+        let price_schedule_count = u32::try_from(rows.len()).ok()?;
+        let transfer_rule_count = u32::try_from(transfers.len()).ok()?;
+        let zone_price_entry_count =
+            rows.try_fold(0_u32, |sum, n| sum.checked_add(n.try_into().ok()?))?;
+        let max_transfer_state_entries = transfers.try_fold(0_u32, |sum, n| {
+            sum.checked_add(u32::try_from(n).ok()?)?.checked_add(1)
+        })?;
+        Some(Self {
+            profile: "real-time-m1".to_owned(),
+            price_schedule_count,
+            product_count,
+            zone_price_entry_count,
+            window_count: windows.try_into().ok()?,
+            cap_count,
+            transfer_rule_count,
+            grant_action_count: cap_count,
+            max_candidates_per_obligation: product_count,
+            max_transfer_state_entries,
+            max_ledger_entries_per_event: cap_count.checked_mul(2)?.checked_add(1)?,
+        })
+    }
+
     /// Certified solver profile.
     #[must_use]
     pub fn profile(&self) -> &str {

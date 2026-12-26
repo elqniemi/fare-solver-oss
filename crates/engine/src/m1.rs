@@ -499,6 +499,25 @@ pub(super) fn decode_ir(bytes: &[u8]) -> Result<IrPolicy, EngineError> {
             "product IDs must be unique and ordered",
         ));
     }
+    let derived = ResourceCertificate::derive(
+        policy
+            .price_schedules
+            .iter()
+            .map(|s| s.base.zone_prices.len()),
+        policy.products.len(),
+        policy.windows.len(),
+        policy.caps.len(),
+        policy
+            .transfers
+            .iter()
+            .map(|t| u64::from(t.maximum_transfers)),
+    );
+    if derived.as_ref() != Some(&policy.resource_certificate) {
+        return Err(EngineError::new(
+            "POLICY_INVALID",
+            "resource certificate does not match the compiled rules",
+        ));
+    }
     policy.validate_amounts()?;
     if policy.caps.is_empty()
         && policy

@@ -129,10 +129,23 @@ fn raw_ir_rejects_ambiguous_product_kinds() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn raw_ir_rejects_negative_or_mismatched_fares_at_load() -> Result<(), Box<dyn Error>> {
+fn raw_ir_rejects_invalid_fares_and_bounds_at_load() -> Result<(), Box<dyn Error>> {
     let source = fs::read(corpus().join("CF-SYS-HSL/ab-single/compiled-ir.bin"))?;
     let root: Value = serde_json::from_slice(&source[6..])?;
     for (field, invalid) in [
+        (
+            "/resource_certificate/max_transfer_state_entries",
+            Value::from(1),
+        ),
+        (
+            "/resource_certificate/max_candidates_per_obligation",
+            Value::from(99),
+        ),
+        (
+            "/resource_certificate/zone_price_entry_count",
+            Value::from(0),
+        ),
+        ("/resource_certificate/profile", Value::from("unknown")),
         ("/caps/0/threshold/value", Value::from(-5)),
         (
             "/price_schedules/0/base/zone_prices/0/price/amount_minor",

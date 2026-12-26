@@ -305,7 +305,21 @@ pub fn compile(source: &[u8], format: SourceFormat) -> Result<CompiledPolicy, Co
         ))
     })?;
     validate_and_normalize(&mut policy)?;
-    let certificate = derive_certificate(&policy)?;
+    let certificate = ResourceCertificate::derive(
+        policy
+            .price_schedules
+            .iter()
+            .map(|s| s.base.zone_prices.len()),
+        policy.products.len(),
+        policy.windows.len(),
+        policy.caps.len(),
+        policy
+            .journey_rules
+            .transfers
+            .iter()
+            .map(|t| t.maximum_transfers),
+    )
+    .ok_or_else(resource_overflow)?;
     let authored_policy_digest = digest_bytes(
         &serde_json::to_vec(&Canonical(&value)).map_err(|error| serialization_error(&error))?,
     );
@@ -1248,49 +1262,6 @@ fn validate_journey_rules(
             )),
         }
     }
-}
-
-fn derive_certificate(policy: &AuthoredPolicy) -> Result<ResourceCertificate, CompileError> {
-    let product_count = count_u32(policy.products.len())?;
-    let cap_count = count_u32(policy.caps.len())?;
-    // The M1 profile admits exactly one grant action per cap.
-    let grant_action_count = cap_count;
-    let zone_price_entry_count = policy
-        .price_schedules
-        .iter()
-        .try_fold(0_usize, |count, schedule| {
-            count.checked_add(schedule.base.zone_prices.len())
-        })
-        .ok_or_else(resource_overflow)?;
-    let transfers = &policy.journey_rules.transfers;
-    let transfer_state_entries = transfers
-        .iter()
-        .try_fold(0_u64, |total, transfer| {
-            total.checked_add(transfer.maximum_transfers.checked_add(1)?)
-        })
-        .ok_or_else(resource_overflow)?;
-    let max_ledger_entries_per_event = 1_u32
-        .checked_add(cap_count)
-        .and_then(|value| value.checked_add(grant_action_count))
-        .ok_or_else(resource_overflow)?;
-    Ok(ResourceCertificate {
-        profile: "real-time-m1".to_owned(),
-        price_schedule_count: count_u32(policy.price_schedules.len())?,
-        product_count,
-        zone_price_entry_count: count_u32(zone_price_entry_count)?,
-        window_count: count_u32(policy.windows.len())?,
-        cap_count,
-        transfer_rule_count: count_u32(transfers.len())?,
-        grant_action_count,
-        max_candidates_per_obligation: product_count,
-        max_transfer_state_entries: u32::try_from(transfer_state_entries)
-            .map_err(|_| resource_overflow())?,
-        max_ledger_entries_per_event,
-    })
-}
-
-fn count_u32(value: usize) -> Result<u32, CompileError> {
-    u32::try_from(value).map_err(|_| resource_overflow())
 }
 
 fn validate_money(

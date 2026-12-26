@@ -154,15 +154,6 @@ impl<'a> Offer<'a> {
             [t] if t.unrestricted_free() && one_price(policy, single) => Some(t),
             _ => return Err(unsupported()),
         };
-        let cert = &policy.resource_certificate;
-        if cert.max_candidates_per_obligation() < 2
-            || transfer.is_some_and(|t| t.maximum_transfers >= cert.max_transfer_state_entries())
-        {
-            return Err(EngineError::new(
-                "POLICY_INVALID",
-                "invalid cap resource certificate",
-            ));
-        }
         Ok(Self {
             cap,
             single,

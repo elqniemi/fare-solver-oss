@@ -62,15 +62,6 @@ impl<'a> Transfers<'a> {
         for pair in events.windows(2) {
             if t.contains(pair[0], pair[1])? {
                 let rows = cert.zone_price_entry_count() as usize;
-                if products < policy.products.len()
-                    || cert.max_transfer_state_entries() <= t.maximum_transfers
-                    || policy
-                        .price_schedules
-                        .iter()
-                        .any(|s| s.base.zone_prices.len() > rows)
-                {
-                    return Err(invalid());
-                }
                 // One covering window per possible anchor, product and zone row.
                 result.bound = products
                     .checked_mul(cert.max_transfer_state_entries() as usize)
