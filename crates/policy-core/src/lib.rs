@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
+use std::sync::LazyLock;
 
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::Draft;
@@ -522,7 +523,7 @@ fn validate_yaml_value(value: &serde_yaml::Value, path: &str) -> Result<(), Stri
     }
 }
 
-fn validate_policy_schema(value: &Value) -> Result<(), CompileError> {
+fn build_policy_validator() -> Result<jsonschema::Validator, CompileError> {
     let schema: Value = serde_json::from_str(POLICY_SCHEMA).map_err(|error| {
         CompileError::one(invalid(
             "INTERNAL_POLICY_SCHEMA",
@@ -531,7 +532,7 @@ fn validate_policy_schema(value: &Value) -> Result<(), CompileError> {
             None,
         ))
     })?;
-    let validator = jsonschema::options()
+    jsonschema::options()
         .with_draft(Draft::Draft202012)
         .should_validate_formats(true)
         .build(&schema)
@@ -542,7 +543,18 @@ fn validate_policy_schema(value: &Value) -> Result<(), CompileError> {
                 format!("embedded policy schema cannot be compiled: {error}"),
                 None,
             ))
-        })?;
+        })
+}
+
+fn validate_policy_schema(value: &Value) -> Result<(), CompileError> {
+    static VALIDATOR: LazyLock<Result<jsonschema::Validator, CompileError>> =
+        LazyLock::new(build_policy_validator);
+    let validator = VALIDATOR.as_ref().map_err(Clone::clone)?;
+    // Keep diagnostics off the successful path. Only the embedded schema is shared.
+    if validator.is_valid(value) {
+        return Ok(());
+    }
+
     let mut issues = Vec::new();
     if let Err(errors) = validator.validate(value) {
         for error in errors {
